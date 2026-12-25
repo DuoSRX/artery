@@ -8,17 +8,26 @@ priv extern service Lab {
     fn spawn(@ptr mut thread: [u64], attributes: u64, body: std.ffi.CFn<fn(u64) -> u64>, argument: u64) -> i32 = "pthread_create"
     fn join(thread: u64, result: u64) -> i32 = "pthread_join"
 
-    @objc("count") fn count(list: Borrowed) -> u64
-    @objc("objectAtIndex:") fn item(list: Borrowed, index: u64) -> Borrowed
-    @objc("objectForKey:") fn entry(dictionary: Borrowed, key: Object) -> Borrowed
-    @objc("unsignedIntValue") fn value(n: Borrowed) -> u32
-    @objc("processes") fn processes(tap: Object) -> Borrowed
-    @objc("isPrivate") fn is_private(tap: Object) -> bool
-    @objc("isMuted") fn mute(tap: Object) -> i64
-    @objc("isMixdown") fn is_mixdown(tap: Object) -> bool
-    @objc("isMono") fn is_mono(tap: Object) -> bool
-    @objc("isExclusive") fn is_exclusive(tap: Object) -> bool
+    fn sel(name: std.ffi.CStr) -> u64 = "sel_registerName"
+    fn send_u64(target: Borrowed, s: u64) -> u64 = "objc_msgSend"
+    fn send_at(target: Borrowed, s: u64, index: u64) -> Borrowed = "objc_msgSend"
+    fn send_key(target: Borrowed, s: u64, key: Object) -> Borrowed = "objc_msgSend"
+    fn send_u32(target: Borrowed, s: u64) -> u32 = "objc_msgSend"
+    fn send_borrowed_obj(target: Object, s: u64) -> Borrowed = "objc_msgSend"
+    fn send_bool_obj(target: Object, s: u64) -> bool = "objc_msgSend"
+    fn send_i64_obj(target: Object, s: u64) -> i64 = "objc_msgSend"
 }
+
+priv fn lab_count(list: Borrowed) -> u64 needs { Lab } { Lab.send_u64(list, Lab.sel(c"count")) }
+priv fn lab_item(list: Borrowed, index: u64) -> Borrowed needs { Lab } { Lab.send_at(list, Lab.sel(c"objectAtIndex:"), index) }
+priv fn lab_entry(dictionary: Borrowed, key: Object) -> Borrowed needs { Lab } { Lab.send_key(dictionary, Lab.sel(c"objectForKey:"), key) }
+priv fn lab_value(n: Borrowed) -> u32 needs { Lab } { Lab.send_u32(n, Lab.sel(c"unsignedIntValue")) }
+priv fn lab_processes(tap: Object) -> Borrowed needs { Lab } { Lab.send_borrowed_obj(tap, Lab.sel(c"processes")) }
+priv fn lab_is_private(tap: Object) -> bool needs { Lab } { Lab.send_bool_obj(tap, Lab.sel(c"isPrivate")) }
+priv fn lab_mute(tap: Object) -> i64 needs { Lab } { Lab.send_i64_obj(tap, Lab.sel(c"isMuted")) }
+priv fn lab_is_mixdown(tap: Object) -> bool needs { Lab } { Lab.send_bool_obj(tap, Lab.sel(c"isMixdown")) }
+priv fn lab_is_mono(tap: Object) -> bool needs { Lab } { Lab.send_bool_obj(tap, Lab.sel(c"isMono")) }
+priv fn lab_is_exclusive(tap: Object) -> bool needs { Lab } { Lab.send_bool_obj(tap, Lab.sel(c"isExclusive")) }
 
 // A rig is one session block plus buffer lists and samples that stand in for Core Audio's.
 @derive(Copy)
@@ -578,11 +587,11 @@ test "the tap description is private, stereo and muted only for playback" {
         for muted in [true, false] {
             let tap = describe_tap([101, 4000000000], muted)
             defer drop(move tap)
-            assert Lab.is_private(tap) && Lab.is_mixdown(tap) && !Lab.is_mono(tap) && !Lab.is_exclusive(tap)
-            assert Lab.mute(tap) == if muted { 2 } else { 0 }
-            let list = Lab.processes(tap)
-            assert Lab.count(list) == 2
-            assert Lab.value(Lab.item(list, 0)) == 101 && Lab.value(Lab.item(list, 1)) == 4000000000
+            assert lab_is_private(tap) && lab_is_mixdown(tap) && !lab_is_mono(tap) && !lab_is_exclusive(tap)
+            assert lab_mute(tap) == if muted { 2 } else { 0 }
+            let list = lab_processes(tap)
+            assert lab_count(list) == 2
+            assert lab_value(lab_item(list, 0)) == 101 && lab_value(lab_item(list, 1)) == 4000000000
             assert tap_uid_of(tap).len() == 36
         }
     }
@@ -591,11 +600,11 @@ test "the tap description is private, stereo and muted only for playback" {
 priv fn look_up(dictionary: Borrowed, key: str) -> Borrowed needs { Foundation, Lab } {
     let name = text(key)
     defer drop(move name)
-    Lab.entry(dictionary, name)
+    lab_entry(dictionary, name)
 }
 
 priv fn string_at(dictionary: Borrowed, key: str) -> str needs { Foundation, Lab } {
-    Foundation.utf8(look_up(dictionary, key)).to_str() ?? ""
+    Foundation.send_cstr(look_up(dictionary, key), Foundation.sel(c"UTF8String")).to_str() ?? ""
 }
 
 test "the aggregate description names one output, one tap and nothing shared" {
@@ -605,16 +614,16 @@ test "the aggregate description names one output, one tap and nothing shared" {
         let whole = describe_aggregate("Haut-parleurs é", "TAP")
         defer drop(move whole)
         let d = Borrowed { raw: whole.raw }
-        assert Lab.count(d) == 7
+        assert lab_count(d) == 7
         assert string_at(d, "uid") == "com.artery.transport.TAP"
         assert string_at(d, "master") == "Haut-parleurs é"
-        assert Lab.value(look_up(d, "private")) == 1 && Lab.value(look_up(d, "stacked")) == 0
+        assert lab_value(look_up(d, "private")) == 1 && lab_value(look_up(d, "stacked")) == 0
         let outputs = look_up(d, "subdevices")
-        assert Lab.count(outputs) == 1 && string_at(Lab.item(outputs, 0), "uid") == "Haut-parleurs é"
+        assert lab_count(outputs) == 1 && string_at(lab_item(outputs, 0), "uid") == "Haut-parleurs é"
         let taps = look_up(d, "taps")
-        assert Lab.count(taps) == 1 && string_at(Lab.item(taps, 0), "uid") == "TAP"
-        assert Lab.value(look_up(Lab.item(taps, 0), "drift")) == 1
-        assert Lab.value(look_up(Lab.item(outputs, 0), "drift")) == 0
+        assert lab_count(taps) == 1 && string_at(lab_item(taps, 0), "uid") == "TAP"
+        assert lab_value(look_up(lab_item(taps, 0), "drift")) == 1
+        assert lab_value(look_up(lab_item(outputs, 0), "drift")) == 0
     }
 }
 
