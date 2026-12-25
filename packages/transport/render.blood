@@ -1,0 +1,179 @@
+/// The audio callback. Everything here runs on Core Audio's real-time thread: no allocation, no
+/// locks, no waiting and no calls that could do any of those.
+namespace transport
+
+/// `AudioBuffer`, with the pointer kept as an address.
+@repr(C, nopad)
+@derive(Copy)
+priv struct Buffer { channels: u32, bytes: u32, data: u64 }
+
+/// A gain on its way to `goal`. `current` holds the exact value of the last frame.
+@repr(C, nopad)
+@derive(Copy)
+priv struct Ramp { current: f32 = 0.0, goal: f32 = 0.0, step: f32 = 0.0, remaining: u32 = 0 }
+
+/// One channel inside an interleaved buffer. `frames` is zero when there is none.
+@derive(Copy)
+priv struct Lane { data: u64 = 0, stride: u64 = 1, frames: u64 = 0 }
+
+// An AudioBufferList starts with a u32 count and four bytes of padding.
+priv const LIST_HEADER: u64 = 8
+priv const BUFFER_BYTES: u64 = 16
+// Beyond these the list is not something Core Audio would send.
+priv const MAX_BUFFERS: u32 = 256
+priv const MAX_CHANNELS: u32 = 1024
+
+/// `AudioDeviceIOProc`. The return value is unused by Core Audio.
+@c_fn("artery_transport_io")
+priv fn io(_device: u32, _now: u64, input: u64, _input_time: u64, output: u64, _output_time: u64, session: u64) -> i32 {
+    provide { std.Unsafe, Memory } { render(session, input, output) }
+    0i32
+}
+
+priv fn render(session: u64, input: u64, output: u64) needs { std.Unsafe, Memory } {
+    if session == 0 || !enter(session) { return }
+    defer leave(session)
+    let config = std.ffi.MutPtr.from_raw<Config>(session + CONFIG).read()
+    let (in_left, in_right) = input_lanes(input, config.input)
+    let (out_left, out_right) = output_lanes(output, config.left, config.right)
+    let playing = config.meter_only == 0
+
+    let frames = in_left.frames
+    if playing { frames = std.num.min(frames, out_left.frames) }
+    if frames == 0 { let _ = Memory.add64(session + FAULTS, 1, RELAXED) }
+
+    let ramp_at = std.ffi.MutPtr.from_raw<Ramp>(session + RAMP)
+    let ramp = ramp_at.read()
+    retarget(mut ramp, std.f32.from_bits(Memory.load32(session + TARGET, RELAXED)), config.ramp_frames)
+
+    // Room in the ring is decided once, so the reader always sees whole callbacks or their start.
+    let from = Memory.load64(session + WRITE_AT, RELAXED)
+    let room = RING_FRAMES - (from - Memory.load64(session + READ_AT, ACQUIRE))
+    let kept = std.num.min(frames, room)
+    let ring = std.ffi.MutPtr.from_raw<f32>(config.ring)
+
+    let mono = out_left.data == out_right.data
+    let heard: f32 = 0.0
+    let raw: f32 = 0.0
+    for i in 0..frames {
+        let l = sample(in_left, i)
+        let r = sample(in_right, i)
+        if i < kept {
+            let at = (from + i) % RING_FRAMES * 2
+            ring.write_at(at, l)
+            ring.write_at(at + 1, r)
+        }
+        raw = std.f32.max(raw, std.f32.max(std.f32.abs(l), std.f32.abs(r)))
+        if playing {
+            let gain = next_gain(mut ramp)
+            let a = l * gain
+            let b = r * gain
+            if mono {
+                a = (a + b) * 0.5
+                b = a
+            }
+            put(out_left, i, a)
+            put(out_right, i, b)
+            heard = std.f32.max(heard, std.f32.max(std.f32.abs(a), std.f32.abs(b)))
+        }
+    }
+    ramp_at.write(ramp)
+    Memory.store64(session + WRITE_AT, from + kept, RELEASE)
+    if kept < frames { let _ = Memory.add64(session + DROPPED, frames - kept, RELAXED) }
+
+    // Meters keep falling through callbacks that carried nothing.
+    let elapsed = std.num.max(frames, out_left.frames)
+    publish(session + INPUT_PEAK, raw, elapsed, config.fall_frames)
+    publish(session + PEAK, if playing { heard } else { raw }, elapsed, config.fall_frames)
+    let _ = Memory.add64(session + CALLS, 1, RELEASE)
+}
+
+priv fn buffer_at(list: u64, index: u32) -> Buffer needs { std.Unsafe } {
+    std.ffi.MutPtr.from_raw<Buffer>(list + LIST_HEADER + index.to_u64() * BUFFER_BYTES).read()
+}
+
+priv fn buffer_count(list: u64) -> u32 needs { std.Unsafe } {
+    if list == 0 { return 0 }
+    let count = std.ffi.MutPtr.from_raw<u32>(list).read()
+    if count > MAX_BUFFERS { 0 } else { count }
+}
+
+priv fn usable(b: Buffer) -> bool { b.data != 0 && b.data % 4 == 0 && b.channels != 0 && b.channels <= MAX_CHANNELS }
+
+priv fn lane(b: Buffer, channel: u32) -> Lane {
+    let stride = b.channels.to_u64()
+    Lane { data: b.data + channel.to_u64() * 4, stride, frames: b.bytes.to_u64() / (stride * 4) }
+}
+
+/// Left and right of the tap, whose buffers start at `first`: one interleaved buffer, two mono
+/// ones, or a single mono one heard on both sides.
+priv fn input_lanes(list: u64, first: u32) -> (Lane, Lane) needs { std.Unsafe } {
+    let count = buffer_count(list)
+    if first >= count { return (Lane {}, Lane {}) }
+    let b = buffer_at(list, first)
+    if !usable(b) { return (Lane {}, Lane {}) }
+    let left = lane(b, 0)
+    if b.channels > 1 { return (left, lane(b, 1)) }
+    if first + 1 < count {
+        let next = buffer_at(list, first + 1)
+        if usable(next) {
+            let right = lane(next, 0)
+            if right.frames == left.frames { return (left, right) }
+        }
+    }
+    (left, left)
+}
+
+/// Silence every output buffer and return the two channels to play into. Both lanes are empty
+/// unless both channels exist and agree about the number of frames.
+priv fn output_lanes(list: u64, left: u32, right: u32) -> (Lane, Lane) needs { std.Unsafe, Memory } {
+    let l = Lane {}
+    let r = Lane {}
+    let base: u32 = 0
+    for index in 0..buffer_count(list) {
+        let b = buffer_at(list, index)
+        if b.channels > MAX_CHANNELS { break }
+        if usable(b) {
+            let _ = Memory.fill(b.data, 0, b.bytes.to_u64())
+            if left >= base && left - base < b.channels { l = lane(b, left - base) }
+            if right >= base && right - base < b.channels { r = lane(b, right - base) }
+        }
+        base += b.channels
+    }
+    if l.frames == r.frames { (l, r) } else { (Lane {}, Lane {}) }
+}
+
+/// One sample, with anything that is not a finite number replaced by silence.
+priv fn sample(from: Lane, frame: u64) -> f32 needs { std.Unsafe } {
+    let x = std.ffi.MutPtr.from_raw<f32>(from.data).read_at(frame * from.stride)
+    if std.f32.is_finite(x) { x } else { 0.0 }
+}
+
+priv fn put(to: Lane, frame: u64, x: f32) needs { std.Unsafe } {
+    std.ffi.MutPtr.from_raw<f32>(to.data).write_at(frame * to.stride, x)
+}
+
+/// Aim at `goal` from wherever the ramp is now. Repeating the same goal lets it finish.
+priv fn retarget(mut ramp: Ramp, goal: f32, frames: u32) {
+    if ramp.goal == goal { return }
+    ramp.goal = goal
+    ramp.remaining = frames
+    ramp.step = (goal - ramp.current) / frames.to_f32()
+}
+
+/// Counting back from the goal lands on it exactly.
+priv fn next_gain(mut ramp: Ramp) -> f32 {
+    if ramp.remaining == 0 { return ramp.current }
+    ramp.remaining -= 1
+    ramp.current = ramp.goal - ramp.step * ramp.remaining.to_f32()
+    ramp.current
+}
+
+/// Raise a meter to `level`, or let it fall by about two thirds every `fall` frames.
+priv fn publish(address: u64, level: f32, frames: u64, fall: u32) needs { Memory } {
+    let before = std.f32.from_bits(Memory.load32(address, RELAXED))
+    let left = std.f32.max(0.0, 1.0 - frames.to_f32() / fall.to_f32())
+    let after = std.f32.max(level, before * left)
+    if after < 0.00001 { after = 0.0 }
+    Memory.store32(address, std.f32.to_bits(after), RELAXED)
+}

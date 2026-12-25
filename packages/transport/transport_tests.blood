@@ -1,0 +1,613 @@
+/// Offline tests. None of them creates a tap or an aggregate, or starts a device.
+namespace transport
+
+priv extern service Lab {
+    /// The callback by its C name, the way Core Audio reaches it.
+    fn io(device: u32, now: u64, input: u64, input_time: u64, output: u64, output_time: u64, session: u64) -> i32 = "artery_transport_io"
+    @c_symbol("artery_transport_test_thread") fn thread_body() -> std.ffi.CFn<fn(u64) -> u64>
+    fn spawn(@ptr mut thread: [u64], attributes: u64, body: std.ffi.CFn<fn(u64) -> u64>, argument: u64) -> i32 = "pthread_create"
+    fn join(thread: u64, result: u64) -> i32 = "pthread_join"
+
+    @objc("count") fn count(list: Borrowed) -> u64
+    @objc("objectAtIndex:") fn item(list: Borrowed, index: u64) -> Borrowed
+    @objc("objectForKey:") fn entry(dictionary: Borrowed, key: Object) -> Borrowed
+    @objc("unsignedIntValue") fn value(n: Borrowed) -> u32
+    @objc("processes") fn processes(tap: Object) -> Borrowed
+    @objc("isPrivate") fn is_private(tap: Object) -> bool
+    @objc("isMuted") fn mute(tap: Object) -> i64
+    @objc("isMixdown") fn is_mixdown(tap: Object) -> bool
+    @objc("isMono") fn is_mono(tap: Object) -> bool
+    @objc("isExclusive") fn is_exclusive(tap: Object) -> bool
+}
+
+// A rig is one session block plus buffer lists and samples that stand in for Core Audio's.
+@derive(Copy)
+priv struct Rig { session: u64, ring: u64, input: u64, output: u64, samples_in: u64, samples_out: u64 }
+
+priv const RIG_BYTES: u64 = 65536
+
+priv fn poke<T: std.Copy>(address: u64, move value: T) needs { std.Unsafe } { std.ffi.MutPtr.from_raw<T>(address).write(value) }
+priv fn peek<T: std.Copy>(address: u64) -> T needs { std.Unsafe } { std.ffi.MutPtr.from_raw<T>(address).read() }
+priv fn peek_f32(base: u64, index: u64) -> f32 needs { std.Unsafe } { peek<f32>(base + index * 4) }
+
+// Blood 0.0.19 emits invalid code for some `assert`s that compare f32 values directly. Passing the
+// result through a function avoids it.
+priv fn holds(condition: bool) -> bool { condition }
+priv fn near(a: f32, b: f32) -> bool { std.f32.abs(a - b) < 0.0001 }
+
+priv fn fresh(bytes: u64) -> u64 needs { Memory } {
+    let address = Memory.aligned(128, bytes)
+    let _ = Memory.fill(address, 0, bytes)
+    address
+}
+
+priv fn new_rig(config: Config, gain: f32) -> Rig needs { Memory } {
+    let (session, ring) = new_block(RING_FRAMES)
+    save_config(session, Config { ring, ..config })
+    Memory.store32(session + TARGET, std.f32.to_bits(gain), RELAXED)
+    Memory.store64(session + LIFE, LIVE, SEQ_CST)
+    Rig { session, ring, input: fresh(4096), output: fresh(4096), samples_in: fresh(RIG_BYTES), samples_out: fresh(RIG_BYTES) }
+}
+
+priv fn free_rig(rig: Rig) needs { Memory } {
+    for address in [rig.session, rig.ring, rig.input, rig.output, rig.samples_in, rig.samples_out] { Memory.free(address) }
+}
+
+priv fn stereo() -> Config {
+    Config { rate: 48000, ramp_frames: 480, fall_frames: 9600, right: 1 }
+}
+
+/// Point buffer `index` of `list` at `data`.
+priv fn set_buffer(list: u64, index: u32, channels: u32, bytes: u32, data: u64) needs { std.Unsafe } {
+    poke<Buffer>(list + LIST_HEADER + index.to_u64() * BUFFER_BYTES, Buffer { channels, bytes, data })
+}
+
+/// One interleaved stereo buffer on each side.
+priv fn plug_in(rig: Rig, frames: u32) needs { std.Unsafe } {
+    poke<u32>(rig.input, 1)
+    poke<u32>(rig.output, 1)
+    set_buffer(rig.input, 0, 2, frames * 8, rig.samples_in)
+    set_buffer(rig.output, 0, 2, frames * 8, rig.samples_out)
+}
+
+priv fn feed(rig: Rig, frames: u64, left: f32, right: f32) needs { std.Unsafe } {
+    for i in 0..frames {
+        poke<f32>(rig.samples_in + i * 8, left)
+        poke<f32>(rig.samples_in + i * 8 + 4, right)
+    }
+}
+
+priv fn cycle(rig: Rig) needs { Lab } { let _ = Lab.io(9, 0, rig.input, 0, rig.output, 0, rig.session) }
+
+/// Skip the ramp, as if the gain had been steady for a while.
+priv fn settle(rig: Rig, gain: f32) needs { std.Unsafe } {
+    poke<Ramp>(rig.session + RAMP, Ramp { current: gain, goal: gain })
+}
+
+test "steady gain scales each channel, meters both sides and keeps the raw input" {
+    provide { std.Unsafe, Memory, CoreAudio, Lab } {
+        assert !CoreAudio.callback().is_null()
+        let rig = new_rig(stereo(), 0.5)
+        defer free_rig(rig)
+        plug_in(rig, 128)
+        feed(rig, 128, 0.8, -0.4)
+        settle(rig, 0.5)
+        cycle(rig)
+        for i in 0..128u64 {
+            assert near(peek_f32(rig.samples_out, i * 2), 0.4)
+            assert near(peek_f32(rig.samples_out, i * 2 + 1), -0.2)
+        }
+        assert near(level(rig.session, PEAK), 0.4)
+        assert near(level(rig.session, INPUT_PEAK), 0.8)
+        assert counter(rig.session, CALLS) == 1 && counter(rig.session, FAULTS) == 0
+
+        let heard: [f32; 400] = [9.0; 400]
+        assert drain(rig.session, mut heard) == 128
+        assert holds(heard[0] == 0.8 && heard[1] == -0.4 && heard[254] == 0.8 && heard[255] == -0.4)
+        assert holds(heard[256] == 9.0)
+        assert drain(rig.session, mut heard) == 0
+        assert Memory.load64(rig.session + INSIDE, SEQ_CST) == 0
+    }
+}
+
+test "a gain change glides for 480 frames across callbacks and can turn around" {
+    provide { std.Unsafe, Memory, CoreAudio, Lab } {
+        assert !CoreAudio.callback().is_null()
+        let rig = new_rig(stereo(), 1.0)
+        defer free_rig(rig)
+        plug_in(rig, 160)
+        feed(rig, 160, 1.0, 1.0)
+        let last: f32 = 0.0
+        for block in 0..3u64 {
+            cycle(rig)
+            for i in 0..160u64 {
+                let now = peek_f32(rig.samples_out, i * 2)
+                assert near(now - last, 1.0 / 480.0)
+                assert holds(now == peek_f32(rig.samples_out, i * 2 + 1))
+                last = now
+            }
+        }
+        assert holds(last == 1.0)
+        cycle(rig)
+        assert holds(peek_f32(rig.samples_out, 0) == 1.0)
+
+        // Head for silence, change course a third of the way there.
+        Memory.store32(rig.session + TARGET, std.f32.to_bits(0.0), RELAXED)
+        cycle(rig)
+        let before = peek_f32(rig.samples_out, 318)
+        assert near(before, 2.0 / 3.0)
+        Memory.store32(rig.session + TARGET, std.f32.to_bits(1.0), RELAXED)
+        cycle(rig)
+        let after = peek_f32(rig.samples_out, 0)
+        assert holds(after > before && after - before < 0.001)
+        for _ in 0..2 { cycle(rig) }
+        assert holds(peek_f32(rig.samples_out, 318) == 1.0)
+    }
+}
+
+test "metering reads the app and leaves the output silent" {
+    provide { std.Unsafe, Memory, CoreAudio, Lab } {
+        assert !CoreAudio.callback().is_null()
+        let rig = new_rig(Config { meter_only: 1, ..stereo() }, 1.0)
+        defer free_rig(rig)
+        plug_in(rig, 64)
+        feed(rig, 64, 0.25, 0.75)
+        for i in 0..128u64 { poke<f32>(rig.samples_out + i * 4, 3.0) }
+        cycle(rig)
+        for i in 0..128u64 { assert holds(peek_f32(rig.samples_out, i) == 0.0) }
+        assert holds(level(rig.session, PEAK) == 0.75 && level(rig.session, INPUT_PEAK) == 0.75)
+        let heard: [f32; 128] = [0.0; 128]
+        assert holds(drain(rig.session, mut heard) == 64 && heard[1] == 0.75)
+        // No output at all is fine for a meter.
+        let _ = Lab.io(9, 0, rig.input, 0, 0, 0, rig.session)
+        assert counter(rig.session, FAULTS) == 0 && counter(rig.session, CALLS) == 2
+    }
+}
+
+test "the output's own microphone is never read" {
+    provide { std.Unsafe, Memory, CoreAudio, Lab } {
+        assert !CoreAudio.callback().is_null()
+        let rig = new_rig(Config { input: 1, ..stereo() }, 1.0)
+        defer free_rig(rig)
+        plug_in(rig, 32)
+        settle(rig, 1.0)
+        feed(rig, 32, 0.5, 0.5)
+        // Buffer 0 is a loud mono microphone, buffer 1 the tap.
+        let mic = fresh(4096)
+        defer Memory.free(mic)
+        for i in 0..32u64 { poke<f32>(mic + i * 4, 1.0) }
+        poke<u32>(rig.input, 2)
+        set_buffer(rig.input, 0, 1, 128, mic)
+        set_buffer(rig.input, 1, 2, 256, rig.samples_in)
+        cycle(rig)
+        assert holds(level(rig.session, INPUT_PEAK) == 0.5 && peek_f32(rig.samples_out, 0) == 0.5)
+        // With the tap missing it plays silence instead of falling back to the microphone.
+        poke<u32>(rig.input, 1)
+        cycle(rig)
+        assert holds(counter(rig.session, FAULTS) == 1 && peek_f32(rig.samples_out, 0) == 0.0)
+    }
+}
+
+test "split, multichannel and mono outputs" {
+    provide { std.Unsafe, Memory, CoreAudio, Lab } {
+        assert !CoreAudio.callback().is_null()
+        // Left on channel 3 of a four-channel stream, right on the mono stream after it.
+        let rig = new_rig(Config { left: 2, right: 4, ..stereo() }, 1.0)
+        defer free_rig(rig)
+        plug_in(rig, 16)
+        feed(rig, 16, 0.5, 0.25)
+        settle(rig, 1.0)
+        poke<u32>(rig.output, 2)
+        set_buffer(rig.output, 0, 4, 256, rig.samples_out)
+        set_buffer(rig.output, 1, 1, 64, rig.samples_out + 1024)
+        cycle(rig)
+        assert holds(peek_f32(rig.samples_out, 0) == 0.0 && peek_f32(rig.samples_out, 1) == 0.0)
+        assert holds(peek_f32(rig.samples_out, 2) == 0.5 && peek_f32(rig.samples_out, 3) == 0.0)
+        assert holds(peek_f32(rig.samples_out, 62) == 0.5 && peek_f32(rig.samples_out + 1024, 15) == 0.25)
+
+        // One speaker gets the average of both sides.
+        save_config(rig.session, Config { ring: rig.ring, left: 0, right: 0, ..stereo() })
+        poke<u32>(rig.output, 1)
+        set_buffer(rig.output, 0, 1, 64, rig.samples_out)
+        cycle(rig)
+        assert holds(peek_f32(rig.samples_out, 0) == 0.375 && peek_f32(rig.samples_out, 15) == 0.375)
+
+        // A tap split into two mono buffers, then a lone mono one.
+        poke<u32>(rig.input, 2)
+        set_buffer(rig.input, 0, 1, 64, rig.samples_in)
+        set_buffer(rig.input, 1, 1, 64, rig.samples_in + 4096)
+        for i in 0..16u64 {
+            poke<f32>(rig.samples_in + i * 4, 1.0)
+            poke<f32>(rig.samples_in + 4096 + i * 4, 0.0)
+        }
+        cycle(rig)
+        assert holds(peek_f32(rig.samples_out, 0) == 0.5)
+        poke<u32>(rig.input, 1)
+        cycle(rig)
+        assert holds(peek_f32(rig.samples_out, 0) == 1.0)
+        assert counter(rig.session, FAULTS) == 0
+    }
+}
+
+test "malformed buffers and bad samples become silence, not a crash" {
+    provide { std.Unsafe, Memory, CoreAudio, Lab } {
+        assert !CoreAudio.callback().is_null()
+        let rig = new_rig(stereo(), 1.0)
+        defer free_rig(rig)
+        plug_in(rig, 16)
+        feed(rig, 16, 1.0, 1.0)
+        settle(rig, 1.0)
+        assert Lab.io(9, 0, 0, 0, 0, 0, 0) == 0
+        assert Lab.io(9, 0, 0, 0, 0, 0, rig.session) == 0
+        set_buffer(rig.input, 0, 0, 128, rig.samples_in)
+        cycle(rig)
+        set_buffer(rig.input, 0, 2, 128, 0)
+        cycle(rig)
+        set_buffer(rig.input, 0, 2, 7, rig.samples_in)
+        cycle(rig)
+        set_buffer(rig.input, 0, 0xffffffff, 128, rig.samples_in)
+        cycle(rig)
+        poke<u32>(rig.input, 0xffffffff)
+        cycle(rig)
+        plug_in(rig, 16)
+        set_buffer(rig.output, 0, 2, 128, 0)
+        cycle(rig)
+        set_buffer(rig.output, 0, 0xffffffff, 128, rig.samples_out)
+        cycle(rig)
+        assert counter(rig.session, FAULTS) == 8 && counter(rig.session, CALLS) == 8
+
+        // An output shorter than the input plays what fits.
+        plug_in(rig, 16)
+        set_buffer(rig.output, 0, 2, 64, rig.samples_out)
+        poke<f32>(rig.samples_in, std.f32.NAN)
+        poke<f32>(rig.samples_in + 4, std.f32.INFINITY)
+        cycle(rig)
+        assert holds(peek_f32(rig.samples_out, 0) == 0.0 && peek_f32(rig.samples_out, 1) == 0.0)
+        assert holds(peek_f32(rig.samples_out, 2) == 1.0 && level(rig.session, PEAK) == 1.0)
+        assert counter(rig.session, WRITE_AT) == 8
+    }
+}
+
+test "meters hold a peak, fall smoothly and end at zero" {
+    provide { std.Unsafe, Memory, CoreAudio, Lab } {
+        assert !CoreAudio.callback().is_null()
+        let rig = new_rig(stereo(), 1.0)
+        defer free_rig(rig)
+        plug_in(rig, 480)
+        feed(rig, 480, 1.0, 1.0)
+        settle(rig, 1.0)
+        cycle(rig)
+        feed(rig, 480, 0.0, 0.0)
+        let last = level(rig.session, PEAK)
+        assert holds(last == 1.0)
+        for _ in 0..20 {
+            cycle(rig)
+            let now = level(rig.session, PEAK)
+            assert holds(now < last && now > last * 0.9)
+            last = now
+        }
+        // 200 ms later about a third is left.
+        assert holds(last > 0.3 && last < 0.4)
+        for _ in 0..300 { cycle(rig) }
+        assert holds(level(rig.session, PEAK) == 0.0)
+    }
+}
+
+test "the ring keeps order across its end and drops what does not fit" {
+    provide { std.Unsafe, Memory, CoreAudio, Lab } {
+        assert !CoreAudio.callback().is_null()
+        let rig = new_rig(stereo(), 1.0)
+        defer free_rig(rig)
+        plug_in(rig, 1000)
+        let heard: Vec<f32> = Vec.with_capacity<f32>(2000)
+        for _ in 0..2000 { heard.push(0.0) }
+        let next: u64 = 0
+        let expected: u64 = 0
+        // 150,000 frames, so the 65,536-frame ring wraps twice.
+        for _ in 0..150 {
+            for i in 0..1000u64 {
+                poke<f32>(rig.samples_in + i * 8, next.to_f32())
+                poke<f32>(rig.samples_in + i * 8 + 4, 0.0 - next.to_f32())
+                next += 1
+            }
+            cycle(rig)
+            assert drain(rig.session, mut heard) == 1000
+            for i in 0..1000u64 {
+                assert holds(heard[i * 2] == expected.to_f32() && heard[i * 2 + 1] == 0.0 - expected.to_f32())
+                expected += 1
+            }
+        }
+        assert counter(rig.session, DROPPED) == 0
+
+        // Nobody reads for 70 callbacks.
+        for _ in 0..70 { cycle(rig) }
+        assert counter(rig.session, DROPPED) == 70000 - RING_FRAMES
+        assert drain(rig.session, mut heard) == 1000
+        skip(rig.session)
+        assert drain(rig.session, mut heard) == 0
+        cycle(rig)
+        let odd: [f32; 7] = [0.0; 7]
+        assert drain(rig.session, mut odd) == 3
+        let none: [f32; 1] = [0.0]
+        assert drain(rig.session, mut none) == 0
+        assert drain(rig.session, mut heard) == 997
+    }
+}
+
+@c_fn("artery_transport_test_thread")
+priv fn on_foreign_thread(at: u64) -> u64 {
+    provide { std.Unsafe, Memory, Lab } {
+        let rig = peek<Rig>(at)
+        let heap = std.perf.heap_allocs()
+        let copies = std.perf.buffer_copies()
+        for _ in 0..200 { cycle(rig) }
+        poke<u64>(at + 256, std.perf.heap_allocs() - heap)
+        poke<u64>(at + 264, std.perf.buffer_copies() - copies)
+    }
+    0u64
+}
+
+test "a thread Blood did not make can run the callback without touching the heap" {
+    provide { std.Unsafe, Memory, CoreAudio, Lab } {
+        assert !CoreAudio.callback().is_null()
+        let rig = new_rig(stereo(), 0.5)
+        defer free_rig(rig)
+        plug_in(rig, 512)
+        feed(rig, 512, 0.5, 0.5)
+        let shared = fresh(512)
+        defer Memory.free(shared)
+        poke<Rig>(shared, rig)
+        poke<u64>(shared + 256, 99)
+        poke<u64>(shared + 264, 99)
+        let thread: [u64; 1] = [0]
+        assert Lab.spawn(mut thread, 0, Lab.thread_body(), shared) == 0
+
+        // Read and turn the fader meanwhile. Frames must neither repeat nor disappear.
+        let heard: [f32; 512] = [0.0; 512]
+        let seen: u64 = 0
+        while counter(rig.session, CALLS) < 200 {
+            seen += drain(rig.session, mut heard)
+            Memory.store32(rig.session + TARGET, std.f32.to_bits(if seen % 2 == 0 { 0.2 } else { 0.9 }), RELAXED)
+        }
+        assert Lab.join(thread[0], 0) == 0
+        while Memory.load64(rig.session + WRITE_AT, ACQUIRE) != Memory.load64(rig.session + READ_AT, ACQUIRE) {
+            seen += drain(rig.session, mut heard)
+        }
+        assert seen + counter(rig.session, DROPPED) == 200 * 512
+        assert peek<u64>(shared + 256) == 0 && peek<u64>(shared + 264) == 0
+        assert Memory.load64(rig.session + INSIDE, SEQ_CST) == 0
+    }
+}
+
+// A stand-in for Core Audio. `at` points to its notes:
+//   0 the step to fail at, 8 the calls so far as hex digits, 16 the session given to `install`,
+//   24 how many times `inspect` is not ready yet, 32 the output's own inputs, 40 the mask it got
+priv layer Rehearsal(at: u64): Hal needs { Memory } {
+    fn own_process() -> u32 { 77 }
+    fn find_device(uid: str, mut route: Route) -> i32 {
+        route = Route { device: 5, inputs: Memory.load32(at + 32, RELAXED), outputs: 1, left: 0, right: 1 }
+        note(at, 1)
+    }
+    fn create_tap(processes: [u32], muted: bool, mut tap: u32, mut tap_uid: str) -> i32 {
+        let status = note(at, 2)
+        if status == 0 { tap = 21; tap_uid = "tap" }
+        status
+    }
+    fn check_tap(tap: u32) -> i32 { note(at, 3) }
+    fn create_aggregate(device_uid: str, tap_uid: str, mut aggregate: u32) -> i32 {
+        let status = note(at, 4)
+        if status == 0 { aggregate = 41 }
+        status
+    }
+    fn inspect(aggregate: u32, route: Route, mut layout: Layout) -> i32 {
+        let waits = Memory.load64(at + 24, RELAXED)
+        if waits > 0 {
+            Memory.store64(at + 24, waits - 1, RELAXED)
+            return NOT_READY
+        }
+        layout = Layout { rate: 44100, inputs: route.inputs + 1, channels: 2 }
+        note(at, 5)
+    }
+    fn install(aggregate: u32, session: u64, mut proc: u64) -> i32 {
+        Memory.store64(at + 16, session, RELAXED)
+        let status = note(at, 6)
+        if status == 0 { proc = 61 }
+        status
+    }
+    fn mask_inputs(aggregate: u32, proc: u64, streams: u32, first_kept: u32) -> i32 {
+        Memory.store64(at + 40, (streams * 16 + first_kept).to_u64(), RELAXED)
+        note(at, 7)
+    }
+    fn run(aggregate: u32, proc: u64) -> i32 { note(at, 8) }
+    fn halt(aggregate: u32, proc: u64) { let _ = note(at, if aggregate == 41 && proc == 61 { 9 } else { 15 }) }
+    fn uninstall(aggregate: u32, proc: u64) { let _ = note(at, if aggregate == 41 && proc == 61 { 10 } else { 15 }) }
+    fn destroy_aggregate(aggregate: u32) { let _ = note(at, if aggregate == 41 { 11 } else { 15 }) }
+    fn destroy_tap(tap: u32) { let _ = note(at, if tap == 21 { 12 } else { 15 }) }
+}
+
+/// Write down a step, and fail with -step if this is the one that should.
+priv fn note(at: u64, step: u64) -> i32 needs { Memory } {
+    Memory.store64(at + 8, Memory.load64(at + 8, RELAXED) * 16 + step, RELAXED)
+    if Memory.load64(at, RELAXED) == step { 0 - step.to_i32() } else { 0 }
+}
+
+priv fn script(at: u64, fail_at: u64, waits: u64, inputs: u32) needs { Memory } {
+    let _ = Memory.fill(at, 0, 128)
+    Memory.store64(at, fail_at, RELAXED)
+    Memory.store64(at + 24, waits, RELAXED)
+    Memory.store32(at + 32, inputs, RELAXED)
+}
+
+test "a failure at any step undoes exactly the steps before it, newest first" {
+    provide { Memory } {
+        let at = fresh(128)
+        defer Memory.free(at)
+        provide { Sessions, Rehearsal(at) } {
+            // Step to fail at, the stage to report, and the calls expected.
+            let cases: [(u64, u32, u64); 8] = [
+                (1, STAGE_DEVICE, 0x1),
+                (2, STAGE_TAP, 0x12),
+                (3, STAGE_FORMAT, 0x123c),
+                (4, STAGE_AGGREGATE, 0x1234c),
+                (5, STAGE_LAYOUT, 0x12345bc),
+                (6, STAGE_CALLBACK, 0x123456bc),
+                (7, STAGE_INPUTS, 0x12345679abc),
+                (8, STAGE_START, 0x123456789abc),
+            ]
+            for c in cases {
+                script(at, c.0, 0, 1)
+                let opened = start([5, 6], "output", 1.0, false)
+                assert opened.handle == 0 && opened.stage == c.1 && opened.status == 0 - c.0.to_i32()
+                assert Memory.load64(at + 8, RELAXED) == c.2
+            }
+        }
+    }
+}
+
+test "start waits for the aggregate, masks a microphone, and stop tears down once" {
+    provide { Memory } {
+        let at = fresh(128)
+        defer Memory.free(at)
+        provide { Sessions, Rehearsal(at) } {
+            script(at, 0, 3, 2)
+            let opened = start([5], "output", 0.25, false)
+            assert opened.handle != 0 && opened.status == 0 && opened.stage == STAGE_RUNNING
+            assert opened.handle % 128 == 0 && Memory.load64(at + 16, RELAXED) == opened.handle
+            // Three streams, of which the first two are the microphone's.
+            assert Memory.load64(at + 40, RELAXED) == 0x32
+            assert Memory.load64(at + 8, RELAXED) == 0x12345678
+            let config = config_of(opened.handle)
+            assert config.input == 2 && config.proc == 61 && config.ramp_frames == 441
+            assert sample_rate(opened.handle) == 44100
+
+            set_gain(opened.handle, 7.0)
+            assert Memory.load32(opened.handle + TARGET, RELAXED) == std.f32.to_bits(1.0)
+            set_gain(opened.handle, std.f32.NAN)
+            assert Memory.load32(opened.handle + TARGET, RELAXED) == 0
+
+            stop(opened.handle)
+            assert Memory.load64(at + 8, RELAXED) == 0x123456789abc
+            // Everything about a stopped or zero handle is harmless.
+            let buffer: [f32; 4] = [0.0; 4]
+            for handle in [opened.handle, 0u64] {
+                stop(handle)
+                set_gain(handle, 0.5)
+                discard(handle)
+                assert holds(peak(handle) == 0.0 && input_peak(handle) == 0.0 && read(handle, mut buffer) == 0)
+                assert calls(handle) == 0 && faults(handle) == 0 && dropped(handle) == 0
+            }
+            assert Memory.load64(at + 8, RELAXED) == 0x123456789abc
+        }
+    }
+}
+
+test "an aggregate that never gets ready is given up on" {
+    provide { Memory } {
+        let at = fresh(128)
+        defer Memory.free(at)
+        provide { Sessions, Rehearsal(at) } {
+            script(at, 0, 1000, 0)
+            let opened = start([5], "output", 1.0, true)
+            assert opened.handle == 0 && opened.stage == STAGE_LAYOUT && opened.status == NOT_READY
+            assert Memory.load64(at + 24, RELAXED) == 900
+            assert Memory.load64(at + 8, RELAXED) == 0x1234bc
+        }
+    }
+}
+
+test "sessions are independent and a late callback finds a closed door" {
+    provide { std.Unsafe, Memory, CoreAudio, Lab } {
+        assert !CoreAudio.callback().is_null()
+        let at = fresh(128)
+        defer Memory.free(at)
+        let rig = new_rig(stereo(), 1.0)
+        defer free_rig(rig)
+        plug_in(rig, 480)
+        feed(rig, 480, 1.0, 1.0)
+        provide { Sessions, Rehearsal(at) } {
+            let a = start([5], "one", 1.0, false).handle
+            script(at, 0, 0, 0)
+            let b = start([5], "two", 0.5, false).handle
+            script(at, 0, 0, 0)
+            assert a != 0 && b != 0 && a != b
+            for handle in [a, b, b] { let _ = Lab.io(9, 0, rig.input, 0, rig.output, 0, handle) }
+            assert calls(a) == 1 && calls(b) == 2
+            assert holds(peak(a) == 1.0 && peak(b) == 0.5)
+            stop(a)
+            assert Lab.io(9, 0, rig.input, 0, rig.output, 0, a) == 0
+            assert holds(calls(a) == 1 && calls(b) == 2 && peak(a) == 0.0)
+            let heard: [f32; 2000] = [0.0; 2000]
+            assert read(b, mut heard) == 960 && read(a, mut heard) == 0
+            stop(b)
+        }
+    }
+}
+
+test "bad requests are refused before Core Audio is asked for anything" {
+    provide { Live } {
+        let none: [u32; 0] = []
+        for opened in [start(none, "x", 1.0, false), start([0], "x", 1.0, false), start([5], "", 1.0, false)] {
+            assert opened.handle == 0 && opened.stage == STAGE_ARGUMENTS && opened.status == -50
+        }
+    }
+}
+
+test "the real engine reports an output that does not exist" {
+    provide { Live } {
+        let opened = start([0x7ffffff0], "artery-no-such-output", 1.0, true)
+        assert opened.handle == 0 && opened.stage == STAGE_DEVICE && opened.status == BAD_DEVICE
+        assert explain(opened) == "Failed while finding the output: '!dev'"
+    }
+}
+
+test "status codes read the way Apple writes them" {
+    assert status_text(NOT_READY) == "'nrdy'" && status_text(-50) == "-50" && status_text(0) == "0"
+    assert explain(Opened { handle: 1, status: 0, stage: 0 }) == "running"
+}
+
+test "the tap description is private, stereo and muted only for playback" {
+    provide { Foundation, Lab } {
+        let pool = Foundation.push_pool()
+        defer Foundation.pop_pool(pool)
+        for muted in [true, false] {
+            let tap = describe_tap([101, 4000000000], muted)
+            defer drop(move tap)
+            assert Lab.is_private(tap) && Lab.is_mixdown(tap) && !Lab.is_mono(tap) && !Lab.is_exclusive(tap)
+            assert Lab.mute(tap) == if muted { 2 } else { 0 }
+            let list = Lab.processes(tap)
+            assert Lab.count(list) == 2
+            assert Lab.value(Lab.item(list, 0)) == 101 && Lab.value(Lab.item(list, 1)) == 4000000000
+            assert tap_uid_of(tap).len() == 36
+        }
+    }
+}
+
+priv fn look_up(dictionary: Borrowed, key: str) -> Borrowed needs { Foundation, Lab } {
+    let name = text(key)
+    defer drop(move name)
+    Lab.entry(dictionary, name)
+}
+
+priv fn string_at(dictionary: Borrowed, key: str) -> str needs { Foundation, Lab } {
+    Foundation.utf8(look_up(dictionary, key)).to_str() ?? ""
+}
+
+test "the aggregate description names one output, one tap and nothing shared" {
+    provide { Foundation, Lab } {
+        let pool = Foundation.push_pool()
+        defer Foundation.pop_pool(pool)
+        let whole = describe_aggregate("Haut-parleurs é", "TAP")
+        defer drop(move whole)
+        let d = Borrowed { raw: whole.raw }
+        assert Lab.count(d) == 7
+        assert string_at(d, "uid") == "com.artery.transport.TAP"
+        assert string_at(d, "master") == "Haut-parleurs é"
+        assert Lab.value(look_up(d, "private")) == 1 && Lab.value(look_up(d, "stacked")) == 0
+        let outputs = look_up(d, "subdevices")
+        assert Lab.count(outputs) == 1 && string_at(Lab.item(outputs, 0), "uid") == "Haut-parleurs é"
+        let taps = look_up(d, "taps")
+        assert Lab.count(taps) == 1 && string_at(Lab.item(taps, 0), "uid") == "TAP"
+        assert Lab.value(look_up(Lab.item(taps, 0), "drift")) == 1
+        assert Lab.value(look_up(Lab.item(outputs, 0), "drift")) == 0
+    }
+}

@@ -1,0 +1,379 @@
+namespace archive
+
+// Every sample here is digital silence and nothing opens an audio device. Silence still has two
+// bit patterns, +0.0 and -0.0, so a pattern of signs shows whether each sample landed in place.
+priv fn silent(first: u64, frames: u64) -> Vec<f32> {
+    let out: Vec<f32> = Vec.with_capacity<f32>(frames * 2)
+    for f in first..first + frames {
+        out.push(if f * f % 7 < 3 { -0.0 } else { 0.0 })
+        out.push(if f % 5 == 1 { -0.0 } else { 0.0 })
+    }
+    out
+}
+
+priv fn is_silent_from(file: [u8], first: u64, frames: u64) -> bool {
+    let want = silent(first, frames)
+    for i in 0..want.len() {
+        if u32_at(file, HEADER_BYTES + i * 4) != want[i].to_bits() { return false }
+    }
+    true
+}
+
+priv fn u16_at(b: [u8], at: u64) -> u32 { b[at].to_u32() | (b[at + 1].to_u32() << 8) }
+priv fn u32_at(b: [u8], at: u64) -> u32 { u16_at(b, at) | (u16_at(b, at + 2) << 16) }
+priv fn u64_at(b: [u8], at: u64) -> u64 { u32_at(b, at).to_u64() | (u32_at(b, at + 4).to_u64() << 32) }
+priv fn tag_at(b: [u8], at: u64, tag: str) -> bool { std.bytes.eq(b[at..at + 4], std.bytes.of_str(tag)) }
+
+/// Whether `b` starts with a plain header for `data_bytes` of stereo Float32.
+priv fn is_wav(b: [u8], rate: u32, data_bytes: u32) -> bool {
+    tag_at(b, 0, "RIFF") && u32_at(b, 4) == 86 + data_bytes && tag_at(b, 8, "WAVE")
+        && tag_at(b, 12, "JUNK") && u32_at(b, 16) == 28
+        && tag_at(b, 48, "fmt ") && u32_at(b, 52) == 18
+        && u16_at(b, 56) == 3 && u16_at(b, 58) == 2
+        && u32_at(b, 60) == rate && u32_at(b, 64) == rate * 8
+        && u16_at(b, 68) == 8 && u16_at(b, 70) == 32 && u16_at(b, 72) == 0
+        && tag_at(b, 74, "fact") && u32_at(b, 78) == 4 && u32_at(b, 82) == data_bytes / 8
+        && tag_at(b, 86, "data") && u32_at(b, 90) == data_bytes
+}
+
+/// Runs `edit` on a live recording, to set up states a test can't reach from outside.
+priv fn poke(handle: u64, edit: |mut Recording| -> () from { edit }) {
+    let .Some(_) = std.hot.try_with_box_mut<Recording, ()>(handle) { mut r => edit(mut r) } else {
+        assert false
+        return
+    }
+}
+
+/// Lets every started write land and the header catch up.
+priv fn catch_up(handle: u64) needs { Native } {
+    let .Some(r) = std.hot.try_box_take<Recording>(handle) else { assert false; return }
+    for _ in 0..2 { settle(mut r); pump(mut r) }
+    settle(mut r)
+    std.hot.box_put<Recording>(handle, move r)
+}
+
+/// Points a recording at another descriptor and returns the one it had.
+priv fn swap_fd(handle: u64, move fd: std.os.Fd) -> std.os.Fd {
+    let r = std.hot.box_take<Recording>(handle)
+    let old = std.mem.replace(mut r.fd, move fd)
+    std.hot.box_put<Recording>(handle, move r)
+    old
+}
+
+test "an empty recording is a complete WAV" {
+    provide { std.sys.Host, Native } {
+        let dir = std.r#test.TempDir.with_prefix("archive")?
+        defer std.r#test.TempDir.close(move dir)?
+        let path = dir.join("empty.wav")?
+        let rec = open(path, 48000)
+        assert rec != 0
+        assert write(rec, [])
+        assert close(rec)
+        let file = std.sys.Fs.read(path)?
+        assert file.len() == 94 && is_wav(file, 48000, 0)
+    }
+}
+
+test "the header says stereo Float32 at each rate" {
+    for rate in [8000u32, 44100, 48000, 96000, 192000, 768000] {
+        let h = header(rate, 4096)
+        assert h.len() == HEADER_BYTES && is_wav(h, rate, 4096)
+    }
+}
+
+test "samples land in order across blocks and uneven writes" {
+    provide { std.sys.Host, Native } {
+        let dir = std.r#test.TempDir.with_prefix("archive")?
+        defer std.r#test.TempDir.close(move dir)?
+        let path = dir.join("long.wav")?
+        let rec = open(path, 44100)
+        // About three and a half blocks, in sizes that never line up with one.
+        let frames: u64 = 0
+        let step: u64 = 1
+        while frames < 115000 {
+            assert write(rec, silent(frames, step))
+            frames += step
+            step = step * 5 % 4099 + 1
+        }
+        assert frames * FRAME_BYTES > 3 * SLOT_BYTES
+        assert close(rec)
+        let file = std.sys.Fs.read(path)?
+        assert file.len() == HEADER_BYTES + frames * FRAME_BYTES
+        assert is_wav(file, 44100, (frames * FRAME_BYTES).to_u32())
+        assert is_silent_from(file, 0, frames)
+    }
+}
+
+test "samples past full scale are kept and non-finite ones become silence" {
+    assert clean(1.0) == 1.0 && clean(-1.5) == -1.5 && clean(0.0) == 0.0
+    let zero: f32 = 0.0
+    let nan = zero / zero
+    let inf = 1.0f32 / zero
+    provide { std.sys.Host, Native } {
+        let dir = std.r#test.TempDir.with_prefix("archive")?
+        defer std.r#test.TempDir.close(move dir)?
+        let path = dir.join("nan.wav")?
+        let rec = open(path, 48000)
+        let bad: [f32; 4] = [nan, inf, -0.0, 0.0 - inf]
+        assert write(rec, bad)
+        assert close(rec)
+        let file = std.sys.Fs.read(path)?
+        assert is_wav(file, 48000, 16)
+        assert u32_at(file, 94) == 0 && u32_at(file, 98) == 0
+        assert u32_at(file, 102) == 0x8000_0000u32 && u32_at(file, 106) == 0
+    }
+}
+
+test "the header turns into RF64 where 32-bit sizes run out" {
+    // 86 header bytes count towards the RIFF size, and all ones is reserved for RF64.
+    let last: u64 = (4294967295 - 87) / 8 * 8
+    assert is_wav(header(48000, last), 48000, last.to_u32())
+    let h = header(48000, last + 8)
+    assert h.len() == HEADER_BYTES
+    assert tag_at(h, 0, "RF64") && u32_at(h, 4) == U32_MAX && tag_at(h, 8, "WAVE")
+    assert tag_at(h, 12, "ds64") && u32_at(h, 16) == 28
+    assert u64_at(h, 20) == last + 8 + 86 && u64_at(h, 28) == last + 8
+    assert u64_at(h, 36) == (last + 8) / 8 && u32_at(h, 44) == 0
+    assert tag_at(h, 74, "fact") && u32_at(h, 82) == U32_MAX
+    assert tag_at(h, 86, "data") && u32_at(h, 90) == U32_MAX
+}
+
+test "a recording can run past 4 GiB" {
+    provide { std.sys.Host, Native } {
+        let dir = std.r#test.TempDir.with_prefix("archive")?
+        defer std.r#test.TempDir.close(move dir)?
+        let path = dir.join("large.wav")?
+        let rec = open(path, 48000)
+        // Start just short of the limit. The skipped part is a hole, so it takes no real space.
+        let skipped: u64 = 4294967296 - 4096
+        poke(rec) { mut r => r.accepted = skipped }
+        assert write(rec, silent(0, 70000))
+        assert close(rec)
+        let data = skipped + 70000 * FRAME_BYTES
+        let fd = std.sys.Fs.open(path, .Read)?
+        defer std.sys.Fs.close(move fd)?
+        assert std.sys.Fs.size(fd)? == HEADER_BYTES + data
+        let head = std.bytes.Bytes.new()
+        assert std.sys.Fs.read_at(fd, 0, HEADER_BYTES, mut head)? == HEADER_BYTES
+        assert tag_at(head, 0, "RF64") && u64_at(head, 28) == data
+        let tail = std.bytes.Bytes.zeroed(HEADER_BYTES)
+        assert std.sys.Fs.read_at(fd, HEADER_BYTES + skipped, 560000, mut tail)? == 560000
+        assert is_silent_from(tail, 0, 70000)
+    }
+}
+
+test "bad paths and rates return 0 and leave nothing behind" {
+    provide { std.sys.Host, Native } {
+        let dir = std.r#test.TempDir.with_prefix("archive")?
+        defer std.r#test.TempDir.close(move dir)?
+        assert open("", 48000) == 0
+        assert open(dir.path(), 48000) == 0
+        assert open("${dir.path()}/missing/a.wav", 48000) == 0
+        assert open("${dir.path()}/a\0b.wav", 48000) == 0
+        for rate in [0u32, 1, 7999, 768001, U32_MAX] { assert open(dir.join("rate.wav")?, rate) == 0 }
+        assert std.sys.Fs.list(dir.path())?.is_empty()
+    }
+}
+
+test "an existing file or link is never touched" {
+    provide { std.sys.Host, Native } {
+        let dir = std.r#test.TempDir.with_prefix("archive")?
+        defer std.r#test.TempDir.close(move dir)?
+        let taken = dir.join("taken.wav")?
+        std.sys.write_text(taken, "keep me")?
+        assert open(taken, 48000) == 0
+        assert std.sys.Fs.read_text(taken)? == "keep me"
+
+        let link = dir.join("link.wav")?
+        let target = dir.join("target.wav")?
+        std.sys.Fs.symlink(target, link)?
+        assert open(link, 48000) == 0
+        assert !std.sys.Fs.exists(target)? && std.sys.Fs.exists(link)?
+
+        // The same goes for a recording, both while it runs and once it is done.
+        let path = dir.join("take.wav")?
+        let rec = open(path, 48000)
+        assert write(rec, silent(0, 100))
+        assert open(path, 48000) == 0
+        assert close(rec)
+        assert open(path, 48000) == 0
+        assert is_wav(std.sys.Fs.read(path)?, 48000, 800)
+    }
+}
+
+test "handles that aren't open are refused" {
+    provide { std.sys.Host, Native } {
+        let dir = std.r#test.TempDir.with_prefix("archive")?
+        defer std.r#test.TempDir.close(move dir)?
+        for bad in [0u64, 1, 12345, 18446744073709551615] {
+            assert !write(bad, [0.0, 0.0]) && !close(bad)
+        }
+        let rec = open(dir.join("a.wav")?, 48000)
+        assert close(rec) && !close(rec) && !write(rec, [0.0, 0.0])
+        // A new recording doesn't bring an old handle back.
+        let next = open(dir.join("b.wav")?, 48000)
+        assert next != rec && !write(rec, [0.0, 0.0]) && !close(rec)
+        assert write(next, [0.0, 0.0]) && close(next)
+    }
+}
+
+test "a refused write records nothing and the recording goes on" {
+    provide { std.sys.Host, Native } {
+        let dir = std.r#test.TempDir.with_prefix("archive")?
+        defer std.r#test.TempDir.close(move dir)?
+        let path = dir.join("odd.wav")?
+        let rec = open(path, 48000)
+        assert write(rec, silent(0, 10))
+        assert !write(rec, [0.0]) && !write(rec, [0.0, 0.0, 0.0])
+        let huge: Vec<f32> = [0.0 for _ in 0..MAX_WRITE_SAMPLES + 2]
+        assert !write(rec, huge)
+        assert write(rec, silent(10, 10))
+        assert close(rec)
+        let file = std.sys.Fs.read(path)?
+        assert file.len() == 254 && is_wav(file, 48000, 160) && is_silent_from(file, 0, 20)
+    }
+}
+
+test "two recordings run side by side" {
+    provide { std.sys.Host, Native } {
+        let dir = std.r#test.TempDir.with_prefix("archive")?
+        defer std.r#test.TempDir.close(move dir)?
+        let a = open(dir.join("a.wav")?, 48000)
+        let b = open(dir.join("b.wav")?, 96000)
+        assert a != 0 && b != 0 && a != b
+        for i in 0..40u64 {
+            assert write(a, silent(i * 1024, 1024)) && write(b, silent(i * 512, 512))
+        }
+        assert close(a) && close(b)
+        let first = std.sys.Fs.read(dir.join("a.wav")?)?
+        let second = std.sys.Fs.read(dir.join("b.wav")?)?
+        assert is_wav(first, 48000, 327680) && is_silent_from(first, 0, 40960)
+        assert is_wav(second, 96000, 163840) && is_silent_from(second, 0, 20480)
+    }
+}
+
+test "the queue is bounded, and a full one clears" {
+    assert MAX_WRITE_SAMPLES * 4 == (SLOTS - 1) * SLOT_BYTES
+    provide { std.sys.Host, Native } {
+        let dir = std.r#test.TempDir.with_prefix("archive")?
+        defer std.r#test.TempDir.close(move dir)?
+        let path = dir.join("full.wav")?
+        let rec = open(path, 48000)
+        // A disk that has stopped: nothing new reaches the kernel.
+        poke(rec) { mut r => r.in_flight_max = 0 }
+        let block = silent(0, 32768)
+        let taken: u64 = 0
+        while taken < 100 && write(rec, block) { taken += 1 }
+        assert taken == SLOTS && !write(rec, [0.0, 0.0])
+        poke(rec) { mut r => r.in_flight_max = MAX_IN_FLIGHT }
+        assert !write(rec, block)
+        catch_up(rec)
+        assert write(rec, block)
+        assert close(rec)
+        let file = std.sys.Fs.read(path)?
+        assert is_wav(file, 48000, 33 * 262144) && file.len() == 94 + 33 * 262144
+    }
+}
+
+test "the file on disk is a valid WAV while recording" {
+    provide { std.sys.Host, Native } {
+        let dir = std.r#test.TempDir.with_prefix("archive")?
+        defer std.r#test.TempDir.close(move dir)?
+        let path = dir.join("live.wav")?
+        let rec = open(path, 48000)
+        assert is_wav(std.sys.Fs.read(path)?, 48000, 0)
+        assert write(rec, silent(0, 70000))
+        catch_up(rec)
+        // Two whole blocks have landed. The rest is still in memory and isn't claimed.
+        let file = std.sys.Fs.read(path)?
+        assert is_wav(file, 48000, 524288) && is_silent_from(file, 0, 65536)
+        assert close(rec)
+        assert is_wav(std.sys.Fs.read(path)?, 48000, 560000)
+    }
+}
+
+test "a disk error stops the recording, and close saves it if the disk is back" {
+    provide { std.sys.Host, Native } {
+        let dir = std.r#test.TempDir.with_prefix("archive")?
+        defer std.r#test.TempDir.close(move dir)?
+        let path = dir.join("back.wav")?
+        let rec = open(path, 48000)
+        assert write(rec, silent(0, 1000))
+        // A read-only descriptor refuses every write.
+        let good = swap_fd(rec, std.sys.Fs.open(path, .Read)?)
+        assert write(rec, silent(1000, 40000))
+        catch_up(rec)
+        assert !write(rec, silent(41000, 10)) && !write(rec, [])
+        std.sys.Fs.close(swap_fd(rec, move good))?
+        assert close(rec)
+        let file = std.sys.Fs.read(path)?
+        assert is_wav(file, 48000, 328000) && is_silent_from(file, 0, 41000)
+    }
+}
+
+test "after a lasting disk error close is false and the file keeps what landed" {
+    provide { std.sys.Host, Native } {
+        let dir = std.r#test.TempDir.with_prefix("archive")?
+        defer std.r#test.TempDir.close(move dir)?
+        let path = dir.join("gone.wav")?
+        let rec = open(path, 48000)
+        assert write(rec, silent(0, 40000))
+        catch_up(rec)
+        let good = swap_fd(rec, std.sys.Fs.open(path, .Read)?)
+        assert write(rec, silent(40000, 40000))
+        catch_up(rec)
+        assert !write(rec, silent(80000, 10))
+        assert !close(rec) && !close(rec)
+        std.sys.Fs.close(move good)?
+        let file = std.sys.Fs.read(path)?
+        assert is_wav(file, 48000, 262144) && is_silent_from(file, 0, 32768)
+    }
+}
+
+test "an error the kernel reports later stops the recording" {
+    provide { std.sys.Host, Native } {
+        let dir = std.r#test.TempDir.with_prefix("archive")?
+        defer std.r#test.TempDir.close(move dir)?
+        let path = dir.join("later.wav")?
+        let rec = open(path, 48000)
+        poke(rec) { mut r => r.in_flight_max = 0 }
+        assert write(rec, silent(0, 32768))
+        // No file can be this long, but the kernel only finds out once it tries the write.
+        let too_far: u64 = 9223372036854000000
+        poke(rec) { mut r => { r.slots[0].at = too_far; r.in_flight_max = 1 } }
+        let .Some(r) = std.hot.try_box_take<Recording>(rec) else { assert false; return }
+        assert submit(mut r, 0) && !r.failed
+        settle(mut r)
+        assert r.failed && r.slots[0].phase == Phase.Queued && r.slots[0].done == 0
+        r.slots[0].at = 0
+        std.hot.box_put<Recording>(rec, move r)
+        assert !write(rec, [0.0, 0.0])
+        assert close(rec)
+        let file = std.sys.Fs.read(path)?
+        assert is_wav(file, 48000, 262144) && is_silent_from(file, 0, 32768)
+    }
+}
+
+test "close cuts the file back to the last sample before a gap" {
+    provide { std.sys.Host, Native } {
+        let dir = std.r#test.TempDir.with_prefix("archive")?
+        defer std.r#test.TempDir.close(move dir)?
+        let path = dir.join("gap.wav")?
+        let rec = open(path, 48000)
+        assert write(rec, silent(0, 40000))
+        catch_up(rec)
+        // The second block can't be written, though something after it already was.
+        let other = std.sys.Fs.open(path, .WriteOnly)?
+        defer std.sys.Fs.close(move other)?
+        let _ = std.sys.Fs.write_at(other, 900000, [0u8, 0, 0, 0])?
+        let .Some(r) = std.hot.try_box_take<Recording>(rec) else { assert false; return }
+        let memory = r.memory
+        r.memory = 0
+        std.hot.box_put<Recording>(rec, move r)
+        assert !close(rec)
+        Native.free(memory)
+        let file = std.sys.Fs.read(path)?
+        assert file.len() == HEADER_BYTES + SLOT_BYTES
+        assert is_wav(file, 48000, 262144) && is_silent_from(file, 0, 32768)
+    }
+}

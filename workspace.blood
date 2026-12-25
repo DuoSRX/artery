@@ -1,1 +1,1 @@
-Workspace { members: ["app", "packages/catalog", "packages/balance", "packages/mixer"] }
+Workspace { members: ["app", "tools/silence", "packages/catalog", "packages/archive", "packages/transport", "packages/balance", "packages/mixer"] }

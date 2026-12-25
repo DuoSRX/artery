@@ -1,0 +1,40 @@
+namespace artery
+
+// No PID argument and no fallback to the first active app. The only permitted
+// source for this diagnostic is the child whose pipe we own.
+priv fn test_object(mut child: std.sys.PipeChild) -> Option<u32>
+        needs { std.sys.Process, std.sys.Clock, catalog.Native } {
+    let bytes = std.bytes.Bytes.with_capacity(8)
+    let n = child.read_within(mut bytes, 5_000_000_000) ?? 0
+    if n != 1 || bytes.view_of()[0] != 'R' { return .None }
+    for _ in 0..80 {
+        if catalog.playback_object(child.pid()) is .Some(id) { return .Some(id) }
+        std.sys.Clock.sleep(std.time.millis(25))
+    }
+    .None
+}
+
+priv fn verify_source(tap: bool) -> bool needs { std.sys.Stdio, std.sys.Process, std.sys.Clock, catalog.Native, transport.Engine } {
+    let exe = std.sys.Process.self_path() ?? ""
+    let dir = std.path.parent(exe) ?? ""
+    if dir == "" { return false }
+    let cmd = std.sys.command(std.path.join(dir, "ArteryProbe"))
+    cmd.stderr = .Inherit
+    cmd.timeout_ns = 120_000_000_000
+    let .Ok(child) = try std.sys.spawn_stdin(cmd) else {
+        std.sys.Stdio.eprintln("Build the bundled ArteryProbe helper first.")
+        return false
+    }
+    let ready = test_object(mut child)
+    let ok = if ready is .Some(id) {
+        std.sys.Stdio.eprintln("Isolated silent playback client ready · Core Audio object $id")
+        !tap || verify_tap(child.pid(), id)
+    } else {
+        std.sys.Stdio.eprintln("Could not identify the silent playback client. No tap opened.")
+        false
+    }
+    let status = std.sys.PipeChild.close_exit(move child) ?? std.sys.Exit.Unknown
+    let passed = ok && status == .Code(0)
+    if passed { std.sys.Stdio.eprintln("Artery diagnostic passed") }
+    passed
+}

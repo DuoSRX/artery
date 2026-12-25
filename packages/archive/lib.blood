@@ -1,0 +1,378 @@
+namespace archive
+
+// A stereo Float32 WAV sink for the control thread. `write` copies samples into a fixed 8 MiB
+// queue and hands full blocks to the kernel's asynchronous I/O, so it never waits for the disk.
+// `close` does wait: it drains the queue, writes the final header and syncs the file.
+//
+// The header is refreshed as blocks land, so a crash leaves a playable file that is missing only
+// the newest blocks. A block is 0.7 seconds at 48 kHz. Past 4 GiB the same header becomes RF64
+// (EBU Tech 3306), using space reserved at the start of the file.
+//
+//     provide { archive.System } {
+//         let rec = archive.open(path, 48000)
+//         let ok = archive.write(rec, frames)
+//         let whole = archive.close(rec)
+//     }
+
+pub const MIN_RATE: u32 = 8000
+pub const MAX_RATE: u32 = 768000
+
+/// The most samples one `write` can take. The queue holds one more block than this, so a call
+/// up to this size always fits once earlier blocks have reached the disk.
+pub const MAX_WRITE_SAMPLES: u64 = 2031616
+
+priv const SLOTS: u64 = 32
+priv const SLOT_BYTES: u64 = 262144
+priv const FRAME_BYTES: u64 = 8
+priv const HEADER_BYTES: u64 = 94
+priv const MAX_IN_FLIGHT: u64 = 4
+priv const U32_MAX: u32 = 4294967295
+
+/// Darwin's `struct aiocb`. A zero `notify` is `SIGEV_NONE`: completion is polled.
+@repr(C)
+priv struct Control {
+    fd: i32
+    offset: i64
+    buf: u64
+    nbytes: u64
+    priority: i32 = 0
+    notify: i32 = 0
+    signal: i32 = 0
+    notify_value: u64 = 0
+    notify_fn: u64 = 0
+    notify_attr: u64 = 0
+    opcode: i32 = 0
+}
+
+/// The C calls behind the queue. Every `u64` address points into a recording's own allocation.
+pub extern service Native {
+    priv fn aio_write(cb: u64) -> i32 fails { std.os.Errno } = "aio_write";
+    priv fn aio_error(cb: u64) -> i32 = "aio_error";
+    priv fn aio_return(cb: u64) -> std.ffi.CSsize = "aio_return";
+    priv fn aio_suspend(@ptr list: [u64], count: i32, timeout: u64) -> i32 = "aio_suspend";
+    priv fn pwrite(fd: i32, from: u64, count: std.ffi.CSize, offset: i64) -> std.ffi.CSsize fails { std.os.Errno } = "pwrite";
+    priv fn calloc(count: std.ffi.CSize, size: std.ffi.CSize) -> u64 = "calloc";
+    priv fn put_samples(to: u64, @ptr from: [f32], bytes: std.ffi.CSize) -> u64 = "memcpy";
+    priv fn put_bytes(to: u64, @ptr from: [u8], bytes: std.ffi.CSize) -> u64 = "memcpy";
+    priv fn put_control(to: u64, from: Control, bytes: std.ffi.CSize) -> u64 = "memcpy";
+    priv fn free(at: u64) = "free";
+}
+
+/// What a recording needs from the machine. Provide it once, at the program's root.
+pub bundle System = { std.sys.SystemFs, Native }
+
+/// `Queued` data is ready but not with the kernel; `Flying` data belongs to the kernel.
+@derive(Copy, Eq)
+priv enum Phase { Free, Filling, Queued, Flying }
+
+/// One block of the queue: `len` bytes for data offset `at`, the first `done` of them on file.
+@derive(Copy)
+priv struct Slot {
+    phase: Phase = .Free
+    at: u64 = 0
+    len: u64 = 0
+    done: u64 = 0
+}
+
+priv linear struct Recording {
+    fd: std.os.Fd
+    rate: u32
+    memory: u64
+    slots: Vec<Slot>
+    accepted: u64 = 0
+    failed: bool = false
+    header_flying: bool = false
+    header_covers: u64 = 0
+    in_flight_max: u64 = MAX_IN_FLIGHT
+}
+
+// One allocation holds the blocks, then a control block for each and one for the header, then
+// the header bytes. Its address never changes, which the kernel needs while a write is flying.
+priv fn block_at(memory: u64, i: u64) -> u64 { memory + i * SLOT_BYTES }
+priv fn control_at(memory: u64, i: u64) -> u64 {
+    memory + SLOTS * SLOT_BYTES + i * std.mem.size_of<Control>()
+}
+priv fn header_at(memory: u64) -> u64 { control_at(memory, SLOTS + 1) }
+priv fn size(n: u64) -> std.ffi.CSize { std.ffi.CSize.from_u64(n) }
+
+/// The 94 bytes before the samples: RIFF, a reserved chunk, `fmt ` (IEEE float), `fact`, `data`.
+priv fn header(rate: u32, data_bytes: u64) -> std.bytes.Bytes {
+    let frames = data_bytes / FRAME_BYTES
+    let riff_bytes = HEADER_BYTES - 8 + data_bytes
+    let large = riff_bytes >= U32_MAX.to_u64()
+    let b = std.bytes.Bytes.with_capacity(HEADER_BYTES)
+    b.push_str(if large { "RF64" } else { "RIFF" })
+    b.push_u32_le(if large { U32_MAX } else { riff_bytes.to_u32() })
+    b.push_str("WAVE")
+    b.push_str(if large { "ds64" } else { "JUNK" })
+    b.push_u32_le(28)
+    b.push_u64_le(if large { riff_bytes } else { 0 })
+    b.push_u64_le(if large { data_bytes } else { 0 })
+    b.push_u64_le(if large { frames } else { 0 })
+    b.push_u32_le(0)
+    b.push_str("fmt ")
+    b.push_u32_le(18)
+    b.push_u16_le(3)
+    b.push_u16_le(2)
+    b.push_u32_le(rate)
+    b.push_u32_le(rate * 8)
+    b.push_u16_le(8)
+    b.push_u16_le(32)
+    b.push_u16_le(0)
+    b.push_str("fact")
+    b.push_u32_le(4)
+    b.push_u32_le(if large { U32_MAX } else { frames.to_u32() })
+    b.push_str("data")
+    b.push_u32_le(if large { U32_MAX } else { data_bytes.to_u32() })
+    b
+}
+
+/// Float WAV has headroom, so samples past full scale stay as they are. NaN and infinities have
+/// no meaning as audio and become silence.
+priv fn clean(x: f32) -> f32 { if std.f32.is_finite(x) { x } else { 0.0 } }
+
+priv fn all_finite(data: [f32]) -> bool {
+    for x in data { if !std.f32.is_finite(x) { return false } }
+    true
+}
+
+priv fn room(slots: [Slot]) -> u64 {
+    let total: u64 = 0
+    for s in slots {
+        if s.phase == Phase.Free { total += SLOT_BYTES }
+        if s.phase == Phase.Filling { total += SLOT_BYTES - s.len }
+    }
+    total
+}
+
+/// How many bytes from the start of the data are on file with no gap.
+priv fn landed(slots: [Slot], accepted: u64) -> u64 {
+    let end = accepted
+    for s in slots {
+        if s.phase != Phase.Free { end = std.num.min(end, s.at + s.done) }
+    }
+    end
+}
+
+priv fn flying(slots: [Slot]) -> u64 {
+    let n: u64 = 0
+    for s in slots { if s.phase == Phase.Flying { n += 1 } }
+    n
+}
+
+/// The slot in `phase` whose data comes first in the file.
+priv fn earliest(slots: [Slot], phase: Phase) -> Option<u64> {
+    let best: Option<u64> = .None
+    for i in 0..slots.len() {
+        if slots[i].phase == phase {
+            let sooner = if best is .Some(b) { slots[i].at < slots[b].at } else { true }
+            if sooner { best = .Some(i) }
+        }
+    }
+    best
+}
+
+/// Asks the kernel to write `count` bytes at file `offset`, tracked by control block `i`.
+priv fn start(r: Recording, i: u64, from: u64, count: u64, offset: u64) needs { Native } fails { std.os.Errno } {
+    let cb = control_at(r.memory, i)
+    let c = Control { fd: r.fd.borrow().raw_fd(), offset: offset.to_i64(), buf: from, nbytes: count }
+    let _ = Native.put_control(cb, c, size(std.mem.size_of<Control>()))
+    let _ = Native.aio_write(cb)?
+}
+
+/// Starts slot `i`. When the kernel has no room for another request, the slot stays queued.
+priv fn submit(mut r: Recording, i: u64) -> bool needs { Native } {
+    let s = r.slots[i]
+    try {
+        start(r, i, block_at(r.memory, i) + s.done, s.len - s.done, HEADER_BYTES + s.at + s.done)?
+        r.slots[i].phase = .Flying
+        true
+    } catch {
+        std.os.Errno { code } => {
+            if code != std.os.EAGAIN { r.failed = true }
+            false
+        }
+    }
+}
+
+/// Moves the header up to what has landed. This only helps crash recovery, so a refresh that
+/// can't start is left to the next one, and `close` writes the header that counts.
+priv fn refresh_header(mut r: Recording) needs { Native } {
+    let covers = landed(r.slots, r.accepted) / FRAME_BYTES * FRAME_BYTES
+    if r.header_flying || r.failed || covers == r.header_covers { return }
+    let at = header_at(r.memory)
+    let _ = Native.put_bytes(at, header(r.rate, covers), size(HEADER_BYTES))
+    r.header_flying = try { start(r, SLOTS, at, HEADER_BYTES, 0)?; true } catch { std.os.Errno { .. } => false }
+    if r.header_flying { r.header_covers = covers }
+}
+
+/// Collects finished writes. A block that failed goes back to queued, so `close` can retry it.
+priv fn reap(mut r: Recording) needs { Native } {
+    for i in 0..SLOTS {
+        if r.slots[i].phase != Phase.Flying { continue }
+        let cb = control_at(r.memory, i)
+        let code = Native.aio_error(cb)
+        if code == std.os.EINPROGRESS { continue }
+        let n = Native.aio_return(cb).to_i64()
+        if code == 0 && n > 0 {
+            r.slots[i].done += n.to_u64()
+        } else if code != std.os.EINTR && code != std.os.EAGAIN {
+            r.failed = true
+        }
+        r.slots[i].phase = if r.slots[i].done == r.slots[i].len { .Free } else { .Queued }
+    }
+    if r.header_flying {
+        let cb = control_at(r.memory, SLOTS)
+        if Native.aio_error(cb) != std.os.EINPROGRESS {
+            let _ = Native.aio_return(cb)
+            r.header_flying = false
+        }
+    }
+}
+
+/// Moves the queue along without waiting for anything.
+priv fn pump(mut r: Recording) needs { Native } {
+    reap(mut r)
+    while !r.failed && flying(r.slots) < r.in_flight_max {
+        let .Some(i) = earliest(r.slots, .Queued) else { break }
+        if !submit(mut r, i) { break }
+    }
+    refresh_header(mut r)
+}
+
+/// Copies samples that are known to fit and to be finite.
+priv fn enqueue(mut r: Recording, data: [f32]) needs { Native } {
+    let from: u64 = 0
+    while from < data.len() {
+        let i = if earliest(r.slots, .Filling) is .Some(open) { open } else {
+            let free = earliest(r.slots, .Free) ?? 0
+            r.slots[free] = Slot { phase: .Filling, at: r.accepted }
+            free
+        }
+        let used = r.slots[i].len
+        let n = std.num.min((SLOT_BYTES - used) / 4, data.len() - from)
+        let _ = Native.put_samples(block_at(r.memory, i) + used, data[from..from + n], size(n * 4))
+        from += n
+        r.accepted += n * 4
+        r.slots[i].len = used + n * 4
+        if r.slots[i].len == SLOT_BYTES { r.slots[i].phase = .Queued }
+    }
+}
+
+/// Waits until the kernel holds none of this recording's memory.
+priv fn settle(mut r: Recording) needs { Native } {
+    loop {
+        reap(mut r)
+        let waiting = [control_at(r.memory, i) for i in 0..SLOTS if r.slots[i].phase == Phase.Flying]
+        if r.header_flying { waiting.push(control_at(r.memory, SLOTS)) }
+        if waiting.is_empty() { break }
+        let _ = Native.aio_suspend(waiting, waiting.len().to_i32(), 0)
+    }
+}
+
+/// Writes what is still in memory, oldest first. False at the first block that won't go.
+priv fn drain(mut r: Recording) -> bool needs { Native } {
+    for i in 0..SLOTS { if r.slots[i].phase == Phase.Filling { r.slots[i].phase = .Queued } }
+    while earliest(r.slots, .Queued) is .Some(i) {
+        while r.slots[i].done < r.slots[i].len {
+            let s = r.slots[i]
+            let offset = (HEADER_BYTES + s.at + s.done).to_i64()
+            let n = try {
+                Native.pwrite(r.fd.borrow().raw_fd(), block_at(r.memory, i) + s.done, size(s.len - s.done), offset)?.to_i64()
+            } catch {
+                std.os.Errno { code } => { if code == std.os.EINTR { continue }; 0 }
+            }
+            if n <= 0 { return false }
+            r.slots[i].done += n.to_u64()
+        }
+        r.slots[i].phase = .Free
+    }
+    true
+}
+
+/// Writes everything accepted or, failing that, cuts the file back to the frames that landed.
+priv fn finish(mut r: Recording) -> bool needs { System } {
+    settle(mut r)
+    let whole = drain(mut r)
+    let covers = landed(r.slots, r.accepted) / FRAME_BYTES * FRAME_BYTES
+    try {
+        if !whole { std.sys.Fs.truncate(r.fd, HEADER_BYTES + covers)? }
+        let _ = std.sys.Fs.write_at(r.fd, 0, header(r.rate, covers))?
+        std.sys.Fs.sync(r.fd, .Ordered)?
+        whole
+    } catch {
+        std.sys.IoError { .. } => false
+    }
+}
+
+/// Takes over a new, empty file. On `.None` the file is closed again.
+priv fn begin(move fd: std.os.Fd, rate: u32) -> Option<Recording> needs { System } {
+    let ready = try { let _ = std.sys.Fs.write_at(fd, 0, header(rate, 0))?; true }
+        catch { std.sys.IoError { .. } => false }
+    // The system backs these pages as they are first used, so a queue that keeps up stays small.
+    let memory = if ready { Native.calloc(size(header_at(0) + HEADER_BYTES), size(1)) } else { 0 }
+    if memory == 0 {
+        std.sys.Fs.close_quiet(move fd)
+        return .None
+    }
+    .Some(Recording { fd: move fd, rate, memory, slots: [Slot {} for _ in 0..SLOTS] })
+}
+
+/// Frees the queue and closes the file. False if the system reports a late write error.
+priv fn release(move r: Recording) -> bool needs { System } {
+    let Recording { fd, memory, .. } = move r
+    Native.free(memory)
+    try { std.sys.Fs.close(move fd)?; true } catch { std.sys.IoError { .. } => false }
+}
+
+/// Starts a recording at `path`, which must not exist yet; its folder must. `rate` is in frames
+/// per second, `MIN_RATE` to `MAX_RATE`. Returns 0 on any error, and then leaves nothing behind.
+pub fn open(path: str, rate: u32) -> u64 needs { System } {
+    if path.is_empty() || path.contains("\0") || rate < MIN_RATE || rate > MAX_RATE { return 0 }
+    let fd = try { std.sys.Fs.open(path, .CreateNew)? } catch { std.sys.IoError { .. } => return 0 }
+    let handle = match begin(move fd, rate) {
+        .Some(r) => match std.hot.try_box_new_shared<Recording>(move r) {
+            .Ok(h) => h,
+            .Err(back) => { let _ = release(move back); 0 }
+        },
+        .None => 0,
+    }
+    // `CreateNew` proved the file is ours, so an unusable one is safe to remove.
+    if handle == 0 { let _ = try { std.sys.Fs.remove(path)?; true } catch { std.sys.IoError { .. } => false } }
+    handle
+}
+
+/// Appends interleaved stereo samples, all of them or none, without waiting for the disk.
+///
+/// False means nothing from this call was recorded: the handle isn't open, the length is odd or
+/// over `MAX_WRITE_SAMPLES`, the queue is full, or an earlier write to disk failed. A full queue
+/// clears as the disk catches up. After a disk error every later call is false too.
+pub fn write(handle: u64, data: [f32]) -> bool needs { System } {
+    if data.len() % 2 != 0 || data.len() > MAX_WRITE_SAMPLES { return false }
+    let .Some(r) = std.hot.try_box_take<Recording>(handle) else { return false }
+    pump(mut r)
+    let fits = !r.failed && data.len() * 4 <= room(r.slots)
+    if fits {
+        if all_finite(data) {
+            enqueue(mut r, data)
+        } else {
+            let cleaned: Vec<f32> = [clean(x) for x in data]
+            enqueue(mut r, cleaned)
+        }
+        pump(mut r)
+    }
+    std.hot.box_put<Recording>(handle, move r)
+    fits
+}
+
+/// Finishes the file and frees the handle, whatever the result. This waits for the disk.
+///
+/// True means the file holds every sample `write` accepted. After a disk error that a last try
+/// can't fix it is false, and the file keeps only the samples that landed. Closing a handle
+/// twice is false and does nothing.
+pub fn close(handle: u64) -> bool needs { System } {
+    let .Some(r) = std.hot.try_box_into_inner<Recording>(handle) else { return false }
+    let whole = finish(mut r)
+    let closed = release(move r)
+    whole && closed
+}

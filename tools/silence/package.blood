@@ -1,0 +1,12 @@
+Package {
+    name: "silence"
+    version: "0.1.0"
+    entry: "silence.main"
+    ffi: Ffi {
+        macos: Link { frameworks: ["AudioToolbox"] }
+        symbols: [
+            "AudioQueueNewOutput", "AudioQueueAllocateBuffer", "AudioQueueEnqueueBuffer",
+            "AudioQueueStart", "AudioQueueDispose", "memset", "memcpy", "artery_requeue"
+        ]
+    }
+}

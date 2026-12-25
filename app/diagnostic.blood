@@ -1,0 +1,52 @@
+namespace artery
+
+priv fn exercise_tap(process: u32, uid: str, meters: bool) -> bool
+        needs { std.sys.Clock, std.sys.Stdio, transport.Engine, catalog.Native } {
+    let mode = if meters { "meter" } else { "playback" }
+    let opened = transport.start([process], uid, 1.0, meters)
+    if opened.handle == 0 {
+        std.sys.Stdio.eprintln("$mode · ${transport.explain(opened)}")
+        return false
+    }
+    let h = opened.handle
+    defer transport.stop(h)
+    let rate = transport.sample_rate(h)
+    let hidden = true
+    for dev in catalog.outputs() {
+        if dev.uid.starts_with(transport.AGGREGATE_PREFIX) { hidden = false }
+    }
+    let frames: u64 = 0
+    let consecutive: u64 = 0
+    let samples = Vec.filled<f32>(8192, 0.0)
+    for tick in 0..50 {
+        if tick == 10 { transport.set_gain(h, 0.5) }
+        if tick == 20 { transport.set_gain(h, 0.0) }
+        if tick == 30 { transport.set_gain(h, 1.0) }
+        let before = transport.calls(h)
+        std.sys.Clock.sleep(std.time.millis(25))
+        let n = transport.read(h, mut samples)
+        frames += n
+        if transport.calls(h) > before { consecutive += 1 }
+        if transport.faults(h) > 0 { break }
+    }
+    let calls = transport.calls(h)
+    let faults = transport.faults(h)
+    let lost = transport.dropped(h)
+    std.sys.Stdio.eprintln("$mode · $rate Hz · $calls callbacks · $frames frames · $faults faults · $lost dropped · private $hidden")
+    calls > 0 && frames > 0 && consecutive >= 5 && hidden && faults == 0 && lost == 0
+}
+
+priv fn verify_tap(pid: u32, process: u32) -> bool
+        needs { std.sys.Clock, std.sys.Stdio, transport.Engine, catalog.Native } {
+    for dev in catalog.outputs() {
+        if dev.is_default && dev.uid != "" {
+            if (catalog.playback_object(pid) ?? 0) != process { return false }
+            if !exercise_tap(process, dev.uid, true) { return false }
+            if (catalog.playback_object(pid) ?? 0) != process { return false }
+            if !exercise_tap(process, dev.uid, false) { return false }
+            return (catalog.playback_object(pid) ?? 0) == process
+        }
+    }
+    std.sys.Stdio.eprintln("No default output is available for the silent test.")
+    false
+}

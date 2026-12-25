@@ -1,0 +1,67 @@
+namespace silence
+
+// A separate, silent playback client for the opt-in process tap smoke test.
+// It accepts no file or source arguments and cannot open a recording device.
+@repr(C, nopad)
+@derive(Copy)
+priv struct Format {
+    rate: f64 = 48000.0
+    format_id: u32 = 0x6c70636d // lpcm
+    flags: u32 = 9 // packed Float32
+    bytes_per_packet: u32 = 8
+    frames_per_packet: u32 = 1
+    bytes_per_frame: u32 = 8
+    channels: u32 = 2
+    bits: u32 = 32
+    reserved: u32 = 0
+}
+
+priv extern service Queue {
+    @c_symbol("artery_requeue")
+    fn callback() -> std.ffi.CFn<fn(u64, u64, u64) -> ()>
+    fn create(@ptr format: [Format], cb: std.ffi.CFn<fn(u64, u64, u64) -> ()>,
+              context: u64, loop_ref: u64, mode: u64, flags: u32, @ptr mut out: [u64]) -> i32 = "AudioQueueNewOutput"
+    fn allocate(q: u64, count: u32, @ptr mut dest: [u64]) -> i32 = "AudioQueueAllocateBuffer"
+    fn enqueue(q: u64, buf: u64, count: u32, packets: u64) -> i32 = "AudioQueueEnqueueBuffer"
+    fn start(q: u64, at: u64) -> i32 = "AudioQueueStart"
+    fn dispose(q: u64, immediate: u8) -> i32 = "AudioQueueDispose"
+    fn read_pointer(@ptr mut to: [u64], from: u64, size: std.ffi.CSize) -> u64 = "memcpy"
+    fn set_size(to: u64, @ptr value: [u32], size: std.ffi.CSize) -> u64 = "memcpy"
+    fn zero(to: u64, value: i32, size: std.ffi.CSize) -> u64 = "memset"
+}
+
+@c_fn("artery_requeue")
+@budget(max_heap_allocs: 0)
+priv fn refill(_ctx: u64, q: u64, buffer: u64) {
+    provide { Queue } { let _ = Queue.enqueue(q, buffer, 0, 0) }
+}
+
+priv fn prepare(q: u64) -> bool needs { Queue } {
+    let size: u32 = 8192
+    let buffer: [u64; 1] = [0]
+    if Queue.allocate(q, size, mut buffer) != 0 || buffer[0] == 0 { return false }
+    // AudioQueueBuffer on 64-bit Darwin. Its storage belongs to the queue.
+    let data: [u64; 1] = [0]
+    let _ = Queue.read_pointer(mut data, buffer[0] + 8, std.ffi.CSize.from_u64(8))
+    if data[0] == 0 { return false }
+    let _ = Queue.zero(data[0], 0, std.ffi.CSize.from_u64(size.to_u64()))
+    let _ = Queue.set_size(buffer[0] + 16, [size], std.ffi.CSize.from_u64(4))
+    Queue.enqueue(q, buffer[0], 0, 0) == 0
+}
+
+pub fn main() -> u8 needs { std.sys.Stdio } {
+    provide { Queue } {
+        let out: [u64; 1] = [0]
+        if Queue.create([Format {}], Queue.callback(), 0, 0, 0, 0, mut out) != 0 || out[0] == 0 { return 1 }
+        let q = out[0]
+        defer { let _ = Queue.dispose(q, 1) }
+        for _ in 0..4 { if !prepare(q) { return 2 } }
+        if Queue.start(q, 0) != 0 { return 3 }
+        // The parent holds the input pipe open. On normal exit, a crash or
+        // cancellation, EOF tears down this client and its buffers.
+        if (try std.sys.Stdio.write_out("R")) is .Err(_) { return 4 }
+        let input = std.bytes.Bytes.with_capacity(8)
+        let _ = std.sys.Stdio.read_in(mut input) ?? 0
+        0
+    }
+}

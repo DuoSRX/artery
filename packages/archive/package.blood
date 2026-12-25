@@ -1,0 +1,12 @@
+Package {
+    name: "archive"
+    version: "0.1.0"
+    caps: [.Fs]
+    test_caps: [.Env]
+    ffi: Ffi {
+        symbols: [
+            "aio_write", "aio_error", "aio_return", "aio_suspend",
+            "pwrite", "calloc", "memcpy", "free",
+        ]
+    }
+}

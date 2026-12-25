@@ -1,9 +1,12 @@
 namespace artery
 
-pub fn main() needs { std.sys.Stdio } {
-    provide { catalog.Native } {
+pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Clock, std.sys.Process, std.sys.Env } {
+    provide { catalog.Native, transport.Live } {
+        let args = std.os.args()
+        if args.contains("--verify-source") || args.contains("--verify-tap") { return if verify_source(args.contains("--verify-tap")) { 0 } else { 1 } }
         let m = Model { mix: mixer.defaults() }
         refresh_catalog(mut m)
         describe(m)
+        0
     }
 }

@@ -1,0 +1,297 @@
+/// One session's memory, and the order in which it is built and taken apart.
+namespace transport
+
+// A session is one block of C memory, 128-byte aligned, whose address is the public handle.
+//
+//   0    LIFE     u64   who may use the block, see below
+//   8    Config         written before the callback exists, read-only afterwards
+//   128  GAIN etc.      written by control and reader threads
+//   256  CALLS etc.     written by the callback, read by anyone
+//   384  Ramp           touched by the callback alone
+//
+// Only the ring is freed on stop. The block itself stays behind for good, so a stale handle, or a
+// callback that arrives late, finds a closed session instead of freed memory.
+priv const LIFE: u64 = 0
+priv const CONFIG: u64 = 8
+priv const TARGET: u64 = 128
+priv const CLOSED: u64 = 136
+priv const READ_AT: u64 = 144
+priv const CALLS: u64 = 256
+priv const FAULTS: u64 = 264
+priv const WRITE_AT: u64 = 272
+priv const DROPPED: u64 = 280
+priv const PEAK: u64 = 288
+priv const INPUT_PEAK: u64 = 292
+priv const INSIDE: u64 = 296
+priv const RAMP: u64 = 384
+priv const BLOCK_BYTES: u64 = 512
+
+priv const LIVE: u64 = 0x5452414e53504f52
+priv const ENDED: u64 = 0x454e444544
+
+// Stereo frames, a power of two. Eight bytes each.
+priv const RING_FRAMES: u64 = 65536
+priv const FRAME_BYTES: u64 = 8
+
+// C11 memory orders, as the __atomic functions number them.
+priv const RELAXED: i32 = 0
+priv const ACQUIRE: i32 = 2
+priv const RELEASE: i32 = 3
+priv const SEQ_CST: i32 = 5
+
+priv const PARAM_ERROR: i32 = -50
+priv const MEMORY_ERROR: i32 = -108
+priv const ILLEGAL: i32 = 0x6e6f7065 // 'nope'
+priv const BAD_DEVICE: i32 = 0x21646576 // '!dev'
+priv const NOT_READY: i32 = 0x6e726479 // 'nrdy'
+priv const BAD_FORMAT: i32 = 0x21646174 // '!dat'
+
+/// Memory, atomics and waiting, straight from libSystem.
+priv shareable extern service Memory {
+    priv fn aligned(alignment: u64, bytes: u64) -> u64 = "aligned_alloc"
+    priv fn free(address: u64) = "free"
+    priv fn fill(address: u64, value: i32, bytes: u64) -> u64 = "memset"
+    priv fn put_config(address: u64, @ptr source: [Config], bytes: u64) -> u64 = "memcpy"
+    priv fn get_config(@ptr mut dest: [Config], address: u64, bytes: u64) -> u64 = "memcpy"
+    priv fn get_samples(@ptr mut dest: [f32], address: u64, bytes: u64) -> u64 = "memcpy"
+    priv fn load32(address: u64, order: i32) -> u32 = "__atomic_load_4"
+    priv fn load64(address: u64, order: i32) -> u64 = "__atomic_load_8"
+    priv fn store32(address: u64, value: u32, order: i32) = "__atomic_store_4"
+    priv fn store64(address: u64, value: u64, order: i32) = "__atomic_store_8"
+    priv fn swap64(address: u64, value: u64, order: i32) -> u64 = "__atomic_exchange_8"
+    priv fn add64(address: u64, value: u64, order: i32) -> u64 = "__atomic_fetch_add_8"
+    priv fn sub64(address: u64, value: u64, order: i32) -> u64 = "__atomic_fetch_sub_8"
+    priv fn nap(microseconds: u32) -> i32 = "usleep"
+}
+
+/// What the callback needs to know, fixed for the life of a session.
+@repr(C, nopad)
+@derive(Copy)
+priv struct Config {
+    proc: u64 = 0
+    ring: u64 = 0
+    tap: u32 = 0
+    aggregate: u32 = 0
+    rate: u32 = 0
+    ramp_frames: u32 = 0
+    fall_frames: u32 = 0
+    /// Index of the tap's first input buffer. Any before it belong to the output's own microphone.
+    input: u32 = 0
+    /// Output channels for left and right, counted from 0 across all output buffers.
+    left: u32 = 0
+    right: u32 = 0
+    meter_only: u32 = 0
+    unused: u32 = 0
+}
+
+/// What `find_device` learns about an output.
+@derive(Copy)
+priv struct Route {
+    device: u32 = 0
+    inputs: u32 = 0
+    outputs: u32 = 0
+    left: u32 = 0
+    right: u32 = 0
+}
+
+/// What `inspect` learns about a finished aggregate.
+@derive(Copy)
+priv struct Layout { rate: u32 = 0, inputs: u32 = 0, channels: u32 = 0 }
+
+/// The Core Audio steps of a session. Each returns an `OSStatus`. Tests swap in a layer that fails
+/// on demand and records the order of the calls.
+priv shareable service Hal {
+    priv fn own_process() -> u32
+    priv fn find_device(uid: str, mut route: Route) -> i32
+    priv fn create_tap(processes: [u32], muted: bool, mut tap: u32, mut tap_uid: str) -> i32
+    priv fn check_tap(tap: u32) -> i32
+    priv fn create_aggregate(device_uid: str, tap_uid: str, mut aggregate: u32) -> i32
+    priv fn inspect(aggregate: u32, route: Route, mut layout: Layout) -> i32
+    priv fn install(aggregate: u32, session: u64, mut proc: u64) -> i32
+    priv fn mask_inputs(aggregate: u32, proc: u64, streams: u32, first_kept: u32) -> i32
+    priv fn run(aggregate: u32, proc: u64) -> i32
+    priv fn halt(aggregate: u32, proc: u64)
+    priv fn uninstall(aggregate: u32, proc: u64)
+    priv fn destroy_aggregate(aggregate: u32)
+    priv fn destroy_tap(tap: u32)
+}
+
+priv fn clean_gain(gain: f32) -> f32 {
+    if std.f32.is_finite(gain) { std.f32.clamp(gain, 0.0, 1.0) } else { 0.0 }
+}
+
+priv fn failed(stage: u32, status: i32) -> Opened { Opened { handle: 0, status, stage } }
+
+/// Reserve and touch everything the callback will use, so that it never meets a fresh page.
+priv fn new_block(ring_frames: u64) -> (u64, u64) needs { Memory } {
+    let block = Memory.aligned(128, BLOCK_BYTES)
+    if block == 0 { return (0, 0) }
+    let ring = Memory.aligned(128, ring_frames * FRAME_BYTES)
+    if ring == 0 {
+        Memory.free(block)
+        return (0, 0)
+    }
+    let _ = Memory.fill(block, 0, BLOCK_BYTES)
+    let _ = Memory.fill(ring, 0, ring_frames * FRAME_BYTES)
+    (block, ring)
+}
+
+priv fn save_config(block: u64, config: Config) needs { Memory } {
+    let source: [Config; 1] = [config]
+    let _ = Memory.put_config(block + CONFIG, source, std.mem.size_of<Config>())
+}
+
+priv fn config_of(block: u64) -> Config needs { Memory } {
+    let dest: [Config; 1] = [Config {}]
+    let _ = Memory.get_config(mut dest, block + CONFIG, std.mem.size_of<Config>())
+    dest[0]
+}
+
+priv fn open(processes: [u32], device_uid: str, gain: f32, meter_only: bool) -> Opened needs { Hal, Memory } {
+    if processes.len() == 0 || processes.len() > 1024 || device_uid.is_empty() {
+        return failed(STAGE_ARGUMENTS, PARAM_ERROR)
+    }
+    let own = Hal.own_process()
+    for process in processes {
+        if process == 0 { return failed(STAGE_ARGUMENTS, PARAM_ERROR) }
+        // Playing Artery's own output back into itself would feed back.
+        if process == own { return failed(STAGE_ARGUMENTS, ILLEGAL) }
+    }
+    let route = Route {}
+    let status = Hal.find_device(device_uid, mut route)
+    if status != 0 { return failed(STAGE_DEVICE, status) }
+
+    let (block, ring) = new_block(RING_FRAMES)
+    if block == 0 { return failed(STAGE_MEMORY, MEMORY_ERROR) }
+    let config = Config { ring, left: route.left, right: route.right, meter_only: if meter_only { 1 } else { 0 } }
+    let (stage, code) = assemble(block, processes, device_uid, route, clean_gain(gain), mut config)
+    if code != 0 {
+        take_apart(block, config)
+        return failed(stage, code)
+    }
+    Opened { handle: block, status: 0, stage: STAGE_RUNNING }
+}
+
+/// Fills in `config` as it goes, so that a caller can undo exactly the steps that worked.
+priv fn assemble(block: u64, processes: [u32], device_uid: str, route: Route, gain: f32, mut config: Config) -> (u32, i32) needs { Hal, Memory } {
+    let tap_uid = ""
+    let status = Hal.create_tap(processes, config.meter_only == 0, mut config.tap, mut tap_uid)
+    if status != 0 { return (STAGE_TAP, status) }
+
+    status = Hal.check_tap(config.tap)
+    if status != 0 { return (STAGE_FORMAT, status) }
+
+    status = Hal.create_aggregate(device_uid, tap_uid, mut config.aggregate)
+    if status != 0 { return (STAGE_AGGREGATE, status) }
+
+    // Core Audio finishes a new aggregate in the background. Look for up to half a second.
+    let layout = Layout {}
+    let tries: u32 = 0
+    loop {
+        status = Hal.inspect(config.aggregate, route, mut layout)
+        tries += 1
+        if status != NOT_READY || tries == 100 { break }
+        let _ = Memory.nap(5000)
+    }
+    if status != 0 { return (STAGE_LAYOUT, status) }
+
+    // The tap's streams follow the output's own inputs, if it has any.
+    config.input = route.inputs
+    if config.left >= layout.channels || config.right >= layout.channels {
+        config.left = 0
+        config.right = if layout.channels > 1 { 1 } else { 0 }
+    }
+    config.rate = layout.rate
+    config.ramp_frames = std.num.max(layout.rate / 100, 1)
+    config.fall_frames = std.num.max(layout.rate / 5, 1)
+    save_config(block, config)
+    Memory.store32(block + TARGET, std.f32.to_bits(gain), RELAXED)
+    Memory.store64(block + LIFE, LIVE, SEQ_CST)
+
+    status = Hal.install(config.aggregate, block, mut config.proc)
+    if status != 0 { return (STAGE_CALLBACK, status) }
+    save_config(block, config)
+
+    // Never open a microphone that happens to share a device with the output.
+    if route.inputs > 0 {
+        status = Hal.mask_inputs(config.aggregate, config.proc, layout.inputs, route.inputs)
+        if status != 0 { return (STAGE_INPUTS, status) }
+    }
+    status = Hal.run(config.aggregate, config.proc)
+    if status != 0 { return (STAGE_START, status) }
+    (STAGE_RUNNING, 0)
+}
+
+priv fn close(handle: u64) needs { Hal, Memory } {
+    if handle == 0 { return }
+    // Exactly one caller sees LIVE.
+    if Memory.swap64(handle + LIFE, ENDED, SEQ_CST) != LIVE { return }
+    take_apart(handle, config_of(handle))
+}
+
+/// Undo whatever `config` says was built, newest first. Halting unmutes the apps.
+priv fn take_apart(block: u64, config: Config) needs { Hal, Memory } {
+    Memory.store64(block + LIFE, ENDED, SEQ_CST)
+    if config.proc != 0 { Hal.halt(config.aggregate, config.proc) }
+    Memory.store32(block + CLOSED, 1, SEQ_CST)
+    if config.proc != 0 { Hal.uninstall(config.aggregate, config.proc) }
+    let idle = wait_until_idle(block)
+    if config.aggregate != 0 { Hal.destroy_aggregate(config.aggregate) }
+    if config.tap != 0 { Hal.destroy_tap(config.tap) }
+    // A callback stuck for a full second keeps its ring. Leaking that beats freeing it underneath.
+    if idle { Memory.free(config.ring) }
+    if config.proc == 0 { Memory.free(block) }
+}
+
+priv fn wait_until_idle(block: u64) -> bool needs { Memory } {
+    for _ in 0..200 {
+        if Memory.load64(block + INSIDE, SEQ_CST) == 0 { return true }
+        let _ = Memory.nap(5000)
+    }
+    false
+}
+
+/// Count this thread in, unless the session is closed. `take_apart` sets CLOSED and then waits for
+/// the count, so whoever gets in can use the ring until `leave`.
+priv fn enter(block: u64) -> bool needs { Memory } {
+    let _ = Memory.add64(block + INSIDE, 1, SEQ_CST)
+    if Memory.load32(block + CLOSED, SEQ_CST) == 0 { return true }
+    leave(block)
+    false
+}
+
+priv fn leave(block: u64) needs { Memory } { let _ = Memory.sub64(block + INSIDE, 1, RELEASE) }
+
+priv fn counter(handle: u64, field: u64) -> u64 needs { Memory } {
+    if handle == 0 { 0 } else { Memory.load64(handle + field, ACQUIRE) }
+}
+
+/// A meter, or silence once the session has stopped.
+priv fn level(handle: u64, field: u64) -> f32 needs { Memory } {
+    if handle == 0 || Memory.load32(handle + CLOSED, RELAXED) != 0 { return 0.0 }
+    std.f32.from_bits(Memory.load32(handle + field, RELAXED))
+}
+
+/// The reader's half of a ring with one writer and one reader. Neither index ever wraps.
+priv fn drain(handle: u64, mut interleaved: [f32]) -> u64 needs { Memory } {
+    if handle == 0 || !enter(handle) { return 0 }
+    defer leave(handle)
+    let ring = config_of(handle).ring
+    let from = Memory.load64(handle + READ_AT, RELAXED)
+    let waiting = Memory.load64(handle + WRITE_AT, ACQUIRE) - from
+    let count = std.num.min(waiting, interleaved.len() / 2)
+    if count == 0 { return 0 }
+    let at = from % RING_FRAMES
+    let first = std.num.min(count, RING_FRAMES - at)
+    let _ = Memory.get_samples(mut interleaved[0..first * 2], ring + at * FRAME_BYTES, first * FRAME_BYTES)
+    if count > first {
+        let _ = Memory.get_samples(mut interleaved[first * 2..count * 2], ring, (count - first) * FRAME_BYTES)
+    }
+    Memory.store64(handle + READ_AT, from + count, RELEASE)
+    count
+}
+
+priv fn skip(handle: u64) needs { Memory } {
+    if handle == 0 { return }
+    Memory.store64(handle + READ_AT, Memory.load64(handle + WRITE_AT, ACQUIRE), RELEASE)
+}

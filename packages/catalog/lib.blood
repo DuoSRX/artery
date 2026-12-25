@@ -119,3 +119,15 @@ priv fn hertz(rate: Option<f64>) -> u32 {
     if !std.f64.is_finite(r) || r <= 0.0 { return 0 }
     std.f64.round(r).to_u32_sat()
 }
+
+/// Resolve a single known child process for an isolated diagnostic tap. This
+/// intentionally skips the normal host-app grouping and never falls back to
+/// another app or to the system-wide audio mix.
+pub fn playback_object(pid: u32) -> Option<u32> needs { Native } {
+    if pid == 0 || pid == Proc.pid().to_u32() { return .None }
+    for object in words(SYSTEM, PROCESSES, GLOBAL) {
+        if object != 0 && (word(object, PROCESS_PID, GLOBAL) ?? 0) == pid &&
+                (word(object, PROCESS_PLAYING, GLOBAL) ?? 0) != 0 { return .Some(object) }
+    }
+    .None
+}

@@ -1,0 +1,75 @@
+/// `transport`: one private Core Audio tap, aggregate and callback per app and output.
+Package {
+    name: "transport"
+    version: "0.1.0"
+    ffi: Ffi {
+        macos: Link { frameworks: ["CoreAudio", "CoreFoundation", "Foundation"] }
+        symbols: [
+            // Core Audio
+            "AudioObjectGetPropertyData",
+            "AudioObjectGetPropertyDataSize",
+            "AudioObjectSetPropertyData",
+            "AudioHardwareCreateProcessTap",
+            "AudioHardwareDestroyProcessTap",
+            "AudioHardwareCreateAggregateDevice",
+            "AudioHardwareDestroyAggregateDevice",
+            "AudioDeviceCreateIOProcID",
+            "AudioDeviceDestroyIOProcID",
+            "AudioDeviceStart",
+            "AudioDeviceStop",
+            // The callback this package hands to Core Audio
+            "artery_transport_io",
+            // Object lifetime
+            "CFRelease",
+            "objc_autoreleasePoolPush",
+            "objc_autoreleasePoolPop",
+            // Memory, C11 atomics, waiting and identity
+            "aligned_alloc",
+            "free",
+            "memset",
+            "memcpy",
+            "usleep",
+            "getpid",
+            "__atomic_load_4",
+            "__atomic_load_8",
+            "__atomic_store_4",
+            "__atomic_store_8",
+            "__atomic_exchange_8",
+            "__atomic_fetch_add_8",
+            "__atomic_fetch_sub_8",
+            // Objective-C classes and selectors
+            "CATapDescription",
+            "NSString",
+            "NSNumber",
+            "NSMutableArray",
+            "NSMutableDictionary",
+            "alloc",
+            "new",
+            "initWithBytes:length:encoding:",
+            "initWithUnsignedInt:",
+            "addObject:",
+            "setObject:forKey:",
+            "initStereoMixdownOfProcesses:",
+            "setName:",
+            "setPrivate:",
+            "setMuteBehavior:",
+            "UUID",
+            "UUIDString",
+            "UTF8String",
+            // Tests only: read back local descriptions and enter the callback from a foreign thread
+            "count",
+            "objectAtIndex:",
+            "objectForKey:",
+            "unsignedIntValue",
+            "processes",
+            "isPrivate",
+            "isMuted",
+            "isMixdown",
+            "isMono",
+            "isExclusive",
+            "artery_transport_test_thread",
+            "pthread_create",
+            "pthread_join",
+        ]
+    }
+}

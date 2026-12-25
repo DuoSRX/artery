@@ -1,0 +1,355 @@
+/// Core Audio, CoreFoundation and the few Foundation objects a tap description needs.
+namespace transport
+
+/// `AudioStreamBasicDescription`.
+@repr(C, nopad)
+@derive(Copy)
+priv struct Format {
+    rate: f64 = 0.0
+    format_id: u32 = 0
+    flags: u32 = 0
+    bytes_per_packet: u32 = 0
+    frames_per_packet: u32 = 0
+    bytes_per_frame: u32 = 0
+    channels: u32 = 0
+    bits_per_channel: u32 = 0
+    reserved: u32 = 0
+}
+
+/// `AudioObjectPropertyAddress`.
+@repr(C, nopad)
+@derive(Copy)
+priv struct Address { selector: u32, scope: u32 = GLOBAL, element: u32 = 0 }
+
+priv const SYSTEM: u32 = 1
+priv const GLOBAL: u32 = 0x676c6f62 // 'glob'
+priv const INPUT: u32 = 0x696e7074 // 'inpt'
+priv const OUTPUT: u32 = 0x6f757470 // 'outp'
+priv const DEVICE_FOR_UID: u32 = 0x75696464 // 'uidd'
+priv const PROCESS_FOR_PID: u32 = 0x69643270 // 'id2p'
+priv const IS_ALIVE: u32 = 0x6c69766e // 'livn'
+priv const STREAMS: u32 = 0x73746d23 // 'stm#'
+priv const NOMINAL_RATE: u32 = 0x6e737274 // 'nsrt'
+priv const STEREO_PAIR: u32 = 0x64636832 // 'dch2'
+priv const STREAM_USAGE: u32 = 0x73757365 // 'suse'
+priv const VIRTUAL_FORMAT: u32 = 0x73666d74 // 'sfmt'
+priv const TERMINAL_TYPE: u32 = 0x7465726d // 'term'
+priv const TAP_FORMAT: u32 = 0x74666d74 // 'tfmt'
+
+priv const MICROPHONE: u32 = 0x6d696372 // 'micr'
+priv const HEADSET_MICROPHONE: u32 = 0x686d6963 // 'hmic'
+priv const RECEIVER_MICROPHONE: u32 = 0x726d6963 // 'rmic'
+
+priv const LINEAR_PCM: u32 = 0x6c70636d // 'lpcm'
+priv const IS_FLOAT: u32 = 1
+priv const IS_BIG_ENDIAN: u32 = 2
+
+priv const UTF8: u64 = 4
+priv const UNMUTED: i64 = 0
+priv const MUTED_WHEN_TAPPED: i64 = 2
+
+priv const MAX_STREAMS: u64 = 128
+
+
+priv shareable extern service CoreAudio {
+    priv fn get_words(object: u32, @ptr address: [Address], qualifier_size: u32, qualifier: u64, @ptr mut size: [u32], @ptr mut data: [u32]) -> i32 = "AudioObjectGetPropertyData"
+    priv fn get_by_words(object: u32, @ptr address: [Address], qualifier_size: u32, @ptr qualifier: [u32], @ptr mut size: [u32], @ptr mut data: [u32]) -> i32 = "AudioObjectGetPropertyData"
+    priv fn get_by_object(object: u32, @ptr address: [Address], qualifier_size: u32, @ptr qualifier: [u64], @ptr mut size: [u32], @ptr mut data: [u32]) -> i32 = "AudioObjectGetPropertyData"
+    priv fn get_rate(object: u32, @ptr address: [Address], qualifier_size: u32, qualifier: u64, @ptr mut size: [u32], @ptr mut data: [f64]) -> i32 = "AudioObjectGetPropertyData"
+    priv fn get_format(object: u32, @ptr address: [Address], qualifier_size: u32, qualifier: u64, @ptr mut size: [u32], @ptr mut data: [Format]) -> i32 = "AudioObjectGetPropertyData"
+    priv fn get_size(object: u32, @ptr address: [Address], qualifier_size: u32, qualifier: u64, @ptr mut size: [u32]) -> i32 = "AudioObjectGetPropertyDataSize"
+    priv fn set_words(object: u32, @ptr address: [Address], qualifier_size: u32, qualifier: u64, size: u32, @ptr data: [u32]) -> i32 = "AudioObjectSetPropertyData"
+
+    priv fn create_tap(description: Object, @ptr mut tap: [u32]) -> i32 = "AudioHardwareCreateProcessTap"
+    priv fn destroy_tap(tap: u32) -> i32 = "AudioHardwareDestroyProcessTap"
+    priv fn create_aggregate(description: Object, @ptr mut aggregate: [u32]) -> i32 = "AudioHardwareCreateAggregateDevice"
+    priv fn destroy_aggregate(aggregate: u32) -> i32 = "AudioHardwareDestroyAggregateDevice"
+
+    @c_symbol("artery_transport_io") priv fn callback() -> std.ffi.CFn<fn(u32, u64, u64, u64, u64, u64, u64) -> i32>
+    priv fn create_proc(device: u32, callback: std.ffi.CFn<fn(u32, u64, u64, u64, u64, u64, u64) -> i32>, session: u64, @ptr mut proc: [u64]) -> i32 = "AudioDeviceCreateIOProcID"
+    priv fn destroy_proc(device: u32, proc: u64) -> i32 = "AudioDeviceDestroyIOProcID"
+    priv fn start(device: u32, proc: u64) -> i32 = "AudioDeviceStart"
+    priv fn stop(device: u32, proc: u64) -> i32 = "AudioDeviceStop"
+
+    priv fn pid() -> i32 = "getpid"
+}
+
+/// An Objective-C object this package owns, given back with `drop`. Toll-free bridged, so a string
+/// or dictionary doubles as the CoreFoundation kind.
+@repr(transparent) priv linear struct Object { priv raw: u64 }
+
+/// An Objective-C class, or an object that lives until the surrounding autorelease pool ends.
+@derive(Copy)
+@repr(transparent) priv struct Borrowed { priv raw: u64 }
+
+/// Every object is made with `new`, or `alloc` and an initializer, and so starts out owned.
+priv shareable extern service Foundation {
+    @objc_class("CATapDescription") priv fn tap_class() -> Borrowed
+    @objc_class("NSString") priv fn string_class() -> Borrowed
+    @objc_class("NSNumber") priv fn number_class() -> Borrowed
+    @objc_class("NSMutableArray") priv fn array_class() -> Borrowed
+    @objc_class("NSMutableDictionary") priv fn dictionary_class() -> Borrowed
+
+    @objc("new") priv fn create(cls: Borrowed) -> Object
+    // An initializer takes over what `alloc` returned, so that never becomes an `Object`.
+    @objc("alloc") priv fn allocate(cls: Borrowed) -> Borrowed
+    @objc("initWithBytes:length:encoding:") priv fn init_string(blank: Borrowed, @ptr bytes: [u8], length: u64, encoding: u64) -> Object
+    @objc("initWithUnsignedInt:") priv fn init_number(blank: Borrowed, value: u32) -> Object
+    @objc("initStereoMixdownOfProcesses:") priv fn init_tap(blank: Borrowed, processes: Object) -> Object
+
+    @objc("addObject:") priv fn append(array: Object, item: Object)
+    @objc("setObject:forKey:") priv fn set(dictionary: Object, value: Object, key: Object)
+    @objc("setName:") priv fn set_name(tap: Object, name: Object)
+    @objc("setPrivate:") priv fn set_private(tap: Object, flag: bool)
+    @objc("setMuteBehavior:") priv fn set_mute(tap: Object, behavior: i64)
+    @objc("UUID") priv fn uuid(tap: Object) -> Borrowed
+    @objc("UUIDString") priv fn uuid_string(uuid: Borrowed) -> Borrowed
+    @objc("UTF8String") priv fn utf8(s: Borrowed) -> std.ffi.CStr
+
+    priv fn release(object: u64) = "CFRelease"
+    priv fn push_pool() -> u64 = "objc_autoreleasePoolPush"
+    priv fn pop_pool(pool: u64) = "objc_autoreleasePoolPop"
+}
+
+priv layer Hardware: Hal needs { CoreAudio, Foundation } {
+    fn own_process() -> u32 {
+        let pid: [u32; 1] = [CoreAudio.pid().to_u32()]
+        let address: [Address; 1] = [Address { selector: PROCESS_FOR_PID }]
+        let size: [u32; 1] = [4]
+        let process: [u32; 1] = [0]
+        if CoreAudio.get_by_words(SYSTEM, address, 4, pid, mut size, mut process) != 0 { return 0 }
+        process[0]
+    }
+    fn find_device(uid: str, mut route: Route) -> i32 { locate(uid, mut route) }
+    fn create_tap(processes: [u32], muted: bool, mut tap: u32, mut tap_uid: str) -> i32 {
+        let pool = Foundation.push_pool()
+        defer Foundation.pop_pool(pool)
+        let description = describe_tap(processes, muted)
+        defer drop(move description)
+        let out: [u32; 1] = [0]
+        let status = CoreAudio.create_tap(description, mut out)
+        if status != 0 { return status }
+        if out[0] == 0 { return NOT_READY }
+        tap = out[0]
+        tap_uid = tap_uid_of(description)
+        0
+    }
+    fn check_tap(tap: u32) -> i32 {
+        let format = Format {}
+        let status = read_format(tap, TAP_FORMAT, mut format)
+        if status != 0 { return status }
+        if plays(format) && format.channels <= 2 { 0 } else { BAD_FORMAT }
+    }
+    fn create_aggregate(device_uid: str, tap_uid: str, mut aggregate: u32) -> i32 {
+        let pool = Foundation.push_pool()
+        defer Foundation.pop_pool(pool)
+        let description = describe_aggregate(device_uid, tap_uid)
+        defer drop(move description)
+        let out: [u32; 1] = [0]
+        let status = CoreAudio.create_aggregate(description, mut out)
+        aggregate = out[0]
+        if status == 0 && out[0] == 0 { BAD_DEVICE } else { status }
+    }
+    fn inspect(aggregate: u32, route: Route, mut layout: Layout) -> i32 {
+        examine(aggregate, route, mut layout)
+    }
+    fn install(aggregate: u32, session: u64, mut proc: u64) -> i32 {
+        let out: [u64; 1] = [0]
+        let status = CoreAudio.create_proc(aggregate, CoreAudio.callback(), session, mut out)
+        proc = out[0]
+        if status == 0 && out[0] == 0 { NOT_READY } else { status }
+    }
+    fn mask_inputs(aggregate: u32, proc: u64, streams: u32, first_kept: u32) -> i32 {
+        // AudioHardwareIOProcStreamUsage: the callback ID, a count, then one flag per stream.
+        let usage: Vec<u32> = [(proc & 0xffffffff).to_u32(), (proc >> 32).to_u32(), streams]
+        for i in 0..streams { usage.push(if i >= first_kept { 1 } else { 0 }) }
+        let address: [Address; 1] = [Address { selector: STREAM_USAGE, scope: INPUT }]
+        CoreAudio.set_words(aggregate, address, 0, 0, (usage.len() * 4).to_u32(), usage)
+    }
+    fn run(aggregate: u32, proc: u64) -> i32 { CoreAudio.start(aggregate, proc) }
+    // Teardown carries on past an error, because the next step can still succeed.
+    fn halt(aggregate: u32, proc: u64) { let _ = CoreAudio.stop(aggregate, proc) }
+    fn uninstall(aggregate: u32, proc: u64) { let _ = CoreAudio.destroy_proc(aggregate, proc) }
+    fn destroy_aggregate(aggregate: u32) { let _ = CoreAudio.destroy_aggregate(aggregate) }
+    fn destroy_tap(tap: u32) { let _ = CoreAudio.destroy_tap(tap) }
+}
+
+/// 32-bit native floats, which every shared device and tap uses.
+priv fn plays(f: Format) -> bool {
+    f.format_id == LINEAR_PCM && f.flags & IS_FLOAT != 0 && f.flags & IS_BIG_ENDIAN == 0 && f.bits_per_channel == 32 && f.channels > 0
+}
+
+priv fn read_word(object: u32, selector: u32, mut value: u32) -> i32 needs { CoreAudio } {
+    let address: [Address; 1] = [Address { selector }]
+    let size: [u32; 1] = [4]
+    let data: [u32; 1] = [0]
+    let status = CoreAudio.get_words(object, address, 0, 0, mut size, mut data)
+    if status == 0 { value = data[0] }
+    status
+}
+
+priv fn read_format(object: u32, selector: u32, mut value: Format) -> i32 needs { CoreAudio } {
+    let address: [Address; 1] = [Address { selector }]
+    let size: [u32; 1] = [40]
+    let data: [Format; 1] = [Format {}]
+    let status = CoreAudio.get_format(object, address, 0, 0, mut size, mut data)
+    if status == 0 { value = data[0] }
+    status
+}
+
+/// The stream IDs of one side of a device, in the order the callback sees their buffers.
+priv fn read_streams(device: u32, scope: u32, mut ids: Vec<u32>) -> i32 needs { CoreAudio } {
+    ids.clear()
+    let address: [Address; 1] = [Address { selector: STREAMS, scope }]
+    let size: [u32; 1] = [0]
+    let status = CoreAudio.get_size(device, address, 0, 0, mut size)
+    if status != 0 { return status }
+    let count = std.num.min((size[0] / 4).to_u64(), MAX_STREAMS)
+    if count == 0 { return 0 }
+    for _ in 0..count { ids.push(0) }
+    size[0] = (count * 4).to_u32()
+    status = CoreAudio.get_words(device, address, 0, 0, mut size, mut ids)
+    ids.truncate(if status == 0 { std.num.min((size[0] / 4).to_u64(), count) } else { 0 })
+    status
+}
+
+priv fn locate(uid: str, mut route: Route) -> i32 needs { CoreAudio, Foundation } {
+    let device: [u32; 1] = [0]
+    let status: i32 = 0
+    {
+        let name = text(uid)
+        defer drop(move name)
+        // The qualifier is a pointer to a CFStringRef.
+        let raw: [u64; 1] = [name.raw]
+        let address: [Address; 1] = [Address { selector: DEVICE_FOR_UID }]
+        let size: [u32; 1] = [4]
+        status = CoreAudio.get_by_object(SYSTEM, address, 8, raw, mut size, mut device)
+    }
+    if status != 0 { return status }
+    let alive: u32 = 0
+    if device[0] == 0 || read_word(device[0], IS_ALIVE, mut alive) != 0 || alive == 0 { return BAD_DEVICE }
+
+    let ids: Vec<u32> = []
+    status = read_streams(device[0], OUTPUT, mut ids)
+    if status != 0 { return status }
+    let outputs = ids.len().to_u32()
+    if outputs == 0 { return BAD_DEVICE }
+    status = read_streams(device[0], INPUT, mut ids)
+    if status != 0 { return status }
+
+    // The pair chosen in Audio MIDI Setup, counted from 1. Plain left and right when there is none.
+    let address: [Address; 1] = [Address { selector: STEREO_PAIR, scope: OUTPUT }]
+    let size: [u32; 1] = [8]
+    let pair: [u32; 2] = [1, 2]
+    if CoreAudio.get_words(device[0], address, 0, 0, mut size, mut pair) != 0 || pair[0] == 0 || pair[1] == 0 {
+        pair = [1, 2]
+    }
+    route = Route { device: device[0], inputs: ids.len().to_u32(), outputs, left: pair[0] - 1, right: pair[1] - 1 }
+    0
+}
+
+/// `NOT_READY` until the aggregate is alive and shows every stream of the output plus a tap, then a
+/// check of the formats. The tap's streams come last, so their place is known once the output's own
+/// inputs are all there. One that calls itself a microphone in that place is refused.
+priv fn examine(aggregate: u32, route: Route, mut layout: Layout) -> i32 needs { CoreAudio } {
+    let alive: u32 = 0
+    if read_word(aggregate, IS_ALIVE, mut alive) != 0 || alive == 0 { return NOT_READY }
+    let address: [Address; 1] = [Address { selector: NOMINAL_RATE }]
+    let size: [u32; 1] = [8]
+    let rate: [f64; 1] = [0.0]
+    if CoreAudio.get_rate(aggregate, address, 0, 0, mut size, mut rate) != 0 || !(rate[0] > 0.0) { return NOT_READY }
+
+    let ids: Vec<u32> = []
+    if read_streams(aggregate, INPUT, mut ids) != 0 || ids.len() <= route.inputs.to_u64() { return NOT_READY }
+    let inputs = ids.len().to_u32()
+    for i in route.inputs.to_u64()..ids.len() {
+        let format = Format {}
+        if read_format(ids[i], VIRTUAL_FORMAT, mut format) != 0 { return NOT_READY }
+        if !plays(format) || format.channels > 2 { return BAD_FORMAT }
+        let kind: u32 = 0
+        let _ = read_word(ids[i], TERMINAL_TYPE, mut kind)
+        if kind == MICROPHONE || kind == HEADSET_MICROPHONE || kind == RECEIVER_MICROPHONE { return ILLEGAL }
+    }
+
+    if read_streams(aggregate, OUTPUT, mut ids) != 0 || ids.len() != route.outputs.to_u64() { return NOT_READY }
+    let channels: u32 = 0
+    for id in ids {
+        let format = Format {}
+        if read_format(id, VIRTUAL_FORMAT, mut format) != 0 { return NOT_READY }
+        if !plays(format) || format.channels > MAX_CHANNELS { return BAD_FORMAT }
+        channels += format.channels
+    }
+    if rate[0] < 1000.0 || rate[0] > 1000000.0 { return BAD_FORMAT }
+    layout = Layout { rate: rate[0].to_u32(), inputs, channels }
+    0
+}
+
+priv fn drop(move object: Object) needs { Foundation } {
+    let Object { raw } = object
+    if raw != 0 { Foundation.release(raw) }
+}
+
+priv fn text(s: str) -> Object needs { Foundation } {
+    Foundation.init_string(Foundation.allocate(Foundation.string_class()), s, s.len(), UTF8)
+}
+
+priv fn number(n: u32) -> Object needs { Foundation } {
+    Foundation.init_number(Foundation.allocate(Foundation.number_class()), n)
+}
+
+priv fn append(array: Object, move item: Object) needs { Foundation } {
+    Foundation.append(array, item)
+    drop(move item)
+}
+
+priv fn set(dictionary: Object, key: str, move value: Object) needs { Foundation } {
+    let name = text(key)
+    Foundation.set(dictionary, value, name)
+    drop(move name)
+    drop(move value)
+}
+
+/// A private `CATapDescription` that mixes `processes` to stereo.
+priv fn describe_tap(processes: [u32], muted: bool) -> Object needs { Foundation } {
+    let list = Foundation.create(Foundation.array_class())
+    defer drop(move list)
+    for process in processes { append(list, number(process)) }
+    let name = text("Artery")
+    defer drop(move name)
+    let tap = Foundation.init_tap(Foundation.allocate(Foundation.tap_class()), list)
+    Foundation.set_name(tap, name)
+    Foundation.set_private(tap, true)
+    Foundation.set_mute(tap, if muted { MUTED_WHEN_TAPPED } else { UNMUTED })
+    tap
+}
+
+/// The UID Core Audio will know the tap by. Call it inside an autorelease pool.
+priv fn tap_uid_of(tap: Object) -> str needs { Foundation } {
+    Foundation.utf8(Foundation.uuid_string(Foundation.uuid(tap))).to_str() ?? ""
+}
+
+/// The dictionary for `AudioHardwareCreateAggregateDevice`: one output, which is also the clock,
+/// and one tap. The tap gets drift correction because its audio may run on another device's clock.
+priv fn describe_aggregate(device_uid: str, tap_uid: str) -> Object needs { Foundation } {
+    let output = Foundation.create(Foundation.dictionary_class())
+    set(output, "uid", text(device_uid))
+    set(output, "drift", number(0))
+    let outputs = Foundation.create(Foundation.array_class())
+    append(outputs, move output)
+
+    let tap = Foundation.create(Foundation.dictionary_class())
+    set(tap, "uid", text(tap_uid))
+    set(tap, "drift", number(1))
+    let taps = Foundation.create(Foundation.array_class())
+    append(taps, move tap)
+
+    let whole = Foundation.create(Foundation.dictionary_class())
+    set(whole, "uid", text("${AGGREGATE_PREFIX}${tap_uid}"))
+    set(whole, "name", text("Artery"))
+    set(whole, "master", text(device_uid))
+    set(whole, "private", number(1))
+    set(whole, "stacked", number(0))
+    set(whole, "subdevices", move outputs)
+    set(whole, "taps", move taps)
+    whole
+}

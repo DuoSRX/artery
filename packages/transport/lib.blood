@@ -1,0 +1,156 @@
+/// Plays or meters one application through Artery, using public Core Audio only.
+///
+/// Every call to `start` owns one private process tap, one private aggregate device and one
+/// callback. Sessions share nothing, so any number can run at once, on one output or several.
+///
+/// ```blood
+/// provide { transport.Live } {
+///     let opened = transport.start([process], uid, 0.5, false)
+///     if opened.handle == 0 { std.sys.Stdio.eprintln(transport.explain(opened)) }
+///     defer transport.stop(opened.handle)
+/// }
+/// ```
+namespace transport
+
+/// The result of `start`. `handle` is zero on failure, and then `stage` names the step that failed
+/// and `status` is the Core Audio `OSStatus` it returned.
+@derive(Copy)
+pub struct Opened { pub handle: u64, pub status: i32, pub stage: u32 }
+
+// Values of `Opened.stage`, in the order `start` works through them.
+pub const STAGE_RUNNING: u32 = 0
+pub const STAGE_ARGUMENTS: u32 = 1
+pub const STAGE_DEVICE: u32 = 2
+pub const STAGE_MEMORY: u32 = 3
+pub const STAGE_TAP: u32 = 4
+pub const STAGE_FORMAT: u32 = 5
+pub const STAGE_AGGREGATE: u32 = 6
+pub const STAGE_LAYOUT: u32 = 7
+pub const STAGE_CALLBACK: u32 = 8
+pub const STAGE_INPUTS: u32 = 9
+pub const STAGE_START: u32 = 10
+
+/// UID prefix of the private aggregates. Artery's own process can see them in the device list, so
+/// leave these out of any output picker.
+pub const AGGREGATE_PREFIX: str = "com.artery.transport."
+
+/// Everything this package does to the outside world. App code writes `needs { transport.Engine }`
+/// and a root writes `provide { transport.Live }`, or its own layer to run without audio.
+pub shareable service Engine {
+    fn start(processes: [u32], device_uid: str, gain: f32, meter_only: bool) -> Opened
+    fn stop(handle: u64)
+    fn set_gain(handle: u64, gain: f32)
+    fn peak(handle: u64) -> f32
+    fn input_peak(handle: u64) -> f32
+    fn calls(handle: u64) -> u64
+    fn faults(handle: u64) -> u64
+    fn sample_rate(handle: u64) -> u32
+    fn read(handle: u64, mut interleaved: [f32]) -> u64
+    fn discard(handle: u64)
+    fn dropped(handle: u64) -> u64
+}
+
+pub layer Sessions: Engine needs { Hal, Memory } {
+    fn start(processes: [u32], device_uid: str, gain: f32, meter_only: bool) -> Opened {
+        open(processes, device_uid, gain, meter_only)
+    }
+    fn stop(handle: u64) { close(handle) }
+    fn set_gain(handle: u64, gain: f32) {
+        if handle != 0 { Memory.store32(handle + TARGET, std.f32.to_bits(clean_gain(gain)), RELAXED) }
+    }
+    fn peak(handle: u64) -> f32 { level(handle, PEAK) }
+    fn input_peak(handle: u64) -> f32 { level(handle, INPUT_PEAK) }
+    fn calls(handle: u64) -> u64 { counter(handle, CALLS) }
+    fn faults(handle: u64) -> u64 { counter(handle, FAULTS) }
+    fn sample_rate(handle: u64) -> u32 { if handle == 0 { 0 } else { config_of(handle).rate } }
+    fn read(handle: u64, mut interleaved: [f32]) -> u64 { drain(handle, mut interleaved) }
+    fn discard(handle: u64) { skip(handle) }
+    fn dropped(handle: u64) -> u64 { counter(handle, DROPPED) }
+}
+
+/// The real engine.
+pub bundle Live = { Sessions, Hardware, Memory, CoreAudio, Foundation }
+
+/// Tap `processes` (Core Audio process object IDs, not PIDs) and run them on the output `device_uid`.
+///
+/// With `meter_only` false the apps' own playback is muted while the session reads it, and a copy
+/// scaled by `gain` plays instead. With `meter_only` true the apps stay audible and nothing is
+/// played. The first call that creates a tap can make macOS ask for audio capture permission.
+///
+/// Blocks for at most about half a second while Core Audio assembles the aggregate. Every partial
+/// result is released before a failure returns.
+pub fn start(processes: [u32], device_uid: str, gain: f32, meter_only: bool) -> Opened needs { Engine } {
+    Engine.start(processes, device_uid, gain, meter_only)
+}
+
+/// Stop, hand playback back to the apps and release everything. Zero and already stopped handles
+/// are ignored. Call it from an ordinary thread.
+pub fn stop(handle: u64) needs { Engine } { Engine.stop(handle) }
+
+/// Glide to `gain`, a linear value held to 0 through 1, over 10 ms. Never blocks the audio thread.
+/// A value that is not finite counts as 0.
+pub fn set_gain(handle: u64, gain: f32) needs { Engine } { Engine.set_gain(handle, gain) }
+
+/// The level being heard, after gain, falling smoothly after each peak. The level of the untouched
+/// app audio in a metering session.
+pub fn peak(handle: u64) -> f32 needs { Engine } { Engine.peak(handle) }
+
+/// The level the app is producing, before gain.
+pub fn input_peak(handle: u64) -> f32 needs { Engine } { Engine.input_peak(handle) }
+
+/// Callbacks so far. A count that stands still means the output is gone or asleep.
+pub fn calls(handle: u64) -> u64 needs { Engine } { Engine.calls(handle) }
+
+/// Callbacks that carried no usable app audio and played silence instead.
+pub fn faults(handle: u64) -> u64 needs { Engine } { Engine.faults(handle) }
+
+/// Frames per second of the callback and of `read`. Zero for a zero handle.
+pub fn sample_rate(handle: u64) -> u32 needs { Engine } { Engine.sample_rate(handle) }
+
+/// Copy captured audio, before gain, into `interleaved` as left and right pairs and return the
+/// number of frames copied. Returns zero at once when nothing is waiting. One reader at a time.
+///
+/// About a second and a third is kept at 48 kHz. New audio is dropped, and counted by `dropped`,
+/// while that is full, so call `discard` before the first `read` of a recording.
+pub fn read(handle: u64, mut interleaved: [f32]) -> u64 needs { Engine } { Engine.read(handle, mut interleaved) }
+
+/// Forget the captured audio that is waiting. Belongs to the thread that calls `read`.
+pub fn discard(handle: u64) needs { Engine } { Engine.discard(handle) }
+
+/// Captured frames lost because nobody read them in time.
+pub fn dropped(handle: u64) -> u64 needs { Engine } { Engine.dropped(handle) }
+
+pub fn stage_name(stage: u32) -> str {
+    match stage {
+        0 => "running"
+        1 => "checking the request"
+        2 => "finding the output"
+        3 => "reserving memory"
+        4 => "creating the tap"
+        5 => "reading the tap format"
+        6 => "creating the private device"
+        7 => "waiting for the private device"
+        8 => "installing the callback"
+        9 => "leaving out the output's microphone"
+        10 => "starting audio"
+        _ => "unknown"
+    }
+}
+
+/// An `OSStatus` as text: Apple's four-character code when it is one, and the number otherwise.
+pub fn status_text(status: i32) -> str {
+    let bits = status.to_i64() & 0xffffffff
+    let code = ""
+    for shift in [24i64, 16, 8, 0] {
+        let c = (bits >> shift) & 255
+        if c < 32 || c > 126 { return "${status}" }
+        std.text.push_scalar(mut code, c.to_u32())
+    }
+    "'${code}'"
+}
+
+/// One line for a log or an error message.
+pub fn explain(opened: Opened) -> str {
+    if opened.handle != 0 { return "running" }
+    "Failed while ${stage_name(opened.stage)}: ${status_text(opened.status)}"
+}
