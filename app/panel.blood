@@ -87,12 +87,15 @@ priv fn draw_master(c: u64, m: Model) needs { paint.Native } {
     tube(c, MASTER_LEFT, MASTER_RIGHT, 113.0, sc.master, true, !m.mix.quiet)
 }
 
-priv fn bars(c: u64, x: f32, y: f32, peak: f32) needs { paint.Native } {
-    let pattern: [f32; 5] = [0.69, 0.98, 0.53, 0.83, 0.46]
-    for i in 0..5 {
-        let h = 2.0 + 11.0 * pattern[i] * std.f32.sqrt(unit(peak * 1.3))
-        paint.rect(c, x + 3.6 * i.to_f32(), y - 0.5 * h, 2.0, h, 0.8, if peak > 0.001 { HOT } else { 0xff604f4d })
-    }
+// The vial shares this spot with the notes about a source that has no level.
+priv fn has_vial(m: Model, i: u64, ch: mixer.Channel) -> bool {
+    !ch.bypassed && !source_error(m, i) && !direct(m, ch) && m.sources[i].health != .Opening && !ch.exempt
+}
+
+priv fn over_vial(m: Model, i: u64, x: f32, y: f32) -> bool {
+    if m.view_id != PANEL || i < m.first || i >= m.sources.len() { return false }
+    if !inside(x, y, 185.0, row_y(i - m.first) + 5.0, 62.0, 24.0) { return false }
+    has_vial(m, i, mixer.channel(m.mix, m.sources[i].id))
 }
 
 priv fn draw_pages(c: u64, x: f32, y: f32, back: bool, next: bool) needs { paint.Native } {
@@ -120,16 +123,14 @@ priv fn app_row(c: u64, m: Model, i: u64) needs { paint.Native } {
         return
     }
     let passthrough = direct(m, ch)
-    let name_w = paint.measure(c, a.name, 14.0, 1, 110.0)
     label(c, 73.0, y, if source_error(m, i) { 64.0 } else if passthrough { 85.0 } else { 110.0 }, a.name, 14.0, 1, INK)
     if source_error(m, i) { issue_badge(c, m, i, 142.0, y) }
     else if passthrough { right(c, 207.0, y, 46.0, "Direct", 10.5, 1, SUB) }
     else if a.health == .Opening { glyph(c, 195.0, y, 14.0, "clock", SUB) }
     else if ch.exempt { glyph(c, 194.0, y, 13.0, "equal.circle", SUB) }
-    else { bars(c, 81.0 + name_w, y, if active { a.peak } else { 0.0 }) }
     let silent = ch.listen && destination(m, ch) is .Some(j) && output_silent(m, j)
     let target = resolved_name(m, ch)
-    let room: f32 = if silent { 116.0 } else { 137.0 }
+    let room: f32 = if silent { 82.0 } else { 102.0 }
     right(c, 354.0, y, room, target, 12.0, 0, if source_error(m, i) { 0xffffb897 } else { SUB })
     if silent { glyph(c, 344.0 - paint.measure(c, target, 12.0, 0, room), y, 13.0, "speaker.slash.fill", HOT) }
     chevron(c, 368.0, y, SUB)
@@ -148,7 +149,7 @@ priv fn empty_state(c: u64, x: f32, y: f32) needs { paint.Native } {
     center(c, x, y + 34.0, 335.0, "Apps appear here when they play audio.", 12.0, 0, SUB)
 }
 
-priv fn panel(mut s: Surface, m: Model) needs { paint.Native } {
+priv fn panel(mut s: Surface, m: Model, seconds: f32) needs { paint.Native } {
     let c = s.canvas
     paint.replace_pixels(c, s.base.data)
     heading(c, m)
@@ -183,5 +184,9 @@ priv fn panel(mut s: Surface, m: Model) needs { paint.Native } {
         if ch.bypassed { continue }
         let active = ch.listen && !ch.muted && (m.mix.solo == "" || m.mix.solo == ch.id)
         thumb(mut s, APP_LEFT, APP_RIGHT, row_y(i - m.first) + 45.0, ch.level, false, active)
+        if has_vial(m, i, ch) {
+            vial(mut s.vials, mut s.frame, s.base.w, 189.0, row_y(i - m.first) + 17.0, 54.0, 17.0,
+                 if active { m.sources[i].peak } else { 0.0 }, seconds, m.mix.prefs.reduce_motion)
+        }
     }
 }

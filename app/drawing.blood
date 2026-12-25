@@ -17,6 +17,7 @@ priv struct Surface {
     dark_knob: Sprite
     port: Sprite
     vessels: liquid.Renderer
+    vials: Vials
 }
 
 priv fn create_surface(board: bool) -> Surface needs { paint.Native } {
@@ -27,7 +28,7 @@ priv fn create_surface(board: bool) -> Surface needs { paint.Native } {
     if !board { stamp(mut base.data, base.w, dial_texture(), DIAL_X - 58.0, DIAL_Y - 58.0) }
     let frame = Vec.filled<u32>(base.data.len(), 0)
     Surface { canvas: c, base, frame, ruby: bead(30, true), onyx: bead(30, false),
-              knob: bead(40, true), dark_knob: bead(40, false), port: bead(26, true), vessels: liquid.create() }
+              knob: bead(40, true), dark_knob: bead(40, false), port: bead(26, true), vessels: liquid.create(), vials: create_vials() }
 }
 
 priv fn label(c: u64, x: f32, y: f32, w: f32, value: str, size: f32, style: u32, color: u32)

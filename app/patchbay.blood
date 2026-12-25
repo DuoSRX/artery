@@ -36,15 +36,6 @@ priv fn wire_list(m: Model) -> Vec<liquid.Cable> {
     cables
 }
 
-priv fn led_meter(c: u64, x: f32, y: f32, peak: f32) needs { paint.Native } {
-    let lit = std.f32.round(std.f32.sqrt(unit(peak)) * 30.0).to_u64()
-    for i in 0..30 {
-        let ink: u32 = if i >= lit { 0xff493a39 }
-            else if i > 25 { 0xffffa168 } else if i > 18 { 0xffff4e34 } else { 0xfffc1813 }
-        paint.rect(c, x + 5.0 * i.to_f32(), y, 3.1, 6.0, 0.5, ink)
-    }
-}
-
 priv fn node(c: u64, x: f32, y: f32, hot: bool, focused: bool, hover: bool) needs { paint.Native } {
     let top: u32 = if focused { 0xff6c191b } else if hot { 0xff422020 } else if hover { 0xff382e2e } else { 0xff292325 }
     let bottom: u32 = if focused { 0xff451415 } else if hot { 0xff2d1517 } else { 0xff1c1719 }
@@ -89,7 +80,6 @@ priv fn rack_source(c: u64, m: Model, i: u64) needs { paint.Native } {
     if warning { issue_badge(c, m, i, 124.0, y - 7.5) }
     else { right(c, 190.0, y - 7.5, 40.0, if ch.muted { "Off" } else { "${ch.level}%" }, 10.5, 3, SUB) }
     if direct(m, ch) { label(c, 37.0, y + 13.0, 151.0, "Direct · macOS playback", 11.0, 0, SUB) }
-    else { led_meter(c, 37.0, y + 11.0, if ch.muted { 0.0 } else { a.peak }) }
     socket(c, FROM_X, y, connected, i == m.selected)
 }
 
@@ -101,27 +91,29 @@ priv fn rack_output(c: u64, m: Model, row: u64, idx: u64) needs { paint.Native }
     let hot = over(m, 493.0, y - 30.0, 206.0, 60.0)
     let name = if recorder { "Recording" } else { m.outputs[idx].name.clone() }
     let symbol = if recorder { "record.circle" } else { output_symbol(name) }
-    let peak: f32 = 0.0
     let linked = false
-    for a in m.sources {
-        let chan = mixer.channel(m.mix, a.id)
-        if !routed(m, idx, chan) { continue }
-        linked = true
-        peak = std.f32.max(peak, a.peak)
-    }
-    if recorder && !m.preview { peak = m.record_peak }
+    for a in m.sources { if routed(m, idx, mixer.channel(m.mix, a.id)) { linked = true } }
     node(c, TO_X, y, selected, hot && m.drag == .Cable, hot)
     glyph(c, 536.0, y - 7.0, 18.0, symbol, if selected || (recorder && m.recording) { HOT } else { SUB })
     label(c, 552.0, y - 7.0, 111.0, name, 13.0, 1, INK)
     if selected { glyph(c, 676.0, y - 7.0, 15.0, "checkmark.circle.fill", 0xffffb187) }
-    if recorder { led_meter(c, 526.0, y + 11.0, peak) }
-    else {
+    if !recorder {
         let o = mixer.output_level(m.mix, m.outputs[idx].uid)
         speaker(c, 532.0, y + 14.0, o.muted, over(m, 519.0, y + 2.0, 25.0, 26.0))
         tube(c, OUT_LEFT, OUT_RIGHT, y + 14.0, o.level, false, !o.muted)
         right(c, 682.0, y + 14.0, 36.0, "${o.level}%", 10.5, 3, if o.muted { SUB } else { INK })
     }
     socket(c, TO_X, y, linked, selected)
+}
+
+// What the recorder hears. A preview has no recorder, so take its sources.
+priv fn recorded_peak(m: Model) -> f32 {
+    if !m.preview { return m.record_peak }
+    let peak: f32 = 0.0
+    for a in m.sources {
+        if routed(m, m.outputs.len(), mixer.channel(m.mix, a.id)) { peak = std.f32.max(peak, a.peak) }
+    }
+    peak
 }
 
 priv fn board(mut s: Surface, m: Model, seconds: f32) needs { paint.Native } {
@@ -172,6 +164,14 @@ priv fn board(mut s: Surface, m: Model, seconds: f32) needs { paint.Native } {
         let o = mixer.output_level(m.mix, m.outputs[m.out_first + j].uid)
         thumb(mut s, OUT_LEFT, OUT_RIGHT, out_y(m, j) + 14.0, o.level, false, !o.muted)
     }
+    let calm = m.mix.prefs.reduce_motion
+    for i in m.first..end {
+        let source = mixer.channel(m.mix, m.sources[i].id)
+        if source.bypassed || direct(m, source) { continue }
+        vial(mut s.vials, mut s.frame, s.base.w, 36.0, rack_y(i - m.first) + 13.5, 152.0, 17.0,
+             if source.muted { 0.0 } else { m.sources[i].peak }, seconds, calm)
+    }
+    vial(mut s.vials, mut s.frame, s.base.w, 526.0, out_y(m, count) + 13.5, 157.0, 17.0, recorded_peak(m), seconds, calm)
     let seen: [bool; 5] = [false; 5]
     for cable in wires {
         stamp(mut s.frame, s.base.w, s.port, cable.ax - 6.5, cable.ay - 6.5)

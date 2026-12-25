@@ -1,0 +1,405 @@
+namespace artery
+
+// Level meters as glass blood vials lying on their side. Blood enters at the
+// rounded end and climbs toward the stopper. The glass, its reflections and
+// the still body of the blood are shaded once per size. A frame only moves
+// the surface, the light inside the blood and a few bubbles.
+
+// Everything below is in pixels. Images are rows of w premultiplied pixels.
+priv struct Glass {
+    w: u64
+    h: u64
+    axis: f32               // center line of the tube
+    bore: f32               // inner radius
+    start: f32              // the bore runs from here
+    finish: f32             // to the face of the stopper
+    back: Vec<u32>          // cast shadow and the dark inside of the tube
+    front: Vec<u32>         // wall, graduations, reflections and stopper
+    body: Vec<u32>          // blood when full: coverage << 8 | brightness
+    pull: Vec<i32>          // how far a ripple in the light moves each row
+}
+
+// What one meter remembers between frames, so its blood has some weight.
+@derive(Copy)
+priv struct VialFlow {
+    x: i32
+    y: i32
+    level: f32              // drawn fill, 0 to 1
+    lean: f32 = 0.0         // tilt of the surface, positive with the foot ahead
+    swing: f32 = 0.0
+    stir: f32 = 0.0         // recent movement, 0 to 1
+    film: f32               // reach of the wet glass a falling level leaves
+    dry: f32 = 0.0          // seconds since that glass was last covered
+    seen: f32
+}
+
+priv struct Vials {
+    glasses: Vec<Glass> = []
+    flows: Vec<VialFlow> = []
+    sources: Vec<str> = []
+    ramp: Vec<u32>
+    tide: Vec<i32> = []
+    clock: f32 = -1.0
+}
+
+priv const GLASS_SIZES: u64 = 4
+priv const FLOWS: u64 = 16
+
+priv fn create_vials() -> Vials {
+    let ramp = Vec.with_capacity<u32>(256)
+    for i in 0..256 { ramp.push(blood_ink(i.to_f32() / 255.0)) }
+    Vials { ramp }
+}
+
+// Reset motion when a different app moves under a meter after a scroll
+// or a catalog change. Equal lists need no allocations on a steady frame.
+priv fn sync_vials(mut v: Vials, m: Model) -> bool {
+    let start = std.num.min(m.first, m.sources.len())
+    let end = std.num.min(start + slots(m), m.sources.len())
+    let changed = v.sources.len() != end - start
+    if !changed {
+        for i in start..end {
+            if v.sources[i - start] != m.sources[i].id { changed = true; break }
+        }
+    }
+    if !changed { return false }
+    v.flows.clear()
+    v.sources.clear()
+    for i in start..end { v.sources.push(m.sources[i].id.clone()) }
+    true
+}
+
+// From clotted shadow through venous red to light focused by the tube.
+priv fn blood_ink(t: f32) -> u32 {
+    let stops: [f32; 20] = [
+        0.0, 38.0, 0.0, 5.0, 0.30, 108.0, 0.0, 9.0, 0.56, 178.0, 3.0, 12.0,
+        0.80, 238.0, 22.0, 18.0, 1.0, 255.0, 104.0, 72.0]
+    let at: u64 = 0
+    while at < 12 && t > stops[at + 4] { at += 4 }
+    let f = unit((t - stops[at]) / (stops[at + 4] - stops[at]))
+    rgba(stops[at + 1] + (stops[at + 5] - stops[at + 1]) * f, stops[at + 2] + (stops[at + 6] - stops[at + 2]) * f,
+         stops[at + 3] + (stops[at + 7] - stops[at + 3]) * f, 1.0)
+}
+
+priv fn glass(w: u64, h: u64) -> Glass {
+    let high = h.to_f32()
+    let axis = high * 0.47
+    let cap_half = axis - 0.5
+    let outer = cap_half * 0.87
+    let bore = outer - std.f32.max(1.2, outer * 0.13)
+    let cap = w.to_f32() - std.f32.round(high * 0.48)
+    let finish = cap - high * 0.15
+    let start = 0.5 + outer - bore
+    let count = w * h
+    let g = Glass {
+        w, h, axis, bore, start, finish
+        back: Vec.filled<u32>(count, 0), front: Vec.filled<u32>(count, 0), body: Vec.filled<u32>(count, 0), pull: []
+    }
+    for j in 0..h {
+        let dy = j.to_f32() + 0.5 - axis
+        let ripple = (dy / bore - 0.50) / 0.27
+        g.pull.push(std.f32.round(512.0 * ripple * bell(ripple)).to_i32())
+        for i in 0..w {
+            let x = i.to_f32() + 0.5
+            let dx = std.f32.min(x - 0.5 - outer, 0.0)
+            let far = std.f32.sqrt(dx * dx + dy * dy)
+            let up = (0.0 - dy) / std.f32.max(far, 0.001)
+            let r = far / outer
+            let q = far / bore
+            let behind = unit(cap + 1.0 - x)
+            let tube = unit(outer - far + 0.5) * behind
+            let k = j * w + i
+
+            // A shadow just below, then the unlit inside.
+            let drop_y = dy - high * 0.065
+            let shade = unit((outer + 1.6 - std.f32.sqrt(dx * dx + drop_y * drop_y)) * 0.36) * 0.50 * behind
+            let low = unit(dy / outer)
+            g.back[k] = blend(rgba(0.0, 0.0, 0.0, shade),
+                rgba(15.0 + 17.0 * low, 7.0 + 7.0 * low, 9.0 + 8.0 * low, 0.74 * tube))
+
+            // Seen through the wall, blood seems to reach almost to the outside.
+            let inside = unit(bore - far + 0.5) * unit(finish - x + 0.5)
+            let cast = 0.26 * unit(1.0 - (far - outer) / (high * 0.13)) * unit(0.0 - up) * unit(finish - x)
+            let cover = std.f32.max(inside, std.f32.max(0.48 * tube * unit(finish - x + 0.5), cast * (1.0 - tube)))
+            let glow = 0.38 + 0.44 * bell((q - 0.52) / 0.27) * unit(-1.6 * up) + 0.16 * bell((q - 0.74) / 0.2) * unit(up)
+                - 0.23 * unit((q - 0.80) * 4.0) + 0.05 * unit(up) * (1.0 - q)
+            g.body[k] = (byte(cover * 255.0) << 8) | byte(glow * 255.0)
+
+            let wall = unit(far - bore + 0.5) * tube
+            let edge = bell((far - outer + 0.65) / 0.75) * tube
+            let end = unit((cap - 3.0 - x) / 7.0)
+            // A window along the shoulder, broken once, that bends round the end.
+            let pane = 1.0 - 0.9 * bell((x - start - (finish - start) * 0.82) / 1.5)
+            let window = bell((r - 0.60) / 0.095) * unit((up - 0.12) * 1.9) * end * pane
+            let sheen = 0.075 * bell((r - 0.40) / 0.30) * unit(up) * end
+            let foot = 0.42 * bell((r - 0.80) / 0.055) * unit((0.0 - up - 0.25) * 1.7) * end
+            let light = rgba(0.0, 0.0, 0.0, 0.34 * bell((far - bore) / 0.8) * tube)
+            light = blend(light, rgba(255.0, 218.0, 211.0, wall * (0.10 + 0.25 * unit(up) + 0.13 * unit(0.0 - up))))
+            light = blend(light, rgba(255.0, 232.0, 226.0, edge * (0.20 + 0.42 * unit(up) + 0.20 * unit(0.0 - up - 0.4))))
+            light = blend(light, rgba(255.0, 186.0, 170.0, foot * tube))
+            light = blend(light, rgba(255.0, 246.0, 240.0, unit(window * 0.90 + sheen) * tube))
+            g.front[k] = light
+        }
+    }
+    graduate(mut g)
+    stopper(mut g, cap, cap_half)
+    g
+}
+
+// Etched marks at even steps of the fill: quarters, or tenths when long.
+priv fn graduate(mut g: Glass) {
+    let span = g.finish - g.start
+    let steps: u64 = if span > 170.0 { 10 } else { 4 }
+    let half = steps / 2
+    for i in 1..steps {
+        let x = std.f32.round(g.start + span * i.to_f32() / steps.to_f32()).to_u64()
+        let tall = if i % half == 0 { 0.62 } else { 0.38 }
+        for j in 0..g.h {
+            let v = (j.to_f32() + 0.5 - g.axis) / g.bore
+            let ink = unit((v - 0.93 + tall) * g.bore + 0.5) * unit((0.93 - v) * g.bore + 0.5)
+            let k = j * g.w + x
+            if ink > 0.0 && x < g.w { g.front[k] = blend(g.front[k], rgba(255.0, 236.0, 226.0, 0.56 * ink)) }
+        }
+    }
+}
+
+// Dark ruby rubber: a plug in the bore, a smooth lip and a ribbed grip.
+priv fn stopper(mut g: Glass, cap: f32, half: f32) {
+    let right = g.w.to_f32() - 0.5
+    for j in 0..g.h {
+        let dy = j.to_f32() + 0.5 - g.axis
+        for i in (std.f32.max(0.0, g.finish - 1.0)).to_u64()..g.w {
+            let x = i.to_f32() + 0.5
+            let k = j * g.w + i
+            let q = dy / g.bore
+            let plug = unit(x - g.finish + 0.5) * unit(cap + 1.0 - x) * unit(g.bore - std.f32.abs(dy) + 0.5)
+            if plug > 0.0 {
+                let l = 0.20 + 0.42 * unit(1.0 - q * q) * unit(0.75 - 0.5 * q) + 0.32 * bell((x - g.finish - 0.5) / 0.8)
+                g.front[k] = blend(rgba(26.0 + 92.0 * l, 9.0 + 44.0 * l, 12.0 + 45.0 * l, plug), g.front[k])
+            }
+            if x < cap - 0.5 { continue }
+            let c = x - cap
+            let grip = c > half * 0.30
+            // The grip sits a little below the lip.
+            let tall = if grip { half - 0.9 } else { half }
+            let bend = std.f32.max(0.0, std.f32.max(c - (right - cap) + 2.8, 0.0))
+            let round_y = std.f32.max(0.0, std.f32.abs(dy) - tall + 2.8)
+            let a = unit(2.8 - std.f32.sqrt(bend * bend + round_y * round_y) + 0.5) * unit(c + 0.5)
+            let v = dy / tall
+            let lit = 0.10 + 0.40 * std.f32.sqrt(unit(1.0 - v * v)) * unit(0.62 - 0.55 * v)
+                + 0.62 * bell((v + 0.52) / 0.13) + 0.13 * bell((v - 0.78) / 0.12)
+            let rib = std.f32.round(c - half * 0.30).to_i32() % 3
+            let l = if grip { lit * (if rib == 0 { 0.40 } else if rib == 1 { 0.92 } else { 0.72 }) } else { lit * 1.10 }
+            g.front[k] = blend(g.front[k], rgba(30.0 + 150.0 * l, 9.0 + 56.0 * l, 13.0 + 58.0 * l, a))
+        }
+    }
+}
+
+// The fill for a peak. A square root keeps quiet sources off the bottom.
+priv fn vial_fill(level: f32) -> f32 {
+    if std.f32.is_finite(level) { std.f32.sqrt(unit(level)) } else { 0.0 }
+}
+
+priv fn still_flow(x: i32, y: i32, fill: f32, seconds: f32) -> VialFlow {
+    VialFlow { x, y, level: fill, film: fill, seen: seconds }
+}
+
+// Follow the level quickly, then let the surface swing and settle. A clock
+// that stops, jumps or runs backwards gives a still.
+priv fn flow_on(was: VialFlow, fill: f32, seconds: f32, reduced: bool) -> VialFlow {
+    let dt = seconds - was.seen
+    if reduced || !(dt > 0.0 && dt < 0.5) { return still_flow(was.x, was.y, fill, seconds) }
+    let f = was
+    f.seen = seconds
+    let steps = std.f32.ceil(dt * 125.0).to_u64()
+    let h = dt / steps.to_f32()
+    for _ in 0..steps {
+        let speed = (fill - f.level) * (if fill > f.level { 36.0 } else { 17.0 })
+        f.level += speed * h
+        f.swing += (speed * 30.0 - 290.0 * f.lean - 5.2 * f.swing) * h
+        f.lean = std.f32.clamp(f.lean + f.swing * h, -1.0, 1.0)
+        let push = unit(std.f32.abs(speed) * 0.45)
+        f.stir += (push - f.stir) * (if push > f.stir { 9.0 } else { 1.7 }) * h
+        f.dry += h
+        if f.level >= f.film { f.film = f.level; f.dry = 0.0 }
+        else if f.dry > 0.28 { f.film = std.f32.max(f.level, f.film - (0.12 + 1.1 * (f.film - f.level)) * h) }
+    }
+    if std.f32.abs(fill - f.level) < 0.0008 { f.level = fill }
+    f.film = std.f32.max(f.film, f.level)
+    f
+}
+
+priv fn glass_for(mut v: Vials, w: u64, h: u64) -> u64 {
+    for i in 0..v.glasses.len() { if v.glasses[i].w == w && v.glasses[i].h == h { return i } }
+    if v.glasses.len() >= GLASS_SIZES { v.glasses.clear() }
+    v.glasses.push(glass(w, h))
+    v.glasses.len() - 1
+}
+
+priv fn flow_for(mut v: Vials, x: i32, y: i32, fill: f32, seconds: f32, reduced: bool) -> VialFlow {
+    let oldest: u64 = 0
+    for i in 0..v.flows.len() {
+        if v.flows[i].x == x && v.flows[i].y == y {
+            v.flows[i] = flow_on(v.flows[i], fill, seconds, reduced)
+            return v.flows[i]
+        }
+        if v.flows[i].seen < v.flows[oldest].seen { oldest = i }
+    }
+    let f = still_flow(x, y, fill, seconds)
+    if v.flows.len() < FLOWS { v.flows.push(f) } else { v.flows[oldest] = f }
+    f
+}
+
+// Whether the vials drawn last still hold or shed blood, so a view that only
+// redraws on change knows when it may rest.
+priv fn restless(v: Vials, seconds: f32) -> bool {
+    let since = seconds - v.clock
+    if !(since >= 0.0 && since < 0.5) { return false }
+    for f in v.flows { if f.seen == v.clock && f.film > 0.0 { return true } }
+    false
+}
+
+priv fn faded(ink: u32, cover: u32) -> u32 {
+    let lo: u32 = 0x00ff00ff
+    let p = (ink & lo) * cover + 0x00800080
+    let q = ((ink >> 8) & lo) * cover + 0x00800080
+    (((p + ((p >> 8) & lo)) >> 8) & lo) | ((q + ((q >> 8) & lo)) & 0xff00ff00)
+}
+
+// Draws a vial over a 2x image of `stride` pixels per row. x is its left edge,
+// y its center line, w and h its full size in points. level is a peak, 0 to 1.
+// Nothing outside that box is touched. Call it like `thumb`, after copy_pixels.
+priv fn vial(mut v: Vials, mut pixels: [u32], stride: u32, x: f32, y: f32, w: f32, h: f32,
+             level: f32, seconds: f32, reduced: bool) {
+    if !(std.f32.abs(x) < 16000.0 && std.f32.abs(y) < 16000.0) || stride == 0 { return }
+    if !(h >= 8.0 && h <= 64.0 && w >= h * 1.6 && w <= 2000.0) { return }
+    let wide = std.f32.round(w * 2.0).to_u64()
+    let high = std.f32.round(h * 2.0).to_u64()
+    let left = std.f32.round(x * 2.0).to_i32()
+    let top = std.f32.round((y - h * 0.5) * 2.0).to_i32()
+    let now = if std.f32.is_finite(seconds) { seconds } else { 0.0 }
+    let at = glass_for(mut v, wide, high)
+    let flow = flow_for(mut v, left, top, vial_fill(level), now, reduced)
+    v.clock = now
+
+    let t = if reduced { 0.0 } else { now + left.to_f32() * 0.013 + top.to_f32() * 0.031 }
+    if v.tide.len() < wide { v.tide = Vec.filled<i32>(wide, 0) }
+    let swell = if reduced { 0.0 } else { 9.0 + 26.0 * flow.stir }
+    for i in 0..wide {
+        let u = i.to_f32()
+        v.tide[i] = std.f32.round(swell * (std.f32.sin(u * 0.105 - t * 3.3) + 0.6 * std.f32.sin(u * 0.043 + t * 1.7))).to_i32()
+    }
+    let place = Place { left, top, stride: stride.to_i32(), rows: (pixels.len() / stride.to_u64()).to_i32() }
+    pour_vial(v.glasses[at], v.ramp, v.tide, flow, t, place, mut pixels)
+    if !reduced { fizz(v.glasses[at], flow, t, place, mut pixels) }
+}
+
+@derive(Copy)
+priv struct Place { left: i32, top: i32, stride: i32, rows: i32 }
+
+priv fn pour_vial(g: Glass, ramp: [u32], tide: [i32], f: VialFlow, t: f32, at: Place, mut pixels: [u32]) {
+    let span = g.finish - g.start
+    let x0 = g.start + span * f.level
+    let wet = g.start + span * f.film
+    // The surface needs room at either end before it can curve.
+    let room = unit((x0 - g.start) / (g.bore * 1.3)) * unit((g.finish - x0) / (g.bore * 0.6))
+    let rise = 0.62 * g.bore * room
+    let fresh = unit((f.film - f.level) * 7.0)
+    let near = if f.level <= 0.0 { 0u64 } else { std.f32.max(0.0, x0 - 34.0).to_u64() }
+    let past = std.f32.min(g.w.to_f32(), std.f32.max(x0 + g.bore, if fresh > 0.0 { wet + 3.0 } else { 0.0 })).to_u64()
+    let hot = (26.0 * unit((f.level - 0.78) * 4.5)).to_i32()
+    for j in 0..g.h {
+        let py = at.top + j.to_i32()
+        if py < 0 || py >= at.rows { continue }
+        let line = py.to_i64() * at.stride.to_i64() + at.left.to_i64()
+        let v = std.f32.clamp((j.to_f32() + 0.5 - g.axis) / g.bore, -1.0, 1.0)
+        let rim = x0 + rise * (0.48 + 0.26 * v * v) + v * g.bore * room * (0.13 + 0.62 * f.lean)
+            + room * f.stir * 1.3 * std.f32.sin(v * 2.6 + t * 9.0)
+        let skin = rim - rise * (1.0 - v * v)
+        let sag = 0.45 + 0.55 * unit(0.5 + 0.5 * v)
+        for i in 0..g.w {
+            let px = at.left + i.to_i32()
+            if px < 0 || px >= at.stride { continue }
+            let to = (line + i.to_i64()).to_u64()
+            let k = j * g.w + i
+            let cover = g.body[k] >> 8
+            let glow = (g.body[k] & 255).to_i32() + hot + tide[i] * g.pull[j] / 256
+            if cover == 255 && i < near {
+                pixels[to] = blend(ramp[std.num.clamp(glow, 0, 255).to_u64()], g.front[k])
+                continue
+            }
+            let ink = blend(pixels[to], g.back[k])
+            if cover != 0 && i < past {
+                if i < near { ink = blend(ink, faded(ramp[std.num.clamp(glow, 0, 255).to_u64()], cover)) }
+                else {
+                    let x = i.to_f32() + 0.5
+                    let k0 = cover.to_f32() / 255.0
+                    let full = if f.level > 0.0 { unit(skin - x + 0.5) } else { 0.0 }
+                    let lens = if f.level > 0.0 { unit(rim - x + 0.5) - full } else { 0.0 }
+                    if full > 0.0 {
+                        // Light comes in through the surface.
+                        let lit = glow + (52.0 * bell((skin - x) / 15.0)).to_i32()
+                        ink = blend(ink, faded(ramp[std.num.clamp(lit, 0, 255).to_u64()], byte(full * k0 * 255.0)))
+                    }
+                    if lens > 0.0 { ink = blend(ink, rgba(150.0, 6.0, 12.0, unit(lens) * 0.58 * k0)) }
+                    if x > rim && fresh > 0.0 && x < wet + 2.0 {
+                        let trail = unit((wet - x) + 0.5) * (0.42 - 0.20 * unit((x - rim) / (wet - rim + 1.0)))
+                        let mark = if x > wet - 3.0 { 0.72 * bell((x - wet) / 0.9) } else { 0.0 }
+                        ink = blend(ink, rgba(178.0, 12.0, 18.0, (trail + mark) * fresh * sag * k0))
+                    }
+                    if room > 0.0 && x > skin - 3.0 && x < rim + 3.0 {
+                        // The lit curve of the surface, then the ring where it meets the glass.
+                        let wall = unit(2.0 * k0 - 1.0) * room
+                        let crest = 0.80 * bell((x - skin - 0.3) / 0.85) + 0.42 * bell((x - rim) / 0.7) * (0.35 + 0.65 * v * v)
+                        ink = blend(ink, rgba(255.0, 146.0, 116.0, crest * wall))
+                    }
+                }
+            }
+            pixels[to] = blend(ink, g.front[k])
+        }
+    }
+}
+
+// Bubbles drift toward the surface, rising to the upper wall as they go.
+priv fn fizz(g: Glass, f: VialFlow, t: f32, at: Place, mut pixels: [u32]) {
+    let reach = (g.finish - g.start) * f.level - g.bore * 0.7
+    if reach < g.bore * 1.6 { return }
+    let count = std.num.min(7u64, (reach / (g.bore * 2.6)).to_u64() + 1)
+    for n in 0..count {
+        let seed = n.to_f32() * 0.618 + 0.17
+        let turn = t * (0.11 + 0.05 * std.f32.sin(n.to_f32() * 2.4)) + seed
+        let phase = turn - std.f32.floor(turn)
+        let lap = std.f32.floor(turn) * 2.399 + n.to_f32() * 1.7
+        let from = 0.10 + 0.62 * (0.5 + 0.5 * std.f32.sin(lap))
+        let x = g.start + g.bore * 0.7 + reach * (from + (0.97 - from) * phase)
+        let y = g.axis + g.bore * (0.52 - 1.02 * phase + 0.10 * std.f32.sin(t * 2.1 + lap))
+        let size = g.bore * (0.13 + 0.10 * (0.5 + 0.5 * std.f32.sin(lap * 1.9)))
+        let show = unit(phase * 7.0) * unit((1.0 - phase) * 7.0) * (0.62 + 0.38 * f.stir)
+        bubble(g, x, y, size, show, at, mut pixels)
+    }
+}
+
+priv fn bubble(g: Glass, x: f32, y: f32, size: f32, show: f32, at: Place, mut pixels: [u32]) {
+    let x0 = std.f32.max(0.0, x - size - 1.5).to_u64()
+    let y0 = std.f32.max(0.0, y - size - 1.5).to_u64()
+    let x1 = std.num.min(g.w, (x + size + 2.5).to_u64())
+    let y1 = std.num.min(g.h, (y + size + 2.5).to_u64())
+    for j in y0..y1 {
+        let py = at.top + j.to_i32()
+        if py < 0 || py >= at.rows { continue }
+        for i in x0..x1 {
+            let px = at.left + i.to_i32()
+            if px < 0 || px >= at.stride { continue }
+            let dx = (i.to_f32() + 0.5 - x) / size
+            let dy = (j.to_f32() + 0.5 - y) / size
+            let r = std.f32.sqrt(dx * dx + dy * dy)
+            let a = unit((1.0 - r) * size + 0.6) * show
+            if a <= 0.0 { continue }
+            let ring = bell((r - 0.82) / 0.26)
+            let glint = bell((dx + 0.35) * 2.4) * bell((dy + 0.38) * 2.4)
+            let to = (py.to_i64() * at.stride.to_i64() + px.to_i64()).to_u64()
+            let ink = blend(pixels[to], rgba(255.0, 96.0 + 130.0 * glint, 72.0 + 130.0 * glint, a * unit(0.16 + 0.50 * ring + 0.85 * glint)))
+            pixels[to] = ink
+        }
+    }
+}

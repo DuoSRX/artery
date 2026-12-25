@@ -1,0 +1,218 @@
+namespace artery
+
+priv const DESK: u32 = 0xff1b1213
+
+priv struct Bench {
+    vials: Vials
+    px: Vec<u32>
+}
+
+// A 180 by 40 point image with room around a vial at (14, 20).
+priv fn shelf() -> Bench { Bench { vials: create_vials(), px: Vec.filled<u32>(360 * 80, DESK) } }
+
+priv fn pour_at(mut b: Bench, level: f32, seconds: f32, reduced: bool) {
+    for i in 0..b.px.len() { b.px[i] = DESK }
+    vial(mut b.vials, mut b.px, 360, 14.0, 20.0, 152.0, 17.0, level, seconds, reduced)
+}
+
+priv fn still_vial(level: f32, w: f32, h: f32) -> Vec<u32> {
+    let b = shelf()
+    vial(mut b.vials, mut b.px, 360, 14.0, 20.0, w, h, level, 2.0, true)
+    b.px
+}
+
+priv fn alike(a: [u32], b: [u32]) -> bool {
+    if a.len() != b.len() { return false }
+    for i in 0..a.len() { if a[i] != b[i] { return false } }
+    true
+}
+
+// Columns of blood along the lower half of the bore, clear of the stopper.
+priv fn blood_columns(px: [u32], w: f32) -> u64 {
+    let n: u64 = 0
+    for x in 28..(28.0 + w * 2.0 - 22.0).to_u64() {
+        let p = px[43 * 360 + x]
+        if (p >> 16) & 255 > 140 && (p >> 8) & 255 < 130 { n += 1 }
+    }
+    n
+}
+
+test "a vial fills with its level and empties cleanly" {
+    for size in [(152.0f32, 17.0f32), (54.0, 17.0), (48.0, 15.0)] {
+        assert blood_columns(still_vial(0.0, size.0, size.1), size.0) == 0
+        let was: u64 = 0
+        for i in 1..11 {
+            let k = i.to_f32() / 10.0
+            let n = blood_columns(still_vial(k * k, size.0, size.1), size.0)
+            assert n > was
+            was = n
+        }
+        // Full means full: blood meets the plug.
+        assert was.to_f32() > size.0 * 2.0 - 32.0
+        let half = blood_columns(still_vial(0.25, size.0, size.1), size.0).to_f32() / was.to_f32()
+        assert half > 0.44 && half < 0.60
+    }
+}
+
+test "an empty vial still reads as glass" {
+    let shine: u64 = 0
+    let dark: u64 = 0
+    for p in still_vial(0.0, 152.0, 17.0) {
+        if (p >> 8) & 255 > 180 { shine += 1 }
+        if (p >> 16) & 255 < 24 { dark += 1 }
+    }
+    assert shine > 400 && dark > 3000
+}
+
+test "vials stay inside their box and keep the desktop opaque" {
+    let b = shelf()
+    for level in [0.0f32, 0.3, 1.0] {
+        pour_at(mut b, level, 1.0 + level, false)
+        for y in 0..80 {
+            for x in 0..360 {
+                let p = b.px[y * 360 + x]
+                assert p >> 24 == 255
+                if x < 28 || x >= 332 || y < 23 || y >= 57 { assert p == DESK }
+            }
+        }
+    }
+}
+
+test "odd input is ignored or clamped" {
+    let nan = std.f32.sqrt(-1.0)
+    let inf: f32 = 1.0e38 * 10.0
+    let b = shelf()
+    for bad in [(nan, 20.0f32, 152.0f32, 17.0f32), (14.0, inf, 152.0, 17.0), (14.0, 20.0, nan, 17.0),
+                (14.0, 20.0, 152.0, 0.0), (14.0, 20.0, -5.0, 17.0), (14.0, 20.0, 9.0, 17.0), (14.0, 20.0, 152.0, inf)] {
+        vial(mut b.vials, mut b.px, 360, bad.0, bad.1, bad.2, bad.3, 0.5, 1.0, false)
+    }
+    vial(mut b.vials, mut b.px, 0, 14.0, 20.0, 152.0, 17.0, 0.5, 1.0, false)
+    let none: Vec<u32> = []
+    vial(mut b.vials, mut none, 360, 14.0, 20.0, 152.0, 17.0, 0.5, 1.0, false)
+    for p in b.px { assert p == DESK }
+    let empty = still_vial(0.0, 152.0, 17.0)
+    let full = still_vial(1.0, 152.0, 17.0)
+    for low in [nan, -3.0, inf, 0.0 - inf] { assert alike(still_vial(low, 152.0, 17.0), empty) }
+    assert alike(still_vial(7.0, 152.0, 17.0), full)
+    pour_at(mut b, 0.4, nan, false)
+    pour_at(mut b, 0.4, inf, false)
+    assert blood_columns(b.px, 152.0) > 100
+}
+
+test "a vial is clipped at every edge of the image" {
+    for at in [(-60.0f32, 20.0f32), (120.0, 20.0), (14.0, 1.0), (14.0, 39.0), (-400.0, 20.0), (14.0, 900.0), (-60.0, -2.0)] {
+        let b = shelf()
+        vial(mut b.vials, mut b.px, 360, at.0, at.1, 152.0, 17.0, 0.9, 3.0, false)
+        for p in b.px { assert p >> 24 == 255 }
+    }
+}
+
+test "reduced motion draws a still at the exact level" {
+    let b = shelf()
+    pour_at(mut b, 0.5, 1.0, true)
+    let first = b.px.clone()
+    pour_at(mut b, 0.5, 1.4, true)
+    assert alike(first, b.px)
+    // No swing, trail or bubbles after a jump, however recent.
+    pour_at(mut b, 1.0, 1.43, true)
+    pour_at(mut b, 0.5, 1.46, true)
+    assert alike(first, b.px)
+}
+
+test "blood moves with weight, then comes to rest" {
+    let f = still_flow(0, 0, 0.2, 1.0)
+    f = flow_on(f, 0.8, 1.033, false)
+    assert f.level > 0.4 && f.level < 0.8 && f.lean > 0.02 && f.stir > 0.0
+    let now: f32 = 1.033
+    for _ in 0..90 { now += 0.033; f = flow_on(f, 0.8, now, false) }
+    assert f.level == 0.8 && f.film == 0.8 && std.f32.abs(f.lean) < 0.02
+    // A falling level leaves the glass wet for a moment.
+    for _ in 0..5 { now += 0.033; f = flow_on(f, 0.0, now, false) }
+    assert f.level < 0.1 && f.film > 0.7 && f.lean < 0.0
+    for _ in 0..90 { now += 0.033; f = flow_on(f, 0.0, now, false) }
+    assert f.level == 0.0 && f.film == 0.0
+}
+
+test "slow frames and wild levels never throw the surface" {
+    let f = still_flow(0, 0, 0.0, 0.0)
+    let now: f32 = 0.0
+    for i in 0..400 {
+        now += if i % 7 == 0 { 0.49 } else { 0.016 }
+        f = flow_on(f, if i % 2 == 0 { 1.0 } else { 0.0 }, now, false)
+        assert f.level >= 0.0 && f.level <= 1.0 && f.film >= f.level && f.film <= 1.0
+        assert std.f32.abs(f.lean) <= 1.0 && f.stir >= 0.0 && f.stir <= 1.0
+    }
+}
+
+test "a stopped, late or rewound clock settles at once" {
+    let was = VialFlow { lean: 0.6, swing: 4.0, stir: 1.0, ..still_flow(3, 4, 0.9, 10.0) }
+    for now in [10.0f32, 9.0, 12.0] {
+        let f = flow_on(was, 0.3, now, false)
+        assert f.level == 0.3 && f.film == 0.3 && f.lean == 0.0 && f.stir == 0.0 && f.x == 3 && f.y == 4
+    }
+}
+
+test "a view may rest once its vials are dry" {
+    let b = shelf()
+    assert !restless(b.vials, 0.0)
+    pour_at(mut b, 0.5, 1.0, false)
+    assert restless(b.vials, 1.03)
+    // Not forever: the view may have stopped drawing vials.
+    assert !restless(b.vials, 1.7) && !restless(b.vials, 0.2)
+    let now: f32 = 1.0
+    for _ in 0..90 { now += 0.033; pour_at(mut b, 0.0, now, false) }
+    assert !restless(b.vials, now)
+    let dry = b.px.clone()
+    pour_at(mut b, 0.0, now + 0.033, false)
+    assert alike(dry, b.px)
+}
+
+test "vials reuse their glass and allocate nothing between frames" {
+    let b = shelf()
+    pour_at(mut b, 0.5, 1.0, false)
+    let before = std.perf.heap_allocs()
+    for i in 0..30 { pour_at(mut b, 0.6, 1.0 + (i + 1).to_f32() * 0.033, false) }
+    assert std.perf.heap_allocs() == before
+    assert b.vials.glasses.len() == 1 && b.vials.flows.len() == 1
+    for i in 0..40 {
+        vial(mut b.vials, mut b.px, 360, i.to_f32(), 20.0, 40.0 + i.to_f32(), 15.0, 0.5, 3.0 + i.to_f32() * 0.01, false)
+    }
+    assert b.vials.glasses.len() <= GLASS_SIZES && b.vials.flows.len() <= FLOWS
+}
+
+// One busy patchbay frame: six long vials.
+pub fn bench_vials(mut b: std.perf.Bencher) -> u64 {
+    let s = shelf()
+    let now: f32 = 0.0
+    let sum: u64 = 0
+    while b.step() {
+        now = if now > 600.0 { 0.0 } else { now + 0.033 }
+        for i in 0..6 {
+            vial(mut s.vials, mut s.px, 360, 14.0, 10.0 + 3.0 * i.to_f32(), 152.0, 17.0,
+                 0.4 + 0.3 * std.f32.sin(now * 4.0 + i.to_f32()), now, false)
+        }
+        sum = sum.wrapping_add(s.px[40 * 360 + 90].to_u64())
+    }
+    sum
+}
+
+pub fn bench_vial_glass(mut b: std.perf.Bencher) -> u64 {
+    let sum: u64 = 0
+    while b.step() { sum = sum.wrapping_add(glass(304, 34).front[5000].to_u64()) }
+    sum
+}
+
+test "changing apps never carries another app’s peak into the same slot" {
+    let m = demo()
+    let v = create_vials()
+    assert sync_vials(mut v, m)
+    let _ = flow_for(mut v, 10, 12, 0.87, 1.0, false)
+    assert !sync_vials(mut v, m) && v.flows.len() == 1
+    app_scroll(mut m, true)
+    assert sync_vials(mut v, m) && v.flows.is_empty()
+    m.sources[1].id = "new"
+    assert sync_vials(mut v, m) && v.sources[0] == "new"
+    assert over_vial(m, 1, 217.0, row_y(0) + 15.0)
+    click(mut m, 217.0, row_y(0) + 15.0)
+    assert m.menu.kind == .Details && m.selected == 1
+}

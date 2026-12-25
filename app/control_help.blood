@@ -79,6 +79,9 @@ priv fn panel_hint(m: Model) -> Option<Hint> {
         return hint("Clear solo", "Restore the mix across all listening outputs.")
     }
     if row_at(m, x, y) is .Some(i) {
+        if over_vial(m, i, x, y) {
+            return hint("${m.sources[i].name} · Signal level", "Blood follows the peak after listening gain.")
+        }
         if x < 65.0 { return channel_hint(m, i, 0) }
         if y < row_y(i - m.first) + 31.0 { return channel_hint(m, i, if x < 204.0 { 0 } else { 1 }) }
         if x >= 351.0 { return channel_hint(m, i, 4) }
