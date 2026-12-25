@@ -1,0 +1,48 @@
+namespace artery
+
+// Use only the active chat route. A meter under verification, a replaced
+// process, a missing output or an inaudible chat must never lower the mix.
+priv fn duck_source(m: Model) -> Option<u64> {
+    if (!m.enabled && !m.preview) || !mixer.duck_enabled(m.mix) { return .None }
+    let .Some(i) = chat_index(m) else { return .None }
+    let a = m.sources[i]
+    if !a.online || (!m.preview && a.health != .Live) { return .None }
+    if listen_gain(m, mixer.channel(m.mix, a.id)) <= 0.0 { return .None }
+    .Some(i)
+}
+
+priv fn step_duck(mut m: Model, level: f32, depth: u32) {
+    if balance.follow_chat(mut m.mix.duck, m.now, level, depth) { m.dirty = true }
+}
+
+// Meter drawing sleeps when both windows are closed. Sample the existing
+// input’s peak window separately. Never open another tap or read the WAV ring.
+priv fn update_duck(mut m: Model, mut r: Audio) needs { transport.Engine } {
+    if duck_source(m) is .Some(i) && link_index(r, m.sources[i].id) is .Some(j) {
+        let link = r.links[j]
+        if link.handle != 0 && !link.meter && link.old == 0 && link.target.pid == m.sources[i].pid {
+            let level = transport.take_peak(link.handle)
+            if r.detector != link.handle {
+                // The previous window may contain audio from before arming.
+                r.detector = link.handle
+                step_duck(mut m, 0.0, 0)
+                return
+            }
+            let db = mixer.scene(m.mix).duck_db
+            step_duck(mut m, level, db)
+            return
+        }
+    }
+    r.detector = 0
+    if m.mix.duck.gain != 1.0 { step_duck(mut m, 0.0, 0) }
+}
+
+priv fn on_duck_badge(m: Model, x: f32, y: f32) -> bool {
+    mixer.scene(m.mix).duck_db != 0 && inside(x, y, 126.0, 139.0, 117.0, 31.0)
+}
+
+priv fn duck_hint(m: Model) -> Option<Hint> {
+    let note = if m.mix.prefs.on_demand { "Turn off Process on demand to use it." }
+        else { "Center the dial to let chat lower other apps." }
+    .Some(Hint { title: "Chat ducking", detail: note, extra: "Any chat sound counts, including notifications." })
+}

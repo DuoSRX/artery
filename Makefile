@@ -97,7 +97,7 @@ shots: .build/Artery
 	.build/Artery --render panel .build/shots/mixer.png
 	.build/Artery --render tilt .build/shots/balance.png
 	.build/Artery --render patch .build/shots/patchbay.png
-	@set -e; for name in outputs keys record warning; do \
+	@set -e; for name in outputs keys record warning duck duck-settings; do \
 		.build/Artery --render $$name .build/shots/$$name.png; \
 	done
 
@@ -120,7 +120,7 @@ media: cover shots .build/preview.webp
 	cp .build/preview.webp docs/preview.webp
 	ffmpeg -nostdin -v error -y -ss 1.25 -i dist/Artery-demo.mp4 -frames:v 1 -vf 'scale=1184:706:flags=lanczos' \
 		-c:v libwebp -quality 92 docs/overview.webp
-	@set -e; for name in outputs keys record warning; do \
+	@set -e; for name in outputs keys record warning duck duck-settings; do \
 		ffmpeg -nostdin -v error -y -i .build/shots/$$name.png -frames:v 1 -c:v libwebp -quality 92 docs/$$name.webp; \
 	done
 

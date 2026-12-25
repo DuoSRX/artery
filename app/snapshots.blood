@@ -57,7 +57,15 @@ priv fn snapshot(kind: str, path: str) -> bool needs { paint.Native, catalog.Nat
     if kind == "recording" { m.recording = true; m.now = 376000 }
     if kind == "access" { popup(mut m, .Access, 0.0, 0.0) }
     if kind == "options" { popup(mut m, .Options, 0.0, 0.0) }
-    if kind == "audio" { popup(mut m, .Playback, 0.0, 0.0) }
+    if kind == "duck" || kind == "duck-settings" {
+        mixer.duck_depth(mut m.mix, 12)
+        m.now = 1000
+        preview_peaks(mut m, 1.0)
+    }
+    if kind == "audio" || kind == "duck-settings" {
+        popup(mut m, .Playback, 0.0, 0.0)
+        if kind == "duck-settings" { m.menu.cursor = 3 }
+    }
     if kind == "keys" || kind == "edit-key" {
         popup(mut m, .Keys, 0.0, 0.0)
         shortcut_action(mut m, 0)

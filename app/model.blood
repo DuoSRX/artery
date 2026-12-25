@@ -272,6 +272,7 @@ priv fn toggle_enabled(mut m: Model) {
         dismiss(mut m)
     }
     m.enabled = !m.enabled
+    m.mix.duck = balance.neutral_duck()
     m.mix.position = 0
     m.mix.solo = ""
     m.mix.quiet = false

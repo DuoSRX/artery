@@ -60,6 +60,7 @@ priv fn panel_hint(m: Model) -> Option<Hint> {
         let main = resolved_name(m, mixer.Channel { id: "" })
         return hint("Main output · $main", "Choose where apps without a pinned route play.")
     }
+    if on_duck_badge(m, x, y) { return duck_hint(m) }
     if inside(x, y, 256.0, 137.0, 122.0, 35.0) {
         if x < 332.0 { return hint("Headset mode", "Turn toward one side to lower the other.") }
         return .Some(Hint { title: "Lift mode", detail: "Raise the favored side by up to 6 dB.", extra: "Each app stops at 100%." })

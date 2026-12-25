@@ -22,6 +22,11 @@ priv fn track(c: u64, end: f32, t: f32, color: u32) needs { paint.Native } {
 
 priv fn side_change(m: Model, chat_side: bool) -> str {
     if !can_balance(m) && chat_side { return "Unavailable" }
+    if !chat_side && mixer.duck_enabled(m.mix) && m.mix.duck.gain < 1.0 {
+        let n = std.f32.round(0.0 - 200.0 * std.f32.log10(m.mix.duck.gain)).to_i32()
+        if n == 0 { return "0 dB" }
+        return "−${n / 10}.${n % 10} dB"
+    }
     let pos = m.mix.position.to_f32() * (if chat_side { -0.01 } else { 0.01 })
     let lift = mixer.scene(m.mix).lift
     if lift && pos > 0.0 {
@@ -37,6 +42,13 @@ priv fn side_change(m: Model, chat_side: bool) -> str {
 priv fn draw_dial(c: u64, m: Model) needs { paint.Native } {
     let sc = mixer.scene(m.mix)
     label(c, 22.0, 154.0, 170.0, "CHAT BALANCE", 11.0, 3, SUB)
+    if sc.duck_db != 0 {
+        let armed = duck_source(m).is_some()
+        let active = armed && m.mix.duck.gain < 1.0
+        let title = if !armed { "Duck paused" } else if active { "Ducking −${sc.duck_db} dB" } else { "Auto −${sc.duck_db} dB" }
+        chip(c, 126.0, 142.0, 117.0, 25.0, on_duck_badge(m, m.x, m.y), active)
+        center(c, 184.5, 154.5, 110.0, title, 11.5, 1, if active { INK } else { SUB })
+    }
     paint.rect(c, 259.0, 141.0, 115.0, 28.0, 9.0, 0xff0e0a0a)
     paint.stroke(c, 259.0, 141.0, 115.0, 28.0, 9.0, 0.6, 0x1affffff)
     let sx = if sc.lift { 331.0 } else { 261.0 }
@@ -88,5 +100,5 @@ priv fn draw_dial(c: u64, m: Model) needs { paint.Native } {
     center(c, 73.5, 268.5, 119.0, ldb, 11.0, 3, if pos < 0 { HOT } else { SUB })
     glyph(c, 320.0, 217.5, 36.0, "gamecontroller", INK)
     center(c, 320.0, 248.0, 132.0, "Everything else", 13.0, 1, INK)
-    center(c, 320.0, 268.5, 116.0, side_change(m, false), 11.0, 3, if pos > 0 { HOT } else { SUB })
+    center(c, 320.0, 268.5, 116.0, side_change(m, false), 11.0, 3, if pos > 0 || (mixer.duck_enabled(m.mix) && m.mix.duck.gain < 1.0) { HOT } else { SUB })
 }

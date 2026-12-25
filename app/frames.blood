@@ -48,6 +48,7 @@ priv fn wait_ms(m: Model, r: Audio, f: Frames) -> u32 {
         else if m.drag != .None { 6 }
         else if !r.links.is_empty() { if m.mix.prefs.reduce_motion { 75 } else { 33 } }
         else { 130 }
+    if m.enabled && !r.links.is_empty() && duck_source(m).is_some() { delay = std.num.min(delay, 20) }
     if wants_frame(m, f) { delay = std.num.min(delay, f.next - std.num.min(f.next, m.now)) }
     if m.hint_at > m.now { delay = std.num.min(delay, m.hint_at - m.now) }
     if m.banner_until > m.now { delay = std.num.min(delay, m.banner_until - m.now) }

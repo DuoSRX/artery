@@ -72,6 +72,9 @@ priv fn issue_badge(c: u64, m: Model, i: u64, x: f32, y: f32) needs { paint.Nati
 
 priv fn hint_at(m: Model) -> Option<Hint> {
     if !m.mix.prefs.tooltips || !m.hint_visible || m.drag != .None || m.view_id == 0 { return .None }
+    if m.menu.kind == .Playback && settings_row(m.menu, m.x, m.y) is .Some(i) && i == 3 {
+        return duck_hint(m)
+    }
     if m.menu.kind == .Outputs && output_row(m, m.x, m.y) is .Some(i) {
         return output_hint(m, i, m.x >= m.menu.x + 289.0)
     }

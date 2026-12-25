@@ -11,6 +11,7 @@ priv layer TestAudio: transport.Engine {
     fn set_gain(handle: u64, gain: f32) {}
     fn peak(handle: u64) -> f32 { if handle == 11 { 0.25 } else { 0.0 } }
     fn input_peak(handle: u64) -> f32 { if handle == 11 { 0.5 } else { 0.0 } }
+    fn take_peak(handle: u64) -> f32 { if handle == 11 { 0.5 } else { 0.0 } }
     fn calls(handle: u64) -> u64 { 40 }
     fn faults(handle: u64) -> u64 { if handle == 12 { 40 } else if handle == 15 { 6 } else { 0 } }
     fn sample_rate(handle: u64) -> u32 { if handle == 13 { 44100 } else { 48000 } }

@@ -11,6 +11,12 @@ All first-party executable code is Blood, including the audio callback, menu bar
 5. [The real-time callback](../packages/transport/render.blood) reads the tap, copies the pre-fader signal to a single-producer, single-consumer ring, and applies a per-frame gain ramp of about 10 ms to the listening output. It publishes peak levels and counters using atomics. It does no heap allocation, blocking I/O, drawing or file work.
 6. [Balance](../packages/balance/) transforms the chosen side of the mix around a center detent. [Mixer](../packages/mixer/) combines that value with routing, app mute, solo, master gain and the output’s fader and mute. Gain edits update an existing session in place.
 
+### Optional chat detector
+
+[Chat ducking](../app/ducking.blood) reads the largest absolute input sample since the last poll using a single-reader atomic exchange. The callback tracks that value separately from the decaying display meters and the recording ring. The first read on a newly selected handle discards any earlier audio. While armed, the loop targets a wait of at most 20 ms, even with both views closed. A blocked main thread can delay a change.
+
+A peak of 0.025 (about −32 dBFS) triggers the usual 10 ms gain ramp. The [envelope](../packages/balance/duck.blood) holds the selected attenuation for 350 ms after the last hit, then returns to unity over 500 ms. Only the listening gain for other, non-exempt apps changes. The detector requires an existing audible chat route. It stays off in on-demand mode.
+
 ### Why some apps are Direct
 
 In the default mode a playing app can drive a meter even when its listening level is unchanged. **Process on demand** lets macOS play the app directly when it follows the system output at full gain, its own fader is at 100%, and it isn't preparing or contributing to a take. Lift briefly reaching unity on a lower fader keeps the existing tap. A paused chat app that has already played keeps its place in the mix. A new process must establish participation again.

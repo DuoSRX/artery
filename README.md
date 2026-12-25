@@ -33,6 +33,8 @@ Quit Preview with **⌘Q**. Run `make run` for the real menu bar app. It starts 
 
 **Gaming tip** — Open **Settings → Shortcuts** and enable global shortcuts. With the J/K/L preset, **⌃⌥⌘J** favors chat, **⌃⌥⌘K** centers the dial and **⌃⌥⌘L** favors the game. You can rebind all ten actions.
 
+For a hands-free mix, turn on [Chat ducking](docs/guide.md#chat-ducking) in **Settings → Audio**. Other apps dip while your chat app makes sound. Turning the dial takes over immediately.
+
 ### What the purple dot means
 
 Artery uses macOS process taps to listen to individual apps. The system can show a [purple privacy indicator](https://support.apple.com/en-ca/guide/mac-help/mchl50f94f8f/27/mac/27) while mixing. Only **Start recording** writes a WAV. **Settings → Audio → Process on demand** leaves unchanged apps with macOS until they need processing. [See which controls need audio access](docs/guide.md#when-artery-listens).

@@ -16,7 +16,7 @@ The drop shows a slash when bypassed and turns red while writing a recording. **
 
 ## Chat balance
 
-The center detent is neutral. Drag the dial, scroll over it or use **←** and **→**. Scroll momentum stops at center so you can find it without looking. The dial leaves your saved faders alone.
+By default, the center detent is neutral. Drag the dial, scroll over it or use **←** and **→**. Scroll momentum stops at center so you can find it without looking. The dial leaves your saved faders alone.
 
 | Mode | Left toward chat | Right toward everything else |
 | --- | --- | --- |
@@ -26,6 +26,19 @@ The center detent is neutral. Drag the dial, scroll over it or use **←** and *
 In **Headset**, a game at 60% plays at 30% when you turn halfway toward chat. Discord keeps its own level. **Lift** can raise an app only as far as 100%, so leave room on its fader. Both examples are before master and output volume.
 
 Click an app’s icon, name or vial for **Use as chat**, **Exclude from balance**, **Recording level** and **Bypass this app**. Excluding music from balance leaves it at the same level while you turn the dial. Bypassing it lets macOS play it directly, outside Artery’s master, solo, outputs and recording.
+
+### Chat ducking
+
+Want the game to dip when a friend talks? Choose **Settings → Audio → Chat ducking**. Click the value to cycle through **Off**, **−6 dB**, **−12 dB** and **−18 dB**. The arrow keys work too. Each scene starts with ducking off and remembers its own setting.
+
+Leave the dial centered. Any sound from the chat app can trigger ducking, including a notification. Artery listens to the app’s output and never opens your microphone. The game stays lower across short pauses, then returns smoothly. A 60% game fader at −12 dB plays at about 15%. Chat, apps excluded from balance and your recording sends keep their levels.
+
+<p align="center">
+  <img src="duck-settings.webp" alt="Audio settings with chat ducking set to minus 12 decibels" width="325">
+  <img src="duck.webp" alt="With the dial centered Discord stays at 80 percent and Game drops from 60 to 15 percent" width="325">
+</p>
+
+Click the badge above the dial to change the depth. **Auto** means ready, **Ducking** means active and **Duck paused** means the detector is off. Turning the dial, soloing an app, muting chat or using **Process on demand** pauses it. Check that your chat app is playing through a live, audible route.
 
 ## Routing
 

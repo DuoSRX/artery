@@ -59,6 +59,7 @@ priv struct Audio {
     proven: Vec<Proof> = []
     serial: u64 = 0
     busy: bool = false
+    detector: u64 = 0
     next_health: u64 = 0
     next_meter: u64 = 0
 }
