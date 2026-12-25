@@ -81,3 +81,24 @@ test "calls without a host do nothing" {
         close(0)
     }
 }
+
+test "a delayed status item never puts the first frame at the left edge" {
+    let screen = Rect { x: 0.0, y: 42.0, w: 1600.0, h: 830.0 }
+    let size = Size { w: 396.0, h: 658.0 }
+    for stale in [
+        Rect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 },
+        Rect { x: 0.0, y: 0.0, w: 29.0, h: 29.0 },
+        Rect { x: -10000.0, y: 872.0, w: 26.0, h: 29.0 }
+    ] {
+        assert !anchored(stale, screen)
+        let fallback = place(stale, screen, size)
+        assert fallback.x == 1196.0 && fallback.y == 210.0
+    }
+    let actual = Rect { x: 1202.0, y: 872.0, w: 28.0, h: 29.0 }
+    assert anchored(actual, screen)
+    let updated = place(actual, screen, size)
+    assert updated.x == 1018.0 && updated.y == 210.0
+    let other = Rect { x: -1920.0, y: -180.0, w: 1920.0, h: 990.0 }
+    assert !anchored(actual, other)
+    assert place(Rect { x: -444.0, y: 805.0, w: 24.0, h: 25.0 }, other, size).x == -630.0
+}

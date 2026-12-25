@@ -5,15 +5,31 @@ priv fn contains(r: Rect, p: Point) -> bool {
     p.x >= r.x && p.x <= r.x + r.w && p.y >= r.y && p.y <= r.y + r.h
 }
 
-/// Where a `size` panel hangs from `icon`, inside `screen`'s visible frame. AppKit's y points up.
+// A newly inserted status item can briefly have a window at (0, 0).
+// Validate both axes against the item's own screen, including negative origins.
+priv fn anchored(icon: Rect, screen: Rect) -> bool {
+    let x = icon.x + icon.w * 0.5
+    let y = screen.y + screen.h
+    icon.w > 0.0 && icon.h > 0.0 && x >= screen.x && x <= screen.x + screen.w
+        && icon.y >= y - 60.0 && icon.y <= y + 60.0
+}
+
+/// AppKit's y points up. If the item is hidden, fall back to the menu-bar end.
 priv fn place(icon: Rect, screen: Rect, size: Size) -> Rect {
     let ceiling = screen.y + screen.h - 4.0
-    let top = icon.y - 4.0
-    // An icon hidden by a crowded menu bar can report a frame anywhere.
-    if top > ceiling || top < screen.y + screen.h / 2.0 { top = ceiling }
     let left = screen.x + 8.0
     let right = std.num.max(left, screen.x + screen.w - size.w - 8.0)
-    Rect { x: std.num.clamp(icon.x + icon.w / 2.0 - size.w / 2.0, left, right), y: top - size.h, w: size.w, h: size.h }
+    let valid = anchored(icon, screen)
+    let top = if valid { std.num.min(ceiling, icon.y - 4.0) } else { ceiling }
+    let x = if valid { std.num.clamp(icon.x + (icon.w - size.w) * 0.5, left, right) } else { right }
+    Rect { x, y: top - size.h, w: size.w, h: size.h }
+}
+
+priv fn button_frame(button: u64, window: u64) -> Rect needs { Native } {
+    if window == 0 { return Rect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 } }
+    let bounds = Native.rect(button, sel(c"bounds"))
+    let local = Native.convert_rect(button, sel(c"convertRect:toView:"), bounds, 0)
+    Native.rect_from(window, sel(c"convertRectToScreen:"), local)
 }
 
 priv fn method(target: u64, name: std.ffi.CStr, imp: u64, types: std.ffi.CStr) needs { Native } {
@@ -206,18 +222,32 @@ priv fn watch_outside(host: u64, on: bool) needs { Native } {
     if made != 0 { set(host, MONITOR, Native.retain(made)) }
 }
 
-priv fn size_panel(host: u64, size: Size) needs { Native } {
-    let panel = get(host, PANEL)
-    let icon = Rect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 }
-    let screen: u64 = 0
-    let window = call(get(host, BUTTON), c"window")
-    if window != 0 {
-        icon = Native.rect(window, sel(c"frame"))
-        screen = call(window, c"screen")
+// Run after AppKit lays out the menu. Never hold up the audio/control loop
+// while the system is assigning the status item's final screen position.
+priv fn align_panel(host: u64, initial: bool) needs { Native } {
+    if get(host, SHOWN) != 1 { return }
+    let button = get(host, BUTTON)
+    let window = call(button, c"window")
+    let icon = button_frame(button, window)
+    let screen = if window == 0 { 0u64 } else { call(window, c"screen") }
+    if screen == 0 || !anchored(icon, Native.rect(screen, sel(c"visibleFrame"))) {
+        screen = call(cls(c"NSScreen"), c"mainScreen")
     }
-    if screen == 0 { screen = call(cls(c"NSScreen"), c"mainScreen") }
     if screen == 0 { return }
-    let frame = place(icon, Native.rect(screen, sel(c"visibleFrame")), size)
+    let visible = Native.rect(screen, sel(c"visibleFrame"))
+    let valid = anchored(icon, visible)
+    if !valid && get(host, PENDING) == 0 { return }
+    if !valid {
+        let now = (Native.num(call(cls(c"NSProcessInfo"), c"processInfo"), sel(c"systemUptime")) * 1000.0).to_u64()
+        if initial { set(host, ANCHOR_UNTIL, now + 220) }
+        else if now < get(host, ANCHOR_UNTIL) { return }
+    }
+    if valid || !initial { set(host, ANCHOR_UNTIL, 0) }
+    let size = Size { w: get(host, WIDTH).to_f64(), h: get(host, HEIGHT).to_f64() }
+    let frame = place(icon, visible, size)
+    let panel = get(host, PANEL)
+    let old = Native.rect(panel, sel(c"frame"))
+    if old.x == frame.x && old.y == frame.y && old.w == frame.w && old.h == frame.h { return }
     Native.set_frame(panel, sel(c"setFrame:display:"), frame, false)
     set(host, RESHADOW, 1)
 }
@@ -261,7 +291,7 @@ priv fn shown_view(host: u64) -> u64 needs { Native } {
 
 /// Orders in a view that `show` prepared.
 priv fn reveal(host: u64) needs { Native } {
-    if get(host, PENDING) == 0 { return }
+    if get(host, PENDING) == 0 || get(host, ANCHOR_UNTIL) != 0 { return }
     let app = get(host, APP)
     if Native.ask(app, sel(c"isHidden")) { tell(app, c"unhideWithoutActivation") }
     if get(host, SHOWN) == 1 {
@@ -286,6 +316,7 @@ priv fn put_away(host: u64) needs { Native } {
     // First, because ordering out resigns the keyboard, which would read as a dismissal.
     set(host, SHOWN, 0)
     set(host, PENDING, 0)
+    set(host, ANCHOR_UNTIL, 0)
     watch_outside(host, false)
     flag(get(host, BUTTON), c"highlight:", false)
     tell1(get(host, if shown == 1 { PANEL } else { BOARD }), c"orderOut:", 0)

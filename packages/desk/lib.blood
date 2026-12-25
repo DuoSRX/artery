@@ -99,7 +99,7 @@ pub fn show(host: u64, view_id: u32, width: u32, height: u32) needs { Native } {
     set(host, WIDTH, width.to_u64())
     set(host, HEIGHT, height.to_u64())
     let size = Size { w: width.to_f64(), h: height.to_f64() }
-    if wanted == 1 { size_panel(host, size) } else { size_board(host, size) }
+    if wanted == 1 { align_panel(host, true) } else { size_board(host, size) }
 }
 
 /// Copies `pixels` (0xAARRGGBB, drawn opaque) onto the shown view. Ignored when nothing is shown
@@ -140,8 +140,9 @@ pub fn poll(host: u64, wait_ms: u32) -> Event needs { Native } {
     let app = get(host, APP)
     let dates = cls(c"NSDate")
     let now = call(dates, c"distantPast")
-    let until = if wait_ms == 0 || queued(host) { now } else {
-        Native.from_num(dates, sel(c"dateWithTimeIntervalSinceNow:"), wait_ms.to_f64() / 1000.0)
+    let delay = if get(host, ANCHOR_UNTIL) == 0 { wait_ms } else { std.num.min(wait_ms, 16) }
+    let until = if delay == 0 || queued(host) { now } else {
+        Native.from_num(dates, sel(c"dateWithTimeIntervalSinceNow:"), delay.to_f64() / 1000.0)
     }
     // Wait for the first event worth reporting, then take what else has arrived, so that moves
     // merge. The limit keeps a long drag from holding the caller.
@@ -156,6 +157,8 @@ pub fn poll(host: u64, wait_ms: u32) -> Event needs { Native } {
         if queued(host) { after = after + 1 }
     }
     tell(app, c"updateWindows")
+    align_panel(host, false)
+    reveal(host)
     pop(host)
 }
 

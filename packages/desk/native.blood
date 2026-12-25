@@ -44,6 +44,7 @@ pub extern service Native {
     priv fn point_from(obj: u64, sel: u64, move p: Point, view_ref: u64) -> Point = "objc_msgSend"
     priv fn rect(obj: u64, sel: u64) -> Rect = "objc_msgSend"
     priv fn rect_from(obj: u64, sel: u64, move r: Rect) -> Rect = "objc_msgSend"
+    priv fn convert_rect(obj: u64, sel: u64, move r: Rect, view_ref: u64) -> Rect = "objc_msgSend"
     priv fn with_rect(obj: u64, sel: u64, move r: Rect) -> u64 = "objc_msgSend"
     priv fn set_frame(obj: u64, sel: u64, move r: Rect, display: bool) = "objc_msgSend"
     priv fn init_window(obj: u64, sel: u64, move r: Rect, style: u64, backing: u64, later: bool) -> u64 = "objc_msgSend"
@@ -109,6 +110,7 @@ priv const KEYS: u64 = 18 // three hot key refs
 priv const HEAD: u64 = 21
 priv const TAIL: u64 = 22
 priv const BLOCK: u64 = 24 // an Objective-C block literal and its descriptor, 7 words
+priv const ANCHOR_UNTIL: u64 = 31 // first layout may precede the menu bar
 priv const SLOTS: u64 = 32
 
 priv const RING: u64 = 64

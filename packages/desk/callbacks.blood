@@ -22,7 +22,7 @@ priv fn wake(host: u64, e: Event) needs { Native } {
 priv fn over_icon(host: u64) -> bool needs { Native } {
     let window = call(get(host, BUTTON), c"window")
     if window == 0 { return false }
-    contains(Native.rect(window, sel(c"frame")), Native.point(cls(c"NSEvent"), sel(c"mouseLocation")))
+    contains(button_frame(get(host, BUTTON), window), Native.point(cls(c"NSEvent"), sel(c"mouseLocation")))
 }
 
 /// The user put the current view away.
