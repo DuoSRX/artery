@@ -4,7 +4,7 @@ APP := dist/Artery.app
 BIN := $(APP)/Contents/MacOS
 SOURCES := $(shell find app packages -name '*.blood') workspace.blood package.lock
 
-.PHONY: all build package run demo test check cover clean verify-source verify-tap verify-sustained devices shots showcase smoke
+.PHONY: all build package run demo test check cover media clean verify-source verify-tap verify-sustained devices shots showcase smoke
 all: build
 build: $(APP)/Contents/_CodeSignature/CodeResources
 
@@ -58,6 +58,9 @@ shots: .build/Artery
 	.build/Artery --render panel .build/shots/mixer.png
 	.build/Artery --render tilt .build/shots/balance.png
 	.build/Artery --render patch .build/shots/patchbay.png
+	@set -e; for name in outputs keys record warning; do \
+		.build/Artery --render $$name .build/shots/$$name.png; \
+	done
 
 # Only this optional documentation target needs FFmpeg.
 showcase: .build/Artery
@@ -67,12 +70,20 @@ showcase: .build/Artery
 	.build/Artery --render motion "$$frames"; \
 	ffmpeg -nostdin -v error -y -framerate 24 -i "$$frames/mixer-%d.png" -framerate 24 -i "$$frames/patch-%d.png" \
 		-filter_complex "[0:v]pad=2368:1412:48:48:color=0x0d090b[bg];[bg][1:v]overlay=888:122:format=auto,format=yuv420p" \
-		-an -c:v libx264 -crf 16 -movflags +faststart dist/Artery-demo.mp4
+		-an -c:v libx264 -crf 16 -movflags +faststart -metadata title="Artery · Mixer and patchbay" dist/Artery-demo.mp4
 	@echo "Wrote dist/Artery-demo.mp4"
 
 .build/preview.webp: showcase
 	ffmpeg -nostdin -v error -y -i dist/Artery-demo.mp4 -an -vf 'fps=15,scale=1184:706:flags=lanczos' \
 		-c:v libwebp_anim -quality 86 -loop 0 $@
+
+media: cover shots .build/preview.webp
+	cp .build/preview.webp docs/preview.webp
+	ffmpeg -nostdin -v error -y -ss 1.25 -i dist/Artery-demo.mp4 -frames:v 1 -vf 'scale=1184:706:flags=lanczos' \
+		-c:v libwebp -quality 92 docs/overview.webp
+	@set -e; for name in outputs keys record warning; do \
+		ffmpeg -nostdin -v error -y -i .build/shots/$$name.png -frames:v 1 -c:v libwebp -quality 92 docs/$$name.webp; \
+	done
 
 smoke: build
 	$(BIN)/Artery --smoke

@@ -572,3 +572,20 @@ test "tooltips identify controls from current geometry in both views and respect
     assert hint_title(mut m, 296.0, 32.0) == ""
     assert m.hint_at == 0 && !m.hint_visible
 }
+
+test "the silent demo exercises real gestures and loops back to its initial mix" {
+    let m = demo()
+    for i in 0..288 {
+        m.now = 1000 + i * 1000 / 24
+        preview_step(mut m, i)
+        if i == 34 { assert m.mix.position == -58 }
+        if i == 80 { assert m.mix.position == 47 }
+        if i == 126 { assert current(m).level == 26 }
+        if i == 181 { assert m.selected == 2 && routed(m, 0, current(m)) }
+        if i == 206 { assert mixer.output_level(m.mix, "pods").level == 56 }
+        assert m.preview && !m.enabled && !m.request_record && !m.recording
+    }
+    assert m.drag == .None && m.mix.position == 0 && m.selected == 0
+    assert current(m).level == 60 && mixer.channel(m.mix, "music").output == "display"
+    assert mixer.output_level(m.mix, "pods").level == 100
+}

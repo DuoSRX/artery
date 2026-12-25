@@ -87,17 +87,37 @@ priv fn preview_step(mut m: Model, i: u64) {
             else { 47.0 * (1.0 - ease(i - 84, 12)) }
         move_value(mut m, DIAL_X + x, DIAL_Y)
     }
-    if i == 96 { release(mut m, DIAL_X, DIAL_Y); switch_view(mut m, PATCH) }
-    if i == 107 || i == 152 { press(mut m, FROM_X, rack_y(2)) }
+    if i == 96 { release(mut m, DIAL_X, DIAL_Y) }
+    if i >= 108 && i <= 144 {
+        let level = 0.60 - 0.34 * gesture(i - 108, 36)
+        slide(mut m, APP_LEFT + (APP_RIGHT - APP_LEFT) * level, row_y(0) + 45.0, i == 108, i == 144)
+    }
+    if i == 145 { switch_view(mut m, PATCH) }
+    if i == 154 || i == 232 { press(mut m, FROM_X, rack_y(2)) }
     if m.drag == .Cable {
-        let first = i < 152
+        let first = i < 232
         let dest = out_y(m, if first { 0 } else { 2 })
-        let f = ease(i - (if first { 107 } else { 152 }), 19)
+        let f = ease(i - (if first { 154 } else { 232 }), 22)
         let to = FROM_X + (TO_X - FROM_X) * f
         move_value(mut m, to, rack_y(2) + (dest - rack_y(2)) * f)
         if f >= 1.0 { release(mut m, TO_X, dest); m.x = -1.0; m.y = -1.0 }
     }
-    if i == 182 { m.selected = 0 }
+    if i >= 192 && i <= 222 {
+        let level = 1.0 - 0.44 * gesture(i - 192, 30)
+        slide(mut m, OUT_LEFT + (OUT_RIGHT - OUT_LEFT) * level, out_y(m, 0) + 14.0, i == 192, i == 222)
+    }
+    if i == 269 { m.selected = 0 }
+}
+
+priv fn gesture(i: u64, duration: u64) -> f32 {
+    let side = std.num.min(i, duration - i)
+    ease(side, duration / 2 - 3)
+}
+
+priv fn slide(mut m: Model, x: f32, y: f32, begin: bool, end: bool) {
+    if begin { press(mut m, x, y) }
+    else if end { release(mut m, x, y); m.x = -1.0; m.y = -1.0 }
+    else { move_value(mut m, x, y) }
 }
 
 // Desktop panels are clipped by their host layers. Apply the same treatment
@@ -123,6 +143,25 @@ priv fn matte(mut s: Surface, points: u32) {
     }
 }
 
+priv fn preview_view(mut s: Surface, mut m: Model, view_id: u32, time: f32, path: str) -> bool needs { paint.Native } {
+    let active = m.view_id
+    let x = m.x
+    let y = m.y
+    m.view_id = view_id
+    if active != view_id { m.x = -1.0; m.y = -1.0 }
+    draw(mut s, m, time)
+    matte(mut s, if view_id == PANEL { 19 } else { 13 })
+    paint.replace_pixels(s.canvas, s.frame)
+    if active == view_id && m.drag != .None {
+        paint.stroke(s.canvas, x - 15.0, y - 15.0, 30.0, 30.0, 15.0, 1.0, 0x9effd9ce)
+        if m.drag == .Dial || m.drag == .Cable { paint.circle(s.canvas, x, y, 3.0, 0xeffff0e9) }
+    }
+    m.view_id = active
+    m.x = x
+    m.y = y
+    paint.save_png(s.canvas, path)
+}
+
 priv fn preview_frames(folder: str) -> bool needs { paint.Native } {
     let m = demo()
     let small = create_surface(false)
@@ -130,23 +169,13 @@ priv fn preview_frames(folder: str) -> bool needs { paint.Native } {
     let large = create_surface(true)
     defer paint.destroy(large.canvas)
     if small.canvas == 0 || large.canvas == 0 { return false }
-    for i in 0..192 {
+    for i in 0..288 {
         let t = i.to_f32() / 24.0
         m.now = 1000 + i * 1000 / 24
         preview_step(mut m, i)
         preview_peaks(mut m, t)
-        let active = m.view_id
-        m.view_id = PANEL
-        draw(mut small, m, t)
-        matte(mut small, 19)
-        paint.replace_pixels(small.canvas, small.frame)
-        if !paint.save_png(small.canvas, std.path.join(folder, "mixer-$i.png")) { return false }
-        m.view_id = PATCH
-        draw(mut large, m, t)
-        matte(mut large, 13)
-        paint.replace_pixels(large.canvas, large.frame)
-        if !paint.save_png(large.canvas, std.path.join(folder, "patch-$i.png")) { return false }
-        m.view_id = active
+        if !preview_view(mut small, mut m, PANEL, t, std.path.join(folder, "mixer-$i.png")) { return false }
+        if !preview_view(mut large, mut m, PATCH, t, std.path.join(folder, "patch-$i.png")) { return false }
     }
     true
 }
