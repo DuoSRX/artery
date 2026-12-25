@@ -179,20 +179,22 @@ priv fn named_host(service: str, pid: i32, running: [Running]) -> Option<u64> {
     best
 }
 
+priv fn is_word_byte(b: u8) -> bool { std.text.is_ascii_alnum(b) || b >= 0x80 }
+
 /// Zero when `name` is not a whole word in `service`. A leading or parenthesized name outranks
 /// one elsewhere, then the longer name wins.
 priv fn mention(service: str, name: str) -> u64 {
-    if service == name { return 0 }
+    if name.is_empty() || service == name { return 0 }
     if service.ends_with("($name)") { return 1_000_000 + name.len() }
     let from: u64 = 0
     while from + name.len() <= service.len() {
         let at = std.text.find_from(service, name, from) ?? service.len()
         if at == service.len() { return 0 }
         let end = at + name.len()
-        let open = at == 0 || !std.text.is_ascii_alnum(service.byte(at - 1))
-        let close = end == service.len() || !std.text.is_ascii_alnum(service.byte(end))
+        let open = at == 0 || !is_word_byte(service.byte(at - 1))
+        let close = end == service.len() || !is_word_byte(service.byte(end))
         if open && close { return (if at == 0 { 1_000_000 } else { 0 }) + name.len() }
-        from = end
+        from = at + 1
     }
     0
 }

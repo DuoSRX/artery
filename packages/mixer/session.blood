@@ -82,6 +82,7 @@ pub fn select(mut s: Session, index: u64) {
 }
 
 pub fn chat(mut s: Session, id: str, name: str) {
+    if id.len() > 512 || name.len() > 128 { return }
     let i = s.prefs.active
     s.prefs.scenes[i].chat = id.clone()
     s.prefs.scenes[i].chat_name = name.clone()
@@ -116,6 +117,7 @@ pub fn master(mut s: Session, level: u32) {
 }
 
 pub fn device(mut s: Session, uid: str) {
+    if uid.len() > 1024 { return }
     let i = s.prefs.active
     s.prefs.scenes[i].output = uid.clone()
 }
@@ -147,14 +149,14 @@ pub fn channel(s: Session, id: str) -> Channel {
 
 pub fn set(mut s: Session, move ch: Channel) {
     let i = s.prefs.active
-    if ch.id.len() == 0 || ch.level > 100 || ch.send > 100 { return }
+    if ch.id.len() == 0 || ch.id.len() > 512 || ch.output.len() > 1024 || ch.level > 100 || ch.send > 100 { return }
     for item in mut s.prefs.scenes[i].channels {
         if item.id == ch.id {
             item = ch
             return
         }
     }
-    s.prefs.scenes[i].channels.push(ch)
+    if s.prefs.scenes[i].channels.len() < 1024 { s.prefs.scenes[i].channels.push(ch) }
 }
 
 pub fn group(s: Session, ch: Channel) -> balance.Group {

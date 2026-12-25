@@ -92,13 +92,17 @@ priv shareable extern service Kit {
     fn get_with(object: Ref, selector: Ref, pid: i32) -> Ref = "objc_msgSend"
 }
 
+priv const MAX_WORDS: u64 = 65536
+
 /// A list property such as the devices, or an empty list when it cannot be read.
 priv fn words(object: u32, selector: u32, scope: u32) -> Vec<u32> needs { Hal } {
     let address: [Address; 1] = [Address { selector, scope }]
     let size: [u32; 1] = [0]
-    if Hal.size(object, address, 0, .None, mut size) != 0 { return [] }
+    if Hal.size(object, address, 0, .None, mut size) != 0 || size[0] == 0 { return [] }
+    let raw = size[0].to_u64() / 4
+    if raw > MAX_WORDS { return [] }
     // Leave room for entries that appear between the two calls.
-    let count = size[0].to_u64() / 4 + 16
+    let count = std.num.min(raw + 16, MAX_WORDS)
     let data = Vec.filled(count, 0u32)
     size[0] = (count * 4).to_u32()
     if Hal.words(object, address, 0, .None, mut size, mut data) != 0 { return [] }

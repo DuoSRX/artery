@@ -60,6 +60,7 @@ priv shareable extern service Memory {
     priv fn store32(address: u64, value: u32, order: i32) = "__atomic_store_4"
     priv fn store64(address: u64, value: u64, order: i32) = "__atomic_store_8"
     priv fn swap64(address: u64, value: u64, order: i32) -> u64 = "__atomic_exchange_8"
+    priv fn cas64(address: u64, @ptr mut expected: [u64], desired: u64, success: i32, failure: i32) -> bool = "__atomic_compare_exchange_8"
     priv fn add64(address: u64, value: u64, order: i32) -> u64 = "__atomic_fetch_add_8"
     priv fn sub64(address: u64, value: u64, order: i32) -> u64 = "__atomic_fetch_sub_8"
     priv fn nap(microseconds: u32) -> i32 = "usleep"
@@ -97,7 +98,7 @@ priv struct Route {
 
 /// What `inspect` learns about a finished aggregate.
 @derive(Copy)
-priv struct Layout { rate: u32 = 0, inputs: u32 = 0, channels: u32 = 0 }
+priv struct Layout { rate: u32 = 0, inputs: u32 = 0, input_buffers: u32 = 0, channels: u32 = 0 }
 
 /// The Core Audio steps of a session. Each returns an `OSStatus`. Tests swap in a layer that fails
 /// on demand and records the order of the calls.
@@ -197,8 +198,8 @@ priv fn assemble(block: u64, processes: [u32], device_uid: str, route: Route, ga
     }
     if status != 0 { return (STAGE_LAYOUT, status) }
 
-    // The tap's streams follow the output's own inputs, if it has any.
-    config.input = route.inputs
+    // The tap's buffers follow the output's own input buffers, if it has any.
+    config.input = layout.input_buffers
     if config.left >= layout.channels || config.right >= layout.channels {
         config.left = 0
         config.right = if layout.channels > 1 { 1 } else { 0 }

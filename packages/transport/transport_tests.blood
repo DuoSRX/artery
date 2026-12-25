@@ -405,8 +405,14 @@ priv layer Rehearsal(at: u64): Hal needs { Memory } {
             Memory.store64(at + 24, waits - 1, RELAXED)
             return NOT_READY
         }
-        layout = Layout { rate: 44100, inputs: route.inputs + 1, channels: 2 }
+        // A non-interleaved input stream occupies more AudioBuffers than streams.
+        let extra = Memory.load32(at + 48, RELAXED)
+        layout = Layout { rate: 44100, inputs: route.inputs + 1, input_buffers: route.inputs + extra, channels: 2 }
         note(at, 5)
+    }
+    fn rebind(tap: u32, processes: [u32], muted: bool) -> bool {
+        Memory.store64(at + 56, tap.to_u64() * 16 + processes.len() * 2 + (if muted { 1 } else { 0 }), RELAXED)
+        tap == 21
     }
     fn install(aggregate: u32, session: u64, mut proc: u64) -> i32 {
         Memory.store64(at + 16, session, RELAXED)
@@ -710,5 +716,45 @@ test "short input peaks are read once without resetting meters or draining a rec
         let frames: [f32; 3840] = [0.0; 3840]
         assert drain(rig.session, mut frames) == 1920
         assert holds(frames[1] == -0.75 && frames[960] == 0.25)
+    }
+}
+
+test "PCM format validation, non-interleaved buffer counting and terminal checks" {
+    let interleaved = Format {
+        rate: 48000.0, format_id: LINEAR_PCM, flags: IS_FLOAT,
+        bytes_per_packet: 8, frames_per_packet: 1, bytes_per_frame: 8, channels: 2, bits_per_channel: 32
+    }
+    let planar = Format {
+        rate: 48000.0, format_id: LINEAR_PCM, flags: IS_FLOAT | IS_NON_INTERLEAVED,
+        bytes_per_packet: 4, frames_per_packet: 1, bytes_per_frame: 4, channels: 4, bits_per_channel: 32
+    }
+    assert plays(interleaved) && buffer_slots(interleaved) == 1
+    assert plays(planar) && buffer_slots(planar) == 4
+    assert !plays(Format { frames_per_packet: 2, ..interleaved })
+    assert !plays(Format { bytes_per_frame: 4, ..interleaved })
+    assert !plays(Format { bytes_per_frame: 16, ..planar })
+    assert !plays(Format { flags: IS_FLOAT | IS_BIG_ENDIAN, ..interleaved })
+    assert hardware_input_terminal(MICROPHONE) && hardware_input_terminal(LINE_TERMINAL) && hardware_input_terminal(SPDIF_TERMINAL)
+    assert !hardware_input_terminal(0)
+}
+
+test "non-interleaved hardware input streams advance the tap buffer index independently of stream mask" {
+    provide { Memory } {
+        let at = fresh(128)
+        defer Memory.free(at)
+        provide { Sessions, Rehearsal(at) } {
+            script(at, 0, 0, 1)
+            Memory.store32(at + 48, 3, RELAXED) // 1 hardware stream occupying 4 buffers
+            let opened = start([5], "output", 0.5, false)
+            assert opened.handle != 0
+            // Stream mask disables stream 0 out of 2 streams, while callback skips 4 buffers.
+            assert Memory.load64(at + 40, RELAXED) == 0x21
+            assert config_of(opened.handle).input == 4
+            assert rebind(opened.handle, [5, 6])
+            assert Memory.load64(at + 56, RELAXED) == 21 * 16 + 2 * 2 + 1
+            assert !rebind(opened.handle, []) && !rebind(opened.handle, [0]) && !rebind(opened.handle, [77])
+            stop(opened.handle)
+            assert !rebind(opened.handle, [5]) && !rebind(0, [5])
+        }
     }
 }

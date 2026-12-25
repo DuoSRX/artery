@@ -52,16 +52,22 @@ pub struct Ramp {
     priv step: f32 = 0.0
 }
 
+priv fn clean_gain(value: f32) -> f32 {
+    if std.f32.is_finite(value) { std.f32.clamp(value, 0.0, 1.0) } else { 0.0 }
+}
+
 pub fn at_gain(value: f32) -> Ramp {
-    Ramp { current: value, goal: value }
+    let v = clean_gain(value)
+    Ramp { current: v, goal: v }
 }
 
 @budget(max_heap_allocs: 0)
 pub fn retarget(mut r: Ramp, value: f32, frames: u32) {
-    if r.goal == value && frames != 0 { return }
-    r.goal = value
+    let v = clean_gain(value)
+    if r.goal == v && frames != 0 { return }
+    r.goal = v
     r.remaining = frames
-    if frames == 0 { r.current = value } else { r.step = (value - r.current) / frames.to_f32() }
+    if frames == 0 { r.current = v } else { r.step = (v - r.current) / frames.to_f32() }
 }
 
 @budget(max_heap_allocs: 0)
@@ -171,4 +177,17 @@ test "zero-frame changes and a full fade land exactly on their targets" {
     retarget(mut r, 0.0, 441)
     for _ in 0..441 { let _ = next_gain(mut r) }
     assert r.current == 0.0 && r.remaining == 0
+}
+
+test "ramps sanitize non-finite and out-of-range gains" {
+    let r = at_gain(std.f32.NAN)
+    assert r.current == 0.0 && r.goal == 0.0
+    retarget(mut r, 2.5, 0)
+    assert r.current == 1.0
+    retarget(mut r, std.f32.INFINITY, 4)
+    assert r.goal == 0.0
+    for _ in 0..4 { let _ = next_gain(mut r) }
+    assert r.current == 0.0
+    retarget(mut r, -0.5, 0)
+    assert r.current == 0.0
 }

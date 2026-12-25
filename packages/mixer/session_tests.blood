@@ -208,3 +208,31 @@ test "ducking belongs to its scene and affects only other apps on the listening 
     s.prefs.scenes[0].duck_db = 99
     assert !valid(s.prefs)
 }
+
+test "session mutators enforce settings bounds and reserved record shortcuts are refused" {
+    let s = defaults()
+    let long = ""
+    for _ in 0..600 { long.push("a") }
+    set(mut s, Channel { id: long.clone(), level: 50 })
+    assert scene(s).channels.is_empty() && valid(s.prefs)
+    chat(mut s, long, "Long")
+    assert scene(s).chat == "com.hnc.Discord" && valid(s.prefs)
+    chat(mut s, "id", long)
+    assert scene(s).chat == "com.hnc.Discord" && valid(s.prefs)
+    let long_uid = "$long$long"
+    device(mut s, long_uid)
+    assert scene(s).output == "" && valid(s.prefs)
+    set(mut s, Channel { id: "ok", output: long_uid })
+    assert scene(s).channels.is_empty() && valid(s.prefs)
+    assert !allowed_key(0x10f) && !allowed_key(0x124)
+    s.prefs.shortcuts = 2
+    s.prefs.bindings = preset_keys(1)
+    assert !valid_bindings(s.prefs)
+    provide { std.sys.MemFs } {
+        let folder = "missing-folder"
+        assert load(folder).is_some()
+        std.sys.Fs.make_dir_all(folder)?
+        std.sys.Fs.write_atomic(std.path.join(folder, "mix.json"), "{bad")?
+        assert load(folder).is_none()
+    }
+}

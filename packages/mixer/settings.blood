@@ -7,7 +7,7 @@ pub fn valid(p: Settings) -> bool {
     if p.volume_step != 1 && p.volume_step != 2 && p.volume_step != 5 && p.volume_step != 10 { return false }
     for item in p.scenes {
         if !balance.valid_depth(item.duck_db) || item.master > 100 || item.name.len() == 0 || item.name.len() > 128 { return false }
-        if item.channels.len() > 1024 || item.chat.len() > 512 || item.output.len() > 1024 { return false }
+        if item.channels.len() > 1024 || item.chat.len() > 512 || item.chat_name.len() > 128 || item.output.len() > 1024 { return false }
         if item.outputs.len() > 1024 { return false }
         let devices: Set<str> = []
         for out in item.outputs {
@@ -33,10 +33,25 @@ pub fn decode(data: str) -> Option<Session> {
 
 pub fn load(folder: str) -> Option<Session> needs { std.sys.Fs } {
     let path = std.path.join(folder, "mix.json")
-    let .Ok(exists) = try std.sys.Fs.exists(path) else { return .None }
-    if !exists { return .Some(defaults()) }
-    let data: Option<str> = try std.sys.Fs.read_text(path)
-    decode(data?)
+    let fd = try {
+        std.sys.Fs.open(path, .Read)?
+    } catch {
+        std.sys.IoError { .. } => {
+            return if (try std.sys.Fs.exists(path)) is .Ok(false) { .Some(defaults()) } else { .None }
+        }
+    }
+    defer std.sys.Fs.close_quiet(move fd)
+    let .Ok(total) = try std.sys.Fs.size(fd) else { return .None }
+    if total > 4_194_304 { return .None }
+    let bytes = std.bytes.Bytes.with_capacity(total)
+    let offset: u64 = 0
+    while offset < total {
+        let .Ok(n) = try std.sys.Fs.read_at(fd, offset, total - offset, mut bytes) else { return .None }
+        if n == 0 { break }
+        offset += n
+    }
+    let .Ok(text) = try bytes.to_str() else { return .None }
+    decode(text)
 }
 
 pub fn save(folder: str, s: Session) -> bool needs { std.sys.Fs } {

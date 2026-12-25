@@ -127,6 +127,10 @@ test "a service named after two different apps is left alone" {
     assert named_host("Player Graphics and Media", 9, copies) is .Some(_)
     assert mention("Players Media", "Player") == 0 && mention("Player", "Player") == 0
     assert mention("Medien von Player", "Player") > 0 && mention("", "Player") == 0
+    assert mention("Safari", "") == 0
+    assert mention("Café Media", "Caf") == 0 && mention("Écouteurs Media", "couteurs") == 0
+    assert mention("Café Media", "Café") > 0
+    assert mention("xA-A A-A Media", "A-A") > 0 && mention("xA-A-A", "A-A") == 3
 }
 
 test "every trace of the calling app is excluded" {
