@@ -675,3 +675,91 @@ test "a scene switch preserves an outgoing fader cap through a second move and m
         assert r.links[0].old_gain == 0.0
     }
 }
+
+// Count native releases as well as checking link state. A zeroed handle on
+// its own would not prove that a process tap had relinquished the app.
+priv layer Releases(stops: std.sync.Channel<u64>): transport.Engine {
+    fn start(processes: [u32], device_uid: str, gain: f32, meter_only: bool) -> transport.Opened {
+        transport.Opened { handle: 0, status: -50, stage: 6 }
+    }
+    fn stop(handle: u64) { if handle != 0 { let _ = stops.try_send(handle) } }
+    fn set_gain(handle: u64, gain: f32) {}
+    fn peak(handle: u64) -> f32 { 0.0 }
+    fn input_peak(handle: u64) -> f32 { 0.0 }
+    fn calls(handle: u64) -> u64 { 40 }
+    fn faults(handle: u64) -> u64 { if handle == 12 { 40 } else { 0 } }
+    fn sample_rate(handle: u64) -> u32 { 48000 }
+    fn read(handle: u64, mut interleaved: [f32]) -> u64 { 0 }
+    fn discard(handle: u64) {}
+    fn dropped(handle: u64) -> u64 { 0 }
+}
+
+priv fn move_from(mut r: Audio, mut m: Model, h: u64) needs { transport.Engine } {
+    reconcile(mut r, mut m)
+    r.links[0].handle = h
+    r.links[0].meter = false
+    mixer.device(mut m.mix, "builtin")
+    reconcile(mut r, mut m)
+}
+
+test "a failed replacement retires the previous tap once after bounded retries" {
+    let stops = std.sync.Channel.new<u64>(8)
+    provide { Releases(stops) } {
+        let r = Audio {}
+        let m = playing()
+        move_from(mut r, mut m, 11)
+        for n in 0..4 {
+            let .Some(j) = next_job(mut r, m) else { assert false; return }
+            accepted(mut r, mut m, Answer { ticket: j.ticket, opened: transport.Opened { handle: 0, status: -50, stage: 6 } })
+            if n < 3 { assert r.links[0].old == 11 && stops.try_recv() is .Err(_) }
+            m.now = r.links[0].retry_at
+        }
+        assert r.links[0].old == 0 && m.sources[0].health == .Failed && next_job(mut r, m).is_none()
+        assert stops.try_recv() is .Ok(11)
+        m.retry = true
+        reconcile(mut r, mut m)
+        assert r.links[0].old == 0 && stops.try_recv() is .Err(_)
+        assert next_job(mut r, m).is_some()
+    }
+    std.sync.Channel.release(move stops)
+}
+
+test "refresh and a dead previous device both clean up during replacement backoff" {
+    let stops = std.sync.Channel.new<u64>(8)
+    provide { Releases(stops) } {
+        for mode in 0..3 {
+            let r = Audio {}
+            let m = playing()
+            let h: u64 = if mode == 1 { 12 } else { 11 }
+            move_from(mut r, mut m, h)
+            let .Some(j) = next_job(mut r, m) else { assert false; return }
+            accepted(mut r, mut m, Answer { ticket: j.ticket, opened: transport.Opened { handle: 0, status: -50, stage: 6 } })
+            observe(mut r, mut m)
+            if mode == 0 { m.retry = true; reconcile(mut r, mut m) }
+            if mode == 2 { m.now += 2600; observe(mut r, mut m) }
+            assert r.links[0].old == 0 && r.links[0].old_output == ""
+            let .Ok(retired) = stops.try_recv() else { assert false; return }
+            assert retired == h && stops.try_recv() is .Err(_)
+            if mode != 0 { assert m.sources[0].health == .Failed }
+        }
+    }
+    std.sync.Channel.release(move stops)
+}
+
+test "a broken destination callback releases both devices on the final attempt" {
+    let stops = std.sync.Channel.new<u64>(8)
+    provide { Releases(stops) } {
+        let r = Audio {}
+        let m = playing()
+        move_from(mut r, mut m, 11)
+        r.links[0].tries = 3
+        let .Some(j) = next_job(mut r, m) else { assert false; return }
+        accepted(mut r, mut m, Answer { ticket: j.ticket, opened: transport.Opened { handle: 12, status: 0, stage: 0 } })
+        observe(mut r, mut m)
+        assert m.sources[0].health == .Failed && r.links[0].old == 0 && r.links[0].handle == 0
+        assert stops.try_recv() is .Ok(12)
+        assert stops.try_recv() is .Ok(11)
+        assert stops.try_recv() is .Err(_)
+    }
+    std.sync.Channel.release(move stops)
+}
