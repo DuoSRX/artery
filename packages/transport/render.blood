@@ -40,7 +40,7 @@ priv fn render(session: u64, input: u64, output: u64) needs { std.Unsafe, Memory
 
     let frames = in_left.frames
     if playing { frames = std.num.min(frames, out_left.frames) }
-    if frames == 0 { let _ = Memory.add64(session + FAULTS, 1, RELAXED) }
+    if frames == 0 || (playing && frames < in_left.frames) { let _ = Memory.add64(session + FAULTS, 1, RELAXED) }
 
     let ramp_at = std.ffi.MutPtr.from_raw<Ramp>(session + RAMP)
     let ramp = ramp_at.read()

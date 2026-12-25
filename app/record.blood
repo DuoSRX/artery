@@ -10,6 +10,7 @@ priv struct Feed {
     pid: i32 = 0
     handle: u64
     dropped: u64
+    faults: u64 = 0
     gain: balance.Ramp
     samples: Vec<f32>
     used: u64 = 0
@@ -76,6 +77,7 @@ priv fn prepare_tape(mut tape: Tape, r: Audio, mut m: Model, folder: str)
     for f in mut feeds {
         transport.discard(f.handle)
         f.dropped = transport.dropped(f.handle)
+        f.faults = transport.faults(f.handle)
     }
     tape = Tape { file, rate, feeds, last_progress: m.now, mix: Vec.filled(BLOCK_SAMPLES, 0.0) }
     m.recording = true
@@ -96,6 +98,7 @@ priv fn sync_feeds(mut t: Tape, s: mixer.Session, r: Audio) -> bool needs { tran
             if transport.sample_rate(h) != t.rate { return false }
             f.handle = h
             f.dropped = transport.dropped(h)
+            f.faults = transport.faults(h)
         }
         balance.retarget(mut f.gain, mixer.recording(mixer.channel(s, f.id)), t.rate / 100)
     }
@@ -124,7 +127,7 @@ priv fn drain_tape(mut t: Tape, now: u64) -> bool needs { archive.Native, transp
     for _ in 0..8 {
         let shared = BLOCK_SAMPLES
         for f in mut t.feeds {
-            if transport.dropped(f.handle) != f.dropped { return false }
+            if transport.dropped(f.handle) != f.dropped || transport.faults(f.handle) != f.faults { return false }
             let offset = f.used
             let received = transport.read(f.handle, mut f.samples[offset..])
             f.used += received * 2

@@ -114,7 +114,7 @@ test "discontinuities and a late process replacement close the take and disarm t
         r.links[0].meter = false
         r.links[0].handle = 11
         reflect(mut m, r)
-        for i in 0..3 {
+        for i in 0..4 {
             ask_record(mut m)
             confirm_recording(mut m)
             let t = Tape {}
@@ -124,8 +124,9 @@ test "discontinuities and a late process replacement close the take and disarm t
             let returned = take_back(m, slot)
             if i == 0 { returned.interrupted = true }
             if i == 1 { returned.feeds[0].dropped = 1 }
+            if i == 2 { returned.feeds[0].faults = 1 }
             run_tape(mut returned, mut m, r, temp.path())
-            if i == 2 {
+            if i == 3 {
                 assert m.recording
                 r.links[0].target.pid += 1
             }
@@ -134,6 +135,6 @@ test "discontinuities and a late process replacement close the take and disarm t
             assert wake.try_recv() is .Ok(false) && slot.try_recv() is .Err(_)
             assert m.record_plan.is_empty()
         }
-        assert std.sys.Fs.list(temp.path())?.len() == 3
+        assert std.sys.Fs.list(temp.path())?.len() == 4
     }
 }

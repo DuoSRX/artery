@@ -264,7 +264,7 @@ test "malformed buffers and bad samples become silence, not a crash" {
         cycle(rig)
         assert holds(peek_f32(rig.samples_out, 0) == 0.0 && peek_f32(rig.samples_out, 1) == 0.0)
         assert holds(peek_f32(rig.samples_out, 2) == 1.0 && level(rig.session, PEAK) == 1.0)
-        assert counter(rig.session, WRITE_AT) == 8
+        assert counter(rig.session, WRITE_AT) == 8 && counter(rig.session, FAULTS) == 9
     }
 }
 
