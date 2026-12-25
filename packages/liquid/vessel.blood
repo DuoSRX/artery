@@ -282,7 +282,7 @@ fn lay_strand(mut r: Renderer, f: Frame, s: Strand) {
     let crest = std.f32.rem_euclid(cycle, 1.48) - 0.21
     let tail = std.f32.rem_euclid(cycle + 0.74, 1.48) - 0.21
     let drift = ((idx + 1) % 9).to_f32() * t * 0.15
-    let thick = (0.54 + amp * 0.63) * f.unit
+    let thick = (0.54 + amp * 0.63) * f.unit * (if c.selected { 1.23 } else { 1.0 })
     // The pulse carries the sound: it swells with the peak and never quite dies.
     let pulse = std.f32.min(0.42 + 1.45 * s.level, 1.0)
     let gap = if s.open < 1.0 { (1.0 - s.open) * 0.5 } else { 0.0 }
@@ -307,11 +307,11 @@ fn lay_strand(mut r: Renderer, f: Frame, s: Strand) {
         w += skin * pulse * (9.75 * swell + 6.25 * sweep + 3.15 * bump(u, crest - 0.102, 0.019))
         w += 5.5 * (bump(u, 0.0, 0.072) + bump(u, 1.0, 0.068))
         w += 6.5 * bead_up * bump(std.f32.abs(0.5 - u), gap, 0.036)
-        let radius = std.f32.max(1.52, w) * full
+        let radius = std.f32.max(if c.selected { 2.8 } else { 1.52 }, w) * full
         // Any wider and the beads show as ribs, first on thin cables.
         let stride = std.f32.min(1.42, 0.5 * std.f32.sqrt(std.f32.max(radius, 0.7)))
         let heat = 0.55 + 0.75 * s.level + pulse * skin * (0.9 * swell + 0.6 * sweep)
-        bead(mut r, f, p.x, p.y, radius, heat * stride)
+        bead(mut r, f, p.x, p.y, radius, heat * stride * (if c.selected { 1.7 } else { 0.86 }))
         if u >= 1.0 { break }
         let next = std.f32.min(1.0, u + std.f32.clamp(stride / speed, 0.00025, 0.02))
         // Land on the torn end exactly, or it jitters while it recoils.

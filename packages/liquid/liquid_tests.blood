@@ -254,3 +254,30 @@ test "steady frames allocate nothing" {
     for k in 60u32..120 { render(mut r, mut px, 600, 400, 2.0, list, k.to_f32() / 60.0) }
     assert std.perf.heap_allocs() == before
 }
+
+test "selection is readable on a silent board and follows the new source without motion" {
+    let a = wire(0, 0)
+    let b = wire(2, 2)
+    a.amount = 0.07
+    b.amount = 0.07
+    a.level = 0.0
+    b.level = 0.0
+    let renderer = create()
+    for first in [true, false] {
+        a.selected = first
+        b.selected = !first
+        let pixels = blank(600, 400)
+        render(mut renderer, mut pixels, 600, 400, 2.0, [a, b], 0.0)
+        // Compare the red contribution of the two separate, identical-gain
+        // paths. Avoid counting their common dark background.
+        let top: u64 = 0
+        let bottom: u64 = 0
+        for i in 0..pixels.len() {
+            let light = std.num.max(red(pixels[i]), red(DARK)) - red(DARK)
+            if i < 200 * 600 { top += light.to_u64() }
+            else { bottom += light.to_u64() }
+        }
+        if first { assert top > bottom * 2 }
+        else { assert bottom > top * 2 }
+    }
+}

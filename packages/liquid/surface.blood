@@ -123,7 +123,10 @@ fn wave_columns(mut waves: [f32], f: Frame, t: f32) {
 // Lights the field through the table and blends it over the image.
 fn shade(mut r: Renderer, f: Frame, vessel: Vessel, first: u32, mut pixels: [u32]) {
     let t = f.t * 0.72 + vessel.ay * 0.0318
-    let power: f32 = if vessel.selected { 1.12 } else { 0.88 }
+    // Selected branches are sorted last. Keep the other paths legible,
+    // including when the selected source has no visible destinations.
+    let focus = r.vessels[r.vessels.len() - 1].selected
+    let power: f32 = if vessel.selected { 1.18 } else if focus { 0.51 } else { 0.88 }
     wave_columns(mut r.waves, f, t)
     let across = f.cols / TILE
     let guard = GUARD.to_u64()
@@ -153,7 +156,7 @@ fn shade_tile(field: [f32], mut cover: [f32], waves: [f32], light: [u32], f: Fra
     let half = splat(0.5)
     let tiny = splat(0.001)
     let cliff = splat(900.0)
-    let dusk = splat(0.46)
+    let dusk = splat(if power > 1.0 { 0.83 } else { 0.46 })
     let middle = splat(LIGHT_SIDE_F * 0.5)
     let three = splat(3.0)
     // Sample spacing: a sixth of a pixel, in light table texels.
@@ -229,6 +232,15 @@ fn shade_tile(field: [f32], mut cover: [f32], waves: [f32], light: [u32], f: Fra
             let lit_red = std.simd.u32x4.to_f32(odd >> sixteen) * quarter
             let lit_green = std.simd.u32x4.to_f32(even) * quarter
             let lit_blue = std.simd.u32x4.to_f32(odd & low) * quarter
+
+            // A warm rim stays visible across dark folds, muted sections
+            // and intersections, even when the animation is frozen.
+            if power > 1.0 {
+                let rim = std.simd.f32x4.clamp(one - depth * splat(0.64 / f.scale), 0.0, 1.0)
+                lit_red = lit_red * splat(0.88) + splat(48.0) + rim * splat(91.0)
+                lit_green += splat(10.0) + rim * splat(91.0)
+                lit_blue += rim * splat(45.0)
+            }
 
             // Where branches part, the normal flips within a pixel. Weigh in the
             // color of a deep fold by how much of the pixel the seam crosses.

@@ -48,13 +48,17 @@ priv fn led_meter(c: u64, x: f32, y: f32, peak: f32) needs { paint.Native } {
 priv fn node(c: u64, x: f32, y: f32, hot: bool, focused: bool, hover: bool) needs { paint.Native } {
     let top: u32 = if focused { 0xff6c191b } else if hot { 0xff422020 } else if hover { 0xff382e2e } else { 0xff292325 }
     let bottom: u32 = if focused { 0xff451415 } else if hot { 0xff2d1517 } else { 0xff1c1719 }
-    let edge: u32 = if focused { HOT } else if hot { 0xff8e4843 } else if hover { 0xffa58b85 } else { 0xff554445 }
+    let edge: u32 = if focused { 0xffffa07c } else if hot { 0xffff7859 } else if hover { 0xffa58b85 } else { 0xff554445 }
     paint.rect(c, x, y - 26.0, 183.0, 59.0, 12.0, 0x4a000000)
     paint.gradient(c, x, y - 29.0, 183.0, 58.0, 12.0, top, bottom)
-    paint.stroke(c, x, y - 29.0, 183.0, 58.0, 12.0, 0.9, edge)
+    paint.stroke(c, x, y - 29.0, 183.0, 58.0, 12.0, if focused || hot { 1.5 } else { 0.9 }, edge)
 }
 
-priv fn socket(c: u64, x: f32, y: f32, active: bool) needs { paint.Native } {
+priv fn socket(c: u64, x: f32, y: f32, active: bool, selected: bool) needs { paint.Native } {
+    if selected {
+        paint.circle(c, x, y, 14.0, 0x48ff5020)
+        paint.circle(c, x, y, 10.0, 0xffffce9b)
+    }
     paint.circle(c, x, y + 1.0, 8.5, 0xc6050404)
     paint.circle(c, x, y, 8.0, if active { 0xffa24541 } else { 0xff654b47 })
     paint.circle(c, x, y, 6.6, 0xff120707)
@@ -78,7 +82,7 @@ priv fn rack_source(c: u64, m: Model, i: u64) needs { paint.Native } {
     let value = if source_error(m, i) { "!" } else if ch.muted { "Off" } else { "${ch.level}%" }
     right(c, 190.0, y - 7.5, 42.0, value, 10.5, 3, if source_error(m, i) { HOT } else { SUB })
     led_meter(c, 37.0, y + 11.0, if ch.muted { 0.0 } else { a.peak })
-    socket(c, FROM_X, y, connected)
+    socket(c, FROM_X, y, connected, i == m.selected)
 }
 
 priv fn rack_output(c: u64, m: Model, row: u64, idx: u64) needs { paint.Native } {
@@ -101,9 +105,9 @@ priv fn rack_output(c: u64, m: Model, row: u64, idx: u64) needs { paint.Native }
     node(c, TO_X, y, selected, hot && m.drag == .Cable, hot)
     glyph(c, 536.0, y - 7.0, 18.0, symbol, if selected || (recorder && m.recording) { HOT } else { SUB })
     label(c, 552.0, y - 7.0, 111.0, name, 13.0, 1, INK)
-    if selected { glyph(c, 676.0, y - 7.0, 14.0, "checkmark", 0xffff8372) }
+    if selected { glyph(c, 676.0, y - 7.0, 15.0, "checkmark.circle.fill", 0xffffb187) }
     led_meter(c, 526.0, y + 11.0, peak)
-    socket(c, TO_X, y, linked)
+    socket(c, TO_X, y, linked, selected)
 }
 
 priv fn board(mut s: Surface, m: Model, seconds: f32) needs { paint.Native } {
