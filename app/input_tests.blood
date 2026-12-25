@@ -301,3 +301,16 @@ test "preview can edit sends but cannot request a recording" {
     click(mut m, m.menu.x + 242.0, m.menu.y + m.menu.height - 39.0)
     assert !m.request_record && !m.recording && !mixer.channel(m.mix, "game").record
 }
+
+test "a status click preserves an open patchbay until it has been closed" {
+    let m = demo()
+    switch_view(mut m, PATCH)
+    m.selected = 3
+    popup(mut m, .Details, 80.0, 160.0)
+    handle(mut m, desk.Event { kind: desk.STATUS })
+    assert m.view_id == PATCH && m.selected == 3 && m.menu.kind == .Details
+    handle(mut m, desk.Event { kind: desk.DISMISSED })
+    assert m.view_id == 0 && m.menu.kind == .None
+    handle(mut m, desk.Event { kind: desk.STATUS })
+    assert m.view_id == PANEL
+}

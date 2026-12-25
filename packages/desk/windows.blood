@@ -308,20 +308,26 @@ priv fn shown_view(host: u64) -> u64 needs { Native } {
     }
 }
 
+priv fn raise_board(host: u64) needs { Native } {
+    let app = get(host, APP)
+    if Native.ask(app, sel(c"isHidden")) { tell(app, c"unhideWithoutActivation") }
+    flag(app, c"activateIgnoringOtherApps:", true)
+    tell1(get(host, BOARD), c"makeKeyAndOrderFront:", 0)
+}
+
 /// Orders in a view that `show` prepared.
 priv fn reveal(host: u64) needs { Native } {
     if get(host, PENDING) == 0 || get(host, ANCHOR_UNTIL) != 0 { return }
-    let app = get(host, APP)
-    if Native.ask(app, sel(c"isHidden")) { tell(app, c"unhideWithoutActivation") }
     if get(host, SHOWN) == 1 {
+        let app = get(host, APP)
+        if Native.ask(app, sel(c"isHidden")) { tell(app, c"unhideWithoutActivation") }
         let panel = get(host, PANEL)
         tell(panel, c"orderFrontRegardless")
         tell(panel, c"makeKeyWindow")
         watch_outside(host, !panel_pinned(host))
         flag(get(host, BUTTON), c"highlight:", true)
     } else {
-        flag(app, c"activateIgnoringOtherApps:", true)
-        tell1(get(host, BOARD), c"makeKeyAndOrderFront:", 0)
+        raise_board(host)
     }
     // Last, so that a key change on the way in doesn't read as a dismissal.
     set(host, PENDING, 0)

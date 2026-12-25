@@ -10,7 +10,7 @@ priv fn millis() -> u64 needs { std.sys.Clock } { std.sys.Clock.now() / 1000000 
 priv fn handle(mut m: Model, event: desk.Event) {
     if event.kind != desk.NONE && event.kind != desk.HOVER { cancel_hint(mut m) }
     match event.kind {
-        1 => switch_view(mut m, PANEL),
+        1 => { if m.view_id == 0 { switch_view(mut m, PANEL) } },
         2 => press(mut m, event.x, event.y),
         3 => move_value(mut m, event.x, event.y),
         4 => release(mut m, event.x, event.y),

@@ -104,3 +104,9 @@ test "a delayed status item never puts the first frame at the left edge" {
     assert !anchored(actual, other)
     assert place(Rect { x: -444.0, y: 805.0, w: 24.0, h: 25.0 }, other, size).x == -630.0
 }
+
+test "a status click toggles the panel and raises an open patchbay" {
+    assert icon_action(0) == .Open
+    assert icon_action(1) == .Close
+    assert icon_action(2) == .Raise
+}

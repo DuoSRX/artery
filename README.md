@@ -20,7 +20,7 @@ The interactive preview uses sample apps. It doesn't open audio devices, registe
 make run
 ```
 
-This builds and opens `dist/Artery.app`. The drop in the menu bar brings back the mixer. Every launch starts with playback under macOS control. The switch reads **Bypassed** and the menu bar drop has a slash. Click that switch and confirm **Enable** to let Artery open per-app audio taps. macOS may request permission to record system audio.
+This builds and opens `dist/Artery.app`. Click the menu bar drop to show or hide the mixer. If you left the patchbay open, clicking the drop brings that window to the front. Close the patchbay or click **Mixer** to return to the compact view. Every launch starts with playback under macOS control. The switch reads **Bypassed** and the menu bar drop has a slash. Click that switch and confirm **Enable** to let Artery open per-app audio taps. macOS may request permission to record system audio.
 
 **Early build. Keep your listening volume low while testing.** Artery waits for a real signal before taking over an app. First sounds can play at the original volume, even for a saved mute. Bypass, quitting, route loss or a tap failure can restore normal macOS playback. The mixer isn't a hearing protection device or a privacy mute.
 

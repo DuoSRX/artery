@@ -32,9 +32,25 @@ priv fn dismiss(host: u64) needs { Native } {
     wake(host, Event { kind: DISMISSED })
 }
 
-/// A click on the open panel's icon closes it, so `STATUS` always asks for the panel to open.
+@derive(Copy, Eq)
+priv enum IconAction { Open, Close, Raise }
+
+priv fn icon_action(shown: u64) -> IconAction {
+    match shown {
+        1 => .Close
+        2 => .Raise
+        _ => .Open
+    }
+}
+
+// A background patchbay is still open. Bring its existing window forward
+// without tearing down its view, selection or an open settings sheet.
 priv fn status_click(host: u64) needs { Native } {
-    if get(host, SHOWN) == 1 { dismiss(host) } else { wake(host, Event { kind: STATUS }) }
+    match icon_action(get(host, SHOWN)) {
+        .Close => dismiss(host)
+        .Raise => raise_board(host)
+        .Open => wake(host, Event { kind: STATUS })
+    }
 }
 
 @c_fn("artery_desk_yes")
@@ -140,7 +156,7 @@ priv fn on_quit(this: u64, _cmd: u64, _event: u64, _reply: u64) {
 priv fn on_reopen(this: u64, _cmd: u64, _app: u64, _visible: bool) -> bool {
     provide { Native } {
         let host = host_of(this)
-        if host != 0 && get(host, SHOWN) == 0 { wake(host, Event { kind: STATUS }) }
+        if host != 0 && get(host, SHOWN) != 1 { status_click(host) }
     }
     false
 }
