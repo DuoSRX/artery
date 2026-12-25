@@ -1,0 +1,25 @@
+Package {
+    name: "catalog"
+    version: "0.1.0"
+    ffi: Ffi {
+        macos: Link { frameworks: ["CoreAudio", "CoreFoundation", "AppKit"] }
+        symbols: [
+            // Core Audio. Read-only property access.
+            "AudioObjectGetPropertyData", "AudioObjectGetPropertyDataSize",
+            // Core Foundation.
+            "CFRelease", "CFGetTypeID",
+            "CFStringCreateWithCString", "CFStringGetTypeID", "CFStringGetLength",
+            "CFStringGetMaximumSizeForEncoding", "CFStringGetCString",
+            "CFArrayGetTypeID", "CFArrayGetCount", "CFArrayGetValueAtIndex",
+            "CFDictionaryGetTypeID", "CFDictionaryGetValue",
+            "CFNumberGetTypeID", "CFNumberGetValue", "CFBooleanGetTypeID", "CFBooleanGetValue",
+            // Processes.
+            "getpid", "proc_pidpath",
+            // Objective-C runtime, for NSWorkspace and NSRunningApplication getters.
+            "objc_autoreleasePoolPush", "objc_autoreleasePoolPop",
+            "objc_getClass", "sel_registerName", "objc_msgSend",
+            // Tests only. Parses an in-memory aggregate description.
+            "CFDataCreate", "CFPropertyListCreateWithData"
+        ]
+    }
+}

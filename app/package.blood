@@ -1,8 +1,10 @@
 Package {
     name: "artery"
     version: "0.1.0"
+    entry: "artery.main"
     deps: [
         Dep { name: "balance" },
+        Dep { name: "catalog", allow_ffi: true },
         Dep { name: "mixer" }
     ]
 }

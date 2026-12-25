@@ -26,8 +26,9 @@ priv fn choice(m: Model, kind: Menu, i: u64) -> Choice {
             Choice { label: o.name.clone(), checked: listen && o.uid == pin }
         },
         .Chat => {
-            if i == 0 { return Choice { label: "Discord", checked: sc.chat == "com.hnc.Discord" } }
-            let a = m.sources[i - 1]
+            let offset: u64 = if index_of(m.sources, "com.hnc.Discord").is_some() { 0 } else { 1 }
+            if i < offset { return Choice { label: "Discord", checked: sc.chat == "com.hnc.Discord" } }
+            let a = m.sources[i - offset]
             Choice { label: a.name.clone(), checked: sc.chat == a.id }
         },
         .Options => match i {
@@ -127,8 +128,9 @@ priv fn choose(mut m: Model, i: u64) {
             commit(mut m, move ch, true)
         },
         .Chat => {
-            if i == 0 { mixer.chat(mut m.mix, "com.hnc.Discord", "Discord"); m.changed = true }
-            else { chat_choice(mut m, i - 1) }
+            let offset: u64 = if index_of(m.sources, "com.hnc.Discord").is_some() { 0 } else { 1 }
+            if i < offset { mixer.chat(mut m.mix, "com.hnc.Discord", "Discord"); m.changed = true }
+            else { chat_choice(mut m, i - offset) }
         },
         .Options => match i {
             0 => request_enable(mut m),

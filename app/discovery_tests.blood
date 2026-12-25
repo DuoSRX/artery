@@ -1,0 +1,57 @@
+namespace artery
+
+priv fn discord_fixture(object: u32) -> catalog.App {
+    catalog.App { id: "com.hnc.Discord", name: "Discord", pid: 812, processes: [object], playing: false }
+}
+
+test "an idle app survives silence and a short gap replacing a helper process" {
+    let m = demo()
+    m.selected = 1
+    m.now = 4000
+    ingest_apps(mut m, [discord_fixture(90)])
+    assert m.sources.len() == 1 && m.selected == 0
+    adjust_dial(mut m, -45)
+    assert m.mix.position == -45
+    m.now += 1000
+    ingest_apps(mut m, [])
+    assert m.mix.position == -45
+    m.now += 900
+    ingest_apps(mut m, [discord_fixture(91)])
+    assert m.sources[0].objects[0] == 91 && m.mix.position == -45
+    assert option_count(m, .Chat) == 1
+    m.now += 2100
+    ingest_apps(mut m, [])
+    assert m.sources.len() == 0 && m.mix.position == 0
+    assert mixer.scene(m.mix).chat == "com.hnc.Discord"
+}
+
+test "a default change moves followers and keeps pins stable by UID" {
+    let m = demo()
+    ingest_devices(mut m, [
+        catalog.Device { id: 45, uid: "display", name: "Desktop", is_default: false, rate: 44100 },
+        catalog.Device { id: 46, uid: "builtin", name: "Internal", is_default: true, rate: 48000 }
+    ])
+    assert resolved_name(m, current(m)) == "Internal"
+    m.selected = 2
+    assert resolved_name(m, current(m)) == "Desktop"
+    assert m.rebuild
+    m.rebuild = false
+    ingest_devices(mut m, [
+        catalog.Device { id: 45, uid: "display", name: "Desktop", is_default: false, rate: 44100 },
+        catalog.Device { id: 46, uid: "builtin", name: "Internal", is_default: true, rate: 48000 }
+    ])
+    assert !m.rebuild
+    ingest_devices(mut m, [])
+    assert m.rebuild && resolved_name(m, current(m)) == "Unavailable"
+}
+
+test "selecting a replacement chat target from the picker is identity based" {
+    let m = demo()
+    assert option_count(m, .Chat) == m.sources.len()
+    popup(mut m, .Chat, 10.0, 10.0)
+    choose(mut m, 0)
+    assert mixer.scene(m.mix).chat == "game"
+    popup(mut m, .Chat, 10.0, 10.0)
+    choose(mut m, 1)
+    assert mixer.scene(m.mix).chat_name == "Discord"
+}

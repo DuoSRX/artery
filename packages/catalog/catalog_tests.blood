@@ -1,0 +1,267 @@
+namespace catalog
+
+priv fn client(object: u32, pid: i32, bundle: str, path: str, playing: bool) -> Client {
+    Client { object, pid, bundle: bundle.clone(), path: path.clone(), playing }
+}
+
+priv fn open_app(pid: i32, id: str, name: str, path: str, policy: i64) -> Running {
+    Running { pid, id: id.clone(), name: name.clone(), path: path.clone(), policy }
+}
+
+priv fn nobody() -> Client { client(0, 999, "", "/usr/local/bin/catalog-test", false) }
+
+priv fn code(name: str) -> u32 {
+    let n: u32 = 0
+    for i in 0..name.len() { n = n * 256 + name.byte(i).to_u32() }
+    n
+}
+
+test "selectors spell the four-character codes in the SDK headers" {
+    assert GLOBAL == code("glob") && OUTPUT == code("outp") && INPUT == code("inpt")
+    assert DEVICES == code("dev#") && DEFAULT_OUTPUT == code("dOut") && DEFAULT_INPUT == code("dIn ")
+    assert PROCESSES == code("prs#") && PROCESS_PID == code("ppid")
+    assert PROCESS_BUNDLE == code("pbid") && PROCESS_PLAYING == code("piro")
+    assert OBJECT_NAME == code("lnam") && DEVICE_UID == code("uid ") && DEVICE_ALIVE == code("livn")
+    assert DEVICE_HIDDEN == code("hidn") && TRANSPORT == code("tran") && STREAMS == code("stm#")
+    assert SAMPLE_RATE == code("nsrt") && COMPOSITION == code("acom")
+    assert kind_of(code("grup")) == Kind.Aggregate && kind_of(code("fgrp")) == Kind.Aggregate
+    assert kind_of(code("virt")) == Kind.Virtual
+    assert kind_of(code("bltn")) == Kind.Physical && kind_of(0) == Kind.Physical
+}
+
+test "rates round and bad rates read as zero" {
+    assert hertz(.Some(48000.0)) == 48000 && hertz(.Some(44099.9996)) == 44100
+    assert hertz(.None) == 0 && hertz(.Some(-1.0)) == 0 && hertz(.Some(0.0)) == 0
+    assert hertz(.Some(0.0 / 0.0)) == 0
+}
+
+test "native text stops at the first NUL and survives bad UTF-8" {
+    assert until_nul(b"abc\0def") == "abc" && until_nul(b"abc") == "abc" && until_nul(b"\0") == ""
+    assert until_nul(b"a\xffb\0") == "a\u{fffd}b"
+}
+
+test "nested helpers climb to the host bundle" {
+    let chrome = "/Applications/Google Chrome.app"
+    assert host_bundle("$chrome/Contents/MacOS/Google Chrome") == chrome
+    assert host_bundle("$chrome/Contents/Frameworks/G.framework/Versions/1/Helpers/Google Chrome Helper.app/Contents/MacOS/Google Chrome Helper") == chrome
+    assert host_bundle("/Applications/A.app/Contents/XPCServices/B.xpc/Contents/MacOS/B") == "/Applications/A.app"
+    assert host_bundle(chrome) == chrome
+    // An app shipped inside another's Applications folder stands alone, with its own helpers.
+    let sim = "/Applications/Xcode.app/Contents/Developer/Applications/Simulator.app"
+    assert host_bundle("$sim/Contents/MacOS/Simulator") == sim
+    assert host_bundle("$sim/Contents/Frameworks/H.app/Contents/MacOS/H") == sim
+    assert host_bundle("/usr/libexec/audiomxd") == "" && host_bundle("") == "" && host_bundle("/.app/x") == ""
+    assert host_bundle("/opt/my.application/bin/x") == "" && inner_bundle("/A.app/B.app/x") == "/A.app/B.app"
+}
+
+test "Electron processes become one source that points at the main app" {
+    let app = "/Users/me/Library/Application Support/discord/app-0.0.429/Discord.app"
+    let helper = "$app/Contents/Frameworks/Discord Helper.app"
+    let clients = [
+        client(143, 12, "com.hnc.Discord.helper", "$helper/Contents/MacOS/Discord Helper", true)
+        client(140, 11, "com.hnc.Discord.helper.Renderer", "$app/Contents/Frameworks/Discord Helper (Renderer).app/Contents/MacOS/Discord Helper (Renderer)", false)
+        client(142, 10, "com.hnc.Discord", "$app/Contents/MacOS/Discord", false)
+        client(142, 10, "com.hnc.Discord", "$app/Contents/MacOS/Discord", false)
+    ]
+    let running = [
+        open_app(12, "com.hnc.Discord.helper", "Discord Helper", helper, ACCESSORY)
+        open_app(10, "com.hnc.Discord", "Discord", app, REGULAR)
+    ]
+    let found = group(clients, running, nobody())
+    assert found.len() == 1
+    assert found[0].id == "com.hnc.Discord" && found[0].name == "Discord" && found[0].pid == 10
+    assert found[0].processes == [140, 142, 143] && found[0].playing
+}
+
+test "a helper outside its app is matched by bundle ID" {
+    let root = "/Users/me/Library/Application Support/Steam/Steam.AppBundle/Steam"
+    let running = [
+        open_app(20, "com.valvesoftware.steam", "Steam", root, REGULAR)
+        open_app(22, "com.valvesoftware", "Decoy", "/Applications/Decoy.app", REGULAR)
+    ]
+    let path = "$root/Contents/MacOS/Frameworks/Steam Helper.app/Contents/MacOS/Steam Helper"
+    let found = group([client(5, 21, "com.valvesoftware.steam.helper", path, true)], running, nobody())
+    assert found.len() == 1 && found[0].id == "com.valvesoftware.steam" && found[0].pid == 20
+    // A shared prefix without the dot is a different app.
+    let other = group([client(5, 21, "com.valvesoftware.steamlink", "/Applications/Link.app/Contents/MacOS/Link", true)], [open_app(20, "com.valvesoftware.steam", "Steam", root, REGULAR)], nobody())
+    assert other[0].id == "com.valvesoftware.steamlink" && other[0].name == "Link" && other[0].pid == 21
+}
+
+test "shared WebKit and Quick Look services go to the app they are named after" {
+    let gpu = "/System/Library/Frameworks/WebKit.framework/XPCServices/com.apple.WebKit.GPU.xpc/Contents/MacOS/com.apple.WebKit.GPU"
+    let look = "/System/Library/Frameworks/QuickLookUI.framework/XPCServices/QuickLookUIService.xpc/Contents/MacOS/QuickLookUIService"
+    let running = [
+        open_app(30, "com.apple.Safari", "Safari", "/Applications/Safari.app", REGULAR)
+        open_app(31, "com.apple.SafariTechnologyPreview", "Safari Technology Preview", "/Applications/Safari Technology Preview.app", REGULAR)
+        open_app(32, "com.example.Graphics", "Graphics", "/Applications/Graphics.app", REGULAR)
+        open_app(33, "ru.keepcoder.Telegram", "Telegram", "/Applications/Telegram.app", REGULAR)
+        open_app(40, "com.apple.WebKit.GPU", "Safari Graphics and Media", "", ACCESSORY)
+        open_app(41, "com.apple.WebKit.GPU", "Safari Technology Preview Graphics and Media", "", ACCESSORY)
+        open_app(42, "com.apple.quicklook.QuickLookUIService", "QuickLookUIService (Telegram)", "", 2)
+        open_app(43, "com.apple.WebKit.GPU", "Mystery Media", "", ACCESSORY)
+        open_app(44, "com.apple.WebKit.GPU", "Enigma Media", "", ACCESSORY)
+    ]
+    let found = group([
+        client(1, 40, "com.apple.WebKit.GPU", gpu, true), client(2, 41, "com.apple.WebKit.GPU", gpu, true)
+        client(3, 42, "com.apple.quicklook.QuickLookUIService", look, true)
+        client(4, 43, "com.apple.WebKit.GPU", gpu, true), client(5, 44, "com.apple.WebKit.GPU", gpu, true)
+    ], running, nobody())
+    assert [a.id.clone() for a in found] == [
+        "com.apple.WebKit.GPU@Enigma Media", "com.apple.WebKit.GPU@Mystery Media", "com.apple.Safari"
+        "com.apple.SafariTechnologyPreview", "ru.keepcoder.Telegram"
+    ]
+    assert found[2].processes == [1] && found[2].pid == 30 && found[4].processes == [3]
+    assert found[0].name == "Enigma Media" && found[0].pid == 44
+}
+
+test "a service named after two different apps is left alone" {
+    let twins = [
+        open_app(1, "a.one", "Player", "/Applications/One.app", REGULAR)
+        open_app(2, "a.two", "Player", "/Applications/Two.app", REGULAR)
+    ]
+    assert named_host("Player Graphics and Media", 9, twins) is .None
+    let copies = [
+        open_app(1, "a.one", "Player", "/Applications/One.app", REGULAR)
+        open_app(2, "a.one", "Player", "/Applications/Copy/One.app", REGULAR)
+    ]
+    assert named_host("Player Graphics and Media", 9, copies) is .Some(_)
+    assert mention("Players Media", "Player") == 0 && mention("Player", "Player") == 0
+    assert mention("Medien von Player", "Player") > 0 && mention("", "Player") == 0
+}
+
+test "every trace of the calling app is excluded" {
+    let mine = "/Applications/Artery.app"
+    let me = client(0, 50, "", "$mine/Contents/MacOS/artery", false)
+    let running = [
+        open_app(50, "com.example.artery", "Artery", mine, ACCESSORY)
+        open_app(60, "org.mozilla.firefox", "Firefox", "/Applications/Firefox.app", REGULAR)
+    ]
+    let found = group([
+        client(1, 50, "com.example.artery", "$mine/Contents/MacOS/artery", true)
+        client(2, 51, "com.example.artery.player", "$mine/Contents/Helpers/player", true)
+        client(3, 52, "com.example.artery", "/Users/me/build/Artery.app/Contents/MacOS/artery", true)
+        client(4, 60, "org.mozilla.firefox", "/Applications/Firefox.app/Contents/MacOS/firefox", true)
+    ], running, me)
+    assert found.len() == 1 && found[0].id == "org.mozilla.firefox"
+    // Unbundled development builds too.
+    let dev = client(0, 70, "", "/tmp/artery", false)
+    assert group([client(1, 70, "", "/tmp/artery", true), client(2, 71, "", "/tmp/artery", true)], [], dev).is_empty()
+}
+
+test "idle services are hidden while audible ones keep a usable identity" {
+    let clients = [
+        client(1, 80, "com.apple.mediaremoted", "/System/Library/mediaremoted", false)
+        client(2, 81, "com.apple.controlcenter", "/System/Library/CoreServices/ControlCenter.app/Contents/MacOS/ControlCenter", false)
+        client(3, 82, "com.spotify.client", "/Applications/Spotify.app/Contents/MacOS/Spotify", false)
+        client(4, 83, "", "/opt/homebrew/bin/mpv", true)
+        client(5, 84, "com.apple.avconferenced", "/usr/libexec/avconferenced", true)
+        client(6, 85, "", "", true)
+    ]
+    let running = [
+        open_app(81, "com.apple.controlcenter", "Control Centre", "/System/Library/CoreServices/ControlCenter.app", ACCESSORY)
+        open_app(82, "com.spotify.client", "Spotify", "/Applications/Spotify.app", REGULAR)
+    ]
+    let found = group(clients, running, nobody())
+    assert [a.id.clone() for a in found] == ["com.apple.avconferenced", "path:/opt/homebrew/bin/mpv", "pid:85", "com.spotify.client"]
+    assert [a.name.clone() for a in found] == ["avconferenced", "mpv", "Process 85", "Spotify"]
+    assert [a.playing for a in found] == [true, true, true, false]
+}
+
+test "games that share a runtime stay separate" {
+    let java = "/opt/jdk/bin/java"
+    let found = group([client(1, 90, "", java, true), client(2, 91, "", java, true)], [
+        open_app(90, "", "Minecraft", "", REGULAR), open_app(91, "", "Terasology", "", REGULAR)
+    ], nobody())
+    assert [a.id.clone() for a in found] == ["path:/opt/jdk/bin/java@Minecraft", "path:/opt/jdk/bin/java@Terasology"]
+}
+
+test "copies of one app merge and the audible copy supplies the PID" {
+    let found = group([
+        client(155, 1, "com.example.tarot", "/Devices/A/Tarot.app/Tarot", false)
+        client(156, 2, "com.example.tarot", "/Devices/B/Tarot.app/Tarot", true)
+    ], [], nobody())
+    assert found.len() == 1 && found[0].name == "Tarot" && found[0].pid == 2 && found[0].processes == [155, 156]
+}
+
+test "a helper of an unregistered app borrows the main process's bundle ID" {
+    let app = "/Devices/A/Tarot.app"
+    let helper = "$app/PlugIns/Sound.app/Sound"
+    let found = group([
+        client(7, 1, "com.example.tarot.sound", helper, true), client(8, 2, "com.example.tarot", "$app/Tarot", false)
+    ], [], nobody())
+    assert found.len() == 1 && found[0].id == "com.example.tarot" && found[0].pid == 2 && found[0].processes == [7, 8]
+    let alone = group([client(7, 1, "com.example.tarot.sound", helper, true)], [], nobody())
+    assert alone[0].id == "path:$app" && alone[0].name == "Tarot"
+}
+
+// Builds Core Foundation dictionaries in memory, so no aggregate device has to exist.
+priv extern service Plist {
+    fn data(allocator: Ref, bytes: [u8]) -> Ref = "CFDataCreate"
+    fn parse(allocator: Ref, data: Ref, options: u64, format: Ref, error: Ref) -> Ref = "CFPropertyListCreateWithData"
+}
+
+priv fn internal(entries: str) -> bool needs { Cf, Plist } {
+    let none = Ref { raw: 0 }
+    let xml = "<?xml version=\"1.0\"?><plist version=\"1.0\"><dict><key>uid</key><string>x</string>$entries</dict></plist>"
+    let data = Plist.data(none, std.bytes.of_str(xml))
+    defer Cf.release(data)
+    let dict = Plist.parse(none, data, 0, none, none)
+    assert dict.raw != 0
+    defer Cf.release(dict)
+    is_internal(dict)
+}
+
+test "private and tap-carrying aggregates are internal while Audio MIDI Setup's are not" {
+    provide { Cf, Plist } {
+        assert internal("<key>private</key><integer>1</integer>") && internal("<key>private</key><true/>")
+        assert internal("<key>taps</key><array><dict/></array>")
+        assert !internal("") && !internal("<key>private</key><integer>0</integer>")
+        assert !internal("<key>private</key><false/><key>taps</key><array/>")
+        assert !internal("<key>private</key><string>1</string>")
+    }
+}
+
+test "strings outside ASCII copy whole and other types read as empty" {
+    provide { Cf } {
+        let name = Cf.string(Ref { raw: 0 }, c"Xavier’s 🎧 Écouteurs", UTF8)
+        defer Cf.release(name)
+        assert read_string(name) == "Xavier’s 🎧 Écouteurs"
+        assert read_string(Ref { raw: 0 }) == ""
+    }
+}
+
+test "live devices have unique identities and at most one default" {
+    provide { Native } {
+        for list in [outputs(), inputs()] {
+            let seen: Set<str> = Set.new()
+            let defaults: u32 = 0
+            for d in list {
+                assert d.id != 0 && !d.uid.is_empty() && !d.name.is_empty()
+                assert seen.insert(d.uid.clone())
+                if d.is_default { defaults += 1 }
+            }
+            assert defaults <= 1
+        }
+    }
+}
+
+test "live apps are distinct and never include this process" {
+    provide { Native } {
+        let ids: Set<str> = Set.new()
+        let objects: Set<u32> = Set.new()
+        for a in open_apps() {
+            assert !a.id.is_empty() && !a.name.is_empty() && a.pid > 0 && a.pid != Proc.pid()
+            assert ids.insert(a.id.clone()) && !a.processes.is_empty()
+            for p in a.processes { assert p != 0 && objects.insert(p) }
+        }
+        for a in apps() { assert a.playing }
+    }
+}
+
+test "reads of a missing object come back empty" {
+    provide { Native } {
+        assert words(0xfffffff0, STREAMS, OUTPUT).is_empty() && word(0xfffffff0, TRANSPORT, GLOBAL) is .None
+        assert real(0xfffffff0, SAMPLE_RATE) is .None && text(0xfffffff0, DEVICE_UID) == ""
+        assert is_internal_aggregate(0xfffffff0) && executable(-1) == ""
+    }
+}

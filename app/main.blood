@@ -1,0 +1,9 @@
+namespace artery
+
+pub fn main() needs { std.sys.Stdio } {
+    provide { catalog.Native } {
+        let m = Model { mix: mixer.defaults() }
+        refresh_catalog(mut m)
+        describe(m)
+    }
+}

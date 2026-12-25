@@ -1,0 +1,231 @@
+/// Bindings to the public macOS APIs, with checked reads. Every native handle stays in this file.
+namespace catalog
+
+// Four-character codes from AudioHardware.h and AudioHardwareBase.h.
+priv const SYSTEM: u32 = 1
+priv const GLOBAL: u32 = 0x676c6f62          // 'glob'
+priv const OUTPUT: u32 = 0x6f757470          // 'outp'
+priv const INPUT: u32 = 0x696e7074           // 'inpt'
+priv const DEVICES: u32 = 0x64657623         // 'dev#'
+priv const DEFAULT_OUTPUT: u32 = 0x644f7574  // 'dOut'
+priv const DEFAULT_INPUT: u32 = 0x64496e20   // 'dIn '
+priv const PROCESSES: u32 = 0x70727323       // 'prs#'
+priv const PROCESS_PID: u32 = 0x70706964     // 'ppid'
+priv const PROCESS_BUNDLE: u32 = 0x70626964  // 'pbid'
+priv const PROCESS_PLAYING: u32 = 0x7069726f // 'piro'
+priv const OBJECT_NAME: u32 = 0x6c6e616d     // 'lnam'
+priv const DEVICE_UID: u32 = 0x75696420      // 'uid '
+priv const DEVICE_ALIVE: u32 = 0x6c69766e    // 'livn'
+priv const DEVICE_HIDDEN: u32 = 0x6869646e   // 'hidn'
+priv const TRANSPORT: u32 = 0x7472616e       // 'tran'
+priv const STREAMS: u32 = 0x73746d23         // 'stm#'
+priv const SAMPLE_RATE: u32 = 0x6e737274     // 'nsrt'
+priv const COMPOSITION: u32 = 0x61636f6d     // 'acom'
+
+priv const UTF8: u32 = 0x08000100
+priv const PATH_MAX: u64 = 4096
+priv const SINT32: i64 = 3
+
+/// AudioObjectPropertyAddress.
+@repr(C)
+@derive(Copy)
+priv struct Address {
+    selector: u32
+    scope: u32
+    element: u32 = 0
+}
+
+priv extern service Hal {
+    fn size(object: u32, @ptr address: [Address], qualifier_size: u32, @ptr qualifier: Option<[u8]>,
+            @ptr mut size: [u32]) -> i32 = "AudioObjectGetPropertyDataSize"
+    fn words(object: u32, @ptr address: [Address], qualifier_size: u32, @ptr qualifier: Option<[u8]>,
+             @ptr mut size: [u32], @ptr mut data: [u32]) -> i32 = "AudioObjectGetPropertyData"
+    fn reals(object: u32, @ptr address: [Address], qualifier_size: u32, @ptr qualifier: Option<[u8]>,
+             @ptr mut size: [u32], @ptr mut data: [f64]) -> i32 = "AudioObjectGetPropertyData"
+    fn refs(object: u32, @ptr address: [Address], qualifier_size: u32, @ptr qualifier: Option<[u8]>,
+            @ptr mut size: [u32], @ptr mut data: [u64]) -> i32 = "AudioObjectGetPropertyData"
+}
+
+/// A Core Foundation object borrowed from its owner or from the autorelease pool. Zero is NULL.
+@repr(transparent)
+@derive(Copy)
+priv struct Ref { raw: u64 }
+
+/// A Core Foundation object this code must release exactly once.
+@repr(transparent)
+priv linear struct Owned { raw: u64 }
+
+priv extern service Cf {
+    fn release(object: Ref) = "CFRelease"
+    fn type_of(object: Ref) -> u64 = "CFGetTypeID"
+    fn string(allocator: Ref, bytes: std.ffi.CStr, encoding: u32) -> Ref = "CFStringCreateWithCString"
+    fn string_type() -> u64 = "CFStringGetTypeID"
+    fn string_len(s: Ref) -> i64 = "CFStringGetLength"
+    fn string_max(len: i64, encoding: u32) -> i64 = "CFStringGetMaximumSizeForEncoding"
+    fn string_read(s: Ref, mut buffer: [u8], encoding: u32) -> u8 = "CFStringGetCString"
+    fn array_type() -> u64 = "CFArrayGetTypeID"
+    fn array_len(a: Ref) -> i64 = "CFArrayGetCount"
+    fn array_at(a: Ref, i: i64) -> Ref = "CFArrayGetValueAtIndex"
+    fn dict_type() -> u64 = "CFDictionaryGetTypeID"
+    fn dict_get(d: Ref, key: Ref) -> Ref = "CFDictionaryGetValue"
+    fn number_type() -> u64 = "CFNumberGetTypeID"
+    fn number_read(n: Ref, kind: i64, @ptr mut out: [i32]) -> u8 = "CFNumberGetValue"
+    fn bool_type() -> u64 = "CFBooleanGetTypeID"
+    fn bool_read(b: Ref) -> u8 = "CFBooleanGetValue"
+}
+
+priv extern service Proc {
+    fn pid() -> i32 = "getpid"
+    fn path(pid: i32, @ptr mut buffer: [u8], size: u32) -> i32 = "proc_pidpath"
+}
+
+/// Objective-C sends. The Blood package `objc` would bring an external dependency and its grants
+/// for seven getters, so these bind the C runtime. Objects sent back belong to the autorelease pool.
+priv extern service Kit {
+    fn push() -> u64 = "objc_autoreleasePoolPush"
+    fn pop(token: u64) = "objc_autoreleasePoolPop"
+    fn class(name: std.ffi.CStr) -> Ref = "objc_getClass"
+    fn selector(name: std.ffi.CStr) -> Ref = "sel_registerName"
+    fn get(object: Ref, selector: Ref) -> Ref = "objc_msgSend"
+    fn get_i32(object: Ref, selector: Ref) -> i32 = "objc_msgSend"
+    fn get_i64(object: Ref, selector: Ref) -> i64 = "objc_msgSend"
+    fn get_with(object: Ref, selector: Ref, pid: i32) -> Ref = "objc_msgSend"
+}
+
+/// A list property such as the devices, or an empty list when it cannot be read.
+priv fn words(object: u32, selector: u32, scope: u32) -> Vec<u32> needs { Hal } {
+    let address: [Address; 1] = [Address { selector, scope }]
+    let size: [u32; 1] = [0]
+    if Hal.size(object, address, 0, .None, mut size) != 0 { return [] }
+    // Leave room for entries that appear between the two calls.
+    let count = size[0].to_u64() / 4 + 16
+    let data = Vec.filled(count, 0u32)
+    size[0] = (count * 4).to_u32()
+    if Hal.words(object, address, 0, .None, mut size, mut data) != 0 { return [] }
+    data.truncate(std.num.min(size[0].to_u64() / 4, count))
+    data
+}
+
+priv fn word(object: u32, selector: u32, scope: u32) -> Option<u32> needs { Hal } {
+    let address: [Address; 1] = [Address { selector, scope }]
+    let size: [u32; 1] = [4]
+    let data: [u32; 1] = [0]
+    let status = Hal.words(object, address, 0, .None, mut size, mut data)
+    if status != 0 || size[0] != 4 { .None } else { .Some(data[0]) }
+}
+
+priv fn real(object: u32, selector: u32) -> Option<f64> needs { Hal } {
+    let address: [Address; 1] = [Address { selector, scope: GLOBAL }]
+    let size: [u32; 1] = [8]
+    let data: [f64; 1] = [0.0]
+    let status = Hal.reals(object, address, 0, .None, mut size, mut data)
+    if status != 0 || size[0] != 8 { .None } else { .Some(data[0]) }
+}
+
+/// The caller owns the result, as the headers require for every CF-typed property used here.
+priv fn owned(object: u32, selector: u32) -> Option<Owned> needs { Hal } {
+    let address: [Address; 1] = [Address { selector, scope: GLOBAL }]
+    let size: [u32; 1] = [8]
+    let data: [u64; 1] = [0]
+    let status = Hal.refs(object, address, 0, .None, mut size, mut data)
+    if status != 0 || data[0] == 0 { .None } else { .Some(Owned { raw: data[0] }) }
+}
+
+priv fn release(move o: Owned) needs { Cf } {
+    let Owned { raw } = o
+    Cf.release(Ref { raw })
+}
+
+priv fn text(object: u32, selector: u32) -> str needs { Hal, Cf } {
+    let .Some(s) = owned(object, selector) else { return "" }
+    defer release(move s)
+    read_string(Ref { raw: s.raw })
+}
+
+/// Copies a CFString or NSString. Anything else, NULL included, reads as "".
+priv fn read_string(s: Ref) -> str needs { Cf } {
+    if s.raw == 0 || Cf.type_of(s) != Cf.string_type() { return "" }
+    let max = Cf.string_max(Cf.string_len(s), UTF8)
+    if max < 0 { return "" }
+    let buffer = Vec.filled(max.to_u64() + 1, 0u8)
+    if Cf.string_read(s, mut buffer, UTF8) == 0 { return "" }
+    until_nul(buffer)
+}
+
+priv fn until_nul(bytes: [u8]) -> str {
+    let n: u64 = 0
+    while n < bytes.len() && bytes[n] != 0 { n += 1 }
+    std.text.from_utf8_lossy(bytes[0..n])
+}
+
+/// The executable's path, or "" when the process is gone.
+priv fn executable(pid: i32) -> str needs { Proc } {
+    let buffer: Vec<u8> = Vec.filled(PATH_MAX, 0u8)
+    if Proc.path(pid, mut buffer, PATH_MAX.to_u32()) <= 0 { return "" }
+    until_nul(buffer)
+}
+
+/// Whether an aggregate must stay out of the device lists. macOS shows a private aggregate only to
+/// the process that made it, so any we can see are ours. One that carries taps would feed captured
+/// audio back in. One that cannot be read is on its way out.
+priv fn is_internal_aggregate(id: u32) -> bool needs { Hal, Cf } {
+    let .Some(description) = owned(id, COMPOSITION) else { return true }
+    defer release(move description)
+    is_internal(Ref { raw: description.raw })
+}
+
+priv fn is_internal(description: Ref) -> bool needs { Cf } {
+    if Cf.type_of(description) != Cf.dict_type() { return true }
+    if is_true(lookup(description, c"private")) { return true }
+    let taps = lookup(description, c"taps")
+    taps.raw != 0 && Cf.type_of(taps) == Cf.array_type() && Cf.array_len(taps) > 0
+}
+
+/// Borrowed from `d`.
+priv fn lookup(d: Ref, name: std.ffi.CStr) -> Ref needs { Cf } {
+    let key = Cf.string(Ref { raw: 0 }, name, UTF8)
+    if key.raw == 0 { return key }
+    let value = Cf.dict_get(d, key)
+    Cf.release(key)
+    value
+}
+
+priv fn is_true(value: Ref) -> bool needs { Cf } {
+    if value.raw == 0 { return false }
+    let kind = Cf.type_of(value)
+    if kind == Cf.bool_type() { return Cf.bool_read(value) != 0 }
+    let n: [i32; 1] = [0]
+    kind == Cf.number_type() && Cf.number_read(value, SINT32, mut n) != 0 && n[0] != 0
+}
+
+/// Every app NSWorkspace knows, plus a direct lookup for any of `pids` missing from that list,
+/// which only refreshes while the main run loop runs. Everything is copied before the pool drains.
+priv fn running_apps(pids: [i32]) -> Vec<Running> needs { Cf, Kit } {
+    let pool = Kit.push()
+    defer Kit.pop(pool)
+    let found: Vec<Running> = []
+    let workspace = Kit.get(Kit.class(c"NSWorkspace"), Kit.selector(c"sharedWorkspace"))
+    let list = Kit.get(workspace, Kit.selector(c"runningApplications"))
+    if list.raw != 0 {
+        for i in 0..Cf.array_len(list) { found.push(describe(Cf.array_at(list, i))) }
+    }
+    for pid in pids {
+        if found.any({ r => r.pid == pid }) { continue }
+        let class = Kit.class(c"NSRunningApplication")
+        let app = Kit.get_with(class, Kit.selector(c"runningApplicationWithProcessIdentifier:"), pid)
+        if app.raw != 0 { found.push(describe(app)) }
+    }
+    found
+}
+
+/// Sends to nil return zero, so a missing bundle ends up as "".
+priv fn describe(app: Ref) -> Running needs { Cf, Kit } {
+    let url = Kit.get(app, Kit.selector(c"bundleURL"))
+    Running {
+        pid: Kit.get_i32(app, Kit.selector(c"processIdentifier"))
+        id: read_string(Kit.get(app, Kit.selector(c"bundleIdentifier")))
+        name: read_string(Kit.get(app, Kit.selector(c"localizedName")))
+        path: read_string(Kit.get(url, Kit.selector(c"path")))
+        policy: Kit.get_i64(app, Kit.selector(c"activationPolicy"))
+    }
+}

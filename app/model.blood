@@ -24,6 +24,8 @@ priv struct Source {
     error: str = ""
     last_seen: u64 = 0
     online: bool = true
+    playing: bool = true
+    participated: bool = false
 }
 
 priv struct Output {

@@ -1,0 +1,121 @@
+/// Read-only discovery of the apps playing audio and the devices that can play or record it.
+///
+/// Nothing here starts audio, installs a tap, changes a setting or asks for a permission.
+/// Every call takes a fresh snapshot, so poll it or call it from a Core Audio listener. Keep it
+/// off the audio thread, because it allocates and talks to system services.
+namespace catalog
+
+/// The macOS APIs the catalog reads. Wire it once in `main` or a test with
+/// `provide { catalog.Native }`. Functions in between declare `needs { catalog.Native }`.
+pub bundle Native = { Hal, Cf, Proc, Kit }
+
+/// One app, with its helper processes folded in.
+pub struct App {
+    /// Bundle ID of the host app, which survives relaunches and updates. A program without one
+    /// gets `path:` and its location. When several sources would share either, as unattributed
+    /// WebKit services and games on one Java runtime do, `@` and the display name follow.
+    pub id: str
+    /// Localized name for people. Two apps may share one.
+    pub name: str
+    /// Unix PID of the host app, or of one of its processes when the host cannot be found.
+    pub pid: i32
+    /// Core Audio process object IDs, ascending. Give these to a tap. They are not PIDs, and they
+    /// change whenever a process connects or exits. Idle helpers are included.
+    pub processes: Vec<u32>
+    /// Extra. Whether any of `processes` is running output now. A silent stream still counts.
+    pub playing: bool = true
+}
+
+/// Extra. How a device is implemented.
+@derive(Copy, Eq)
+pub enum Kind { Physical, Virtual, Aggregate }
+
+pub struct Device {
+    /// Core Audio object ID. Valid until the device disappears or the audio server restarts.
+    pub id: u32
+    /// Persistent identifier. Save this one.
+    pub uid: str
+    pub name: str
+    /// Whether this is the system default for the direction that was listed.
+    pub is_default: bool
+    /// Nominal sample rate in Hz, rounded. Zero when the device does not report one.
+    pub rate: u32
+    /// Extra. BlackHole and other software drivers are `.Virtual`.
+    pub kind: Kind = .Physical
+}
+
+/// Apps running audio output right now, sorted by name. Excludes the calling app.
+pub fn apps() -> Vec<App> needs { Native } {
+    let found = snapshot()
+    found.retain { app => app.playing }
+    found
+}
+
+/// Extra. Adds ordinary open apps that are connected to Core Audio but paused, for a picker or
+/// for keeping a source ready. Idle system services stay out.
+pub fn open_apps() -> Vec<App> needs { Native } {
+    snapshot()
+}
+
+/// Devices with at least one output stream, in Core Audio order.
+pub fn outputs() -> Vec<Device> needs { Native } {
+    devices(OUTPUT, DEFAULT_OUTPUT)
+}
+
+/// Devices with at least one input stream, in Core Audio order. Listing them needs no microphone
+/// permission. Opening one does.
+pub fn inputs() -> Vec<Device> needs { Native } {
+    devices(INPUT, DEFAULT_INPUT)
+}
+
+priv fn snapshot() -> Vec<App> needs { Native } {
+    let me = Proc.pid()
+    let listed: Vec<Client> = []
+    for object in words(SYSTEM, PROCESSES, GLOBAL) {
+        let .Some(raw) = word(object, PROCESS_PID, GLOBAL) else { continue }
+        let pid = raw.to_i32()
+        if pid <= 0 { continue }
+        listed.push(Client {
+            object, pid
+            bundle: text(object, PROCESS_BUNDLE)
+            path: executable(pid)
+            playing: (word(object, PROCESS_PLAYING, GLOBAL) ?? 0) != 0
+        })
+    }
+    // This process may have no audio connection yet, so describe it directly.
+    let myself = Client { object: 0, pid: me, bundle: "", path: executable(me), playing: false }
+    let pids = [c.pid for c in listed]
+    pids.push(me)
+    let running = running_apps(pids)
+    group(listed, running, myself)
+}
+
+priv fn devices(scope: u32, default_selector: u32) -> Vec<Device> needs { Native } {
+    let chosen = word(SYSTEM, default_selector, GLOBAL) ?? 0
+    let found: Vec<Device> = []
+    for id in words(SYSTEM, DEVICES, GLOBAL) {
+        if words(id, STREAMS, scope).is_empty() { continue }
+        if (word(id, DEVICE_ALIVE, GLOBAL) ?? 1) == 0 { continue }
+        if (word(id, DEVICE_HIDDEN, GLOBAL) ?? 0) != 0 { continue }
+        let kind = kind_of(word(id, TRANSPORT, GLOBAL) ?? 0)
+        if kind == .Aggregate && is_internal_aggregate(id) { continue }
+        let uid = text(id, DEVICE_UID)
+        if uid.is_empty() { continue }
+        let name = text(id, OBJECT_NAME)
+        if name.is_empty() { name = uid.clone() }
+        found.push(Device { id, uid, name, is_default: id == chosen, rate: hertz(real(id, SAMPLE_RATE)), kind })
+    }
+    found
+}
+
+priv fn kind_of(transport: u32) -> Kind {
+    if transport == 0x67727570 || transport == 0x66677270 { return .Aggregate } // 'grup', 'fgrp'
+    if transport == 0x76697274 { return .Virtual } // 'virt'
+    .Physical
+}
+
+priv fn hertz(rate: Option<f64>) -> u32 {
+    let .Some(r) = rate else { return 0 }
+    if !std.f64.is_finite(r) || r <= 0.0 { return 0 }
+    std.f64.round(r).to_u32_sat()
+}

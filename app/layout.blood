@@ -64,7 +64,7 @@ priv fn option_count(m: Model, kind: Menu) -> u64 {
         .Scenes => m.mix.prefs.scenes.len(),
         .Output => m.outputs.len() + 1,
         .Channel => m.outputs.len() + 2,
-        .Chat => m.sources.len() + 1,
+        .Chat => m.sources.len() + (if index_of(m.sources, "com.hnc.Discord").is_some() { 0 } else { 1 }),
         .Details => 5,
         .Options => 6,
         .Access | .Record | .Send | .None => 0,
@@ -95,7 +95,7 @@ priv fn menu_index(m: Model, x: f32, y: f32) -> Option<u64> {
     .None
 }
 
-priv fn header_code(m: Model, i: u64) -> bool {
+priv fn source_error(m: Model, i: u64) -> bool {
     if i >= m.sources.len() { return false }
     m.sources[i].health == .Failed || m.sources[i].health == .Missing
 }

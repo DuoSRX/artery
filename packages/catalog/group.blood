@@ -1,0 +1,240 @@
+/// Folds Core Audio clients into host apps. Pure, so the rules can be tested without macOS.
+namespace catalog
+
+/// One Core Audio process object.
+priv struct Client {
+    object: u32
+    pid: i32
+    bundle: str
+    path: str
+    playing: bool
+}
+
+/// One entry from NSWorkspace. `path` is its bundle and may be empty.
+priv struct Running {
+    pid: i32
+    id: str
+    name: str
+    path: str
+    policy: i64
+}
+
+priv const REGULAR: i64 = 0
+priv const ACCESSORY: i64 = 1
+
+priv struct Owner {
+    id: str
+    name: str
+    pid: i32
+    /// An ordinary app with a Dock icon, as opposed to a menu extra or a service.
+    regular: bool
+}
+
+/// One entry per host app. Drops clients that belong to `me`, and idle ones without an ordinary app.
+priv fn group(clients: [Client], running: [Running], me: Client) -> Vec<App> {
+    let own_bundle: str = ""
+    for c in clients { if c.pid == me.pid { own_bundle = c.bundle.clone() } }
+    let own_id = owner_of(me.pid, own_bundle, me.path, clients, running).id
+    let own_host = host_bundle(me.path)
+
+    let found: Vec<App> = []
+    let regular: Vec<bool> = []
+    for c in clients {
+        if c.pid == me.pid { continue }
+        if !own_host.is_empty() && host_bundle(c.path) == own_host { continue }
+        let owner = owner_of(c.pid, c.bundle, c.path, clients, running)
+        if owner.id == own_id { continue }
+        let at = found.find_index { a => a.id == owner.id }
+        if at is .Some(i) {
+            if !found[i].processes.contains(c.object) { found[i].processes.push(c.object) }
+            // With several copies open, point at the one that is audible.
+            if c.playing && !found[i].playing {
+                found[i].playing = true
+                found[i].pid = owner.pid
+            }
+            regular[i] = regular[i] || owner.regular
+        } else {
+            regular.push(owner.regular)
+            found.push(App { id: owner.id, name: owner.name, pid: owner.pid, processes: [c.object], playing: c.playing })
+        }
+    }
+
+    let out: Vec<App> = []
+    let i: u64 = 0
+    for app in move found {
+        if app.playing || regular[i] {
+            app.processes.sort()
+            out.push(app)
+        }
+        i += 1
+    }
+    out.sort_by { (a: App, b: App) -> std.Ordering =>
+        let by_name = std.text.cmp(std.text.lower(a.name), std.text.lower(b.name))
+        if by_name == .Equal { std.text.cmp(a.id, b.id) } else { by_name }
+    }
+    out
+}
+
+priv fn owner_of(pid: i32, bundle: str, path: str, clients: [Client], running: [Running]) -> Owner {
+    let own = position(running) { r => r.pid == pid }
+    if own is .Some(i) { if running[i].policy == REGULAR { return from_running(running[i], bundle, path) } }
+
+    // A helper stored inside an app belongs to that app.
+    let host = host_bundle(path)
+    let listed: Option<u64> = .None
+    if !host.is_empty() {
+        listed = position(running) { r => r.path == host && r.policy == REGULAR }
+        if listed is .None { listed = position(running) { r => r.path == host } }
+        if listed is .Some(i) { if running[i].policy == REGULAR { return from_running(running[i], "", host) } }
+    }
+
+    // A helper stored elsewhere extends its app's bundle ID, as Steam's does.
+    let id = if bundle.is_empty() { if own is .Some(i) { running[i].id.clone() } else { "" } } else { bundle.clone() }
+    let best: Option<u64> = .None
+    let length: u64 = 0
+    for i in 0..running.len() {
+        let r = running[i]
+        if r.policy == REGULAR && r.id.len() > length && id.starts_with("${r.id}.") {
+            best = .Some(i)
+            length = r.id.len()
+        }
+    }
+    if best is .Some(i) { return from_running(running[i], "", "") }
+
+    // WebKit and Quick Look run in shared system services. macOS names each one after its client.
+    if host.is_empty() && path.contains(".xpc/") {
+        if own is .Some(i) {
+            if named_host(running[i].name, pid, running) is .Some(h) { return from_running(running[h], "", "") }
+            // Two unattributed services must not fuse into one source.
+            let service = running[i]
+            if !id.is_empty() && !service.name.is_empty() {
+                return Owner { id: "$id@${service.name}", name: service.name.clone(), pid, regular: false }
+            }
+        }
+    }
+
+    if listed is .Some(i) { return from_running(running[i], "", host) }
+    if host.is_empty() {
+        if own is .Some(i) { return from_running(running[i], bundle, path) }
+        return Owner { id: fallback_id(bundle, path, pid), name: fallback_name(path, bundle, pid), pid, regular: false }
+    }
+    // The host is not a registered app. Simulator apps land here. A nested helper cannot vouch for
+    // the host's bundle ID, so take that from the host's own audio connection when there is one.
+    let main = if inner_bundle(path) == host { bundle.clone() } else { "" }
+    let host_pid = pid
+    if main.is_empty() {
+        for c in clients {
+            if main.is_empty() && !c.bundle.is_empty() && inner_bundle(c.path) == host {
+                main = c.bundle.clone()
+                host_pid = c.pid
+            }
+        }
+    }
+    Owner { id: fallback_id(main, host, pid), name: fallback_name(host, main, pid), pid: host_pid, regular: false }
+}
+
+priv fn from_running(r: Running, bundle: str, path: str) -> Owner {
+    let place: view str = if r.path.is_empty() { path } else { r.path }
+    let id = if r.id.is_empty() { fallback_id(bundle, place, r.pid) } else { r.id.clone() }
+    let plain = fallback_name(place, id, r.pid)
+    let name = if r.name.is_empty() { plain.clone() } else { r.name.clone() }
+    // Games under one Java or Wine executable have only their names to tell them apart.
+    if id.starts_with("path:") && name != plain { id.push("@$name") }
+    Owner { id, name, pid: r.pid, regular: r.policy == REGULAR }
+}
+
+priv fn fallback_id(bundle: str, path: str, pid: i32) -> str {
+    if !bundle.is_empty() { return bundle.clone() }
+    if !path.is_empty() { return "path:$path" }
+    "pid:$pid"
+}
+
+priv fn fallback_name(path: str, bundle: str, pid: i32) -> str {
+    let start = after_slash(path, path.len())
+    let end = if path.ends_with(".app") && path.len() > start + 4 { path.len() - 4 } else { path.len() }
+    if end > start { return path[start..end].clone() }
+    if !bundle.is_empty() { return bundle.clone() }
+    "Process $pid"
+}
+
+/// The app a service is named after, such as "Safari" for "Safari Graphics and Media" or "Finder"
+/// for "QuickLookUIService (Finder)". `.None` when nothing matches or two apps match equally.
+priv fn named_host(service: str, pid: i32, running: [Running]) -> Option<u64> {
+    let best: Option<u64> = .None
+    let score: u64 = 0
+    for i in 0..running.len() {
+        let r = running[i]
+        if r.pid == pid || r.policy > ACCESSORY || r.name.is_empty() || r.path.is_empty() { continue }
+        if host_bundle(r.path) != r.path { continue }
+        let s = mention(service, r.name)
+        if s == 0 || s < score { continue }
+        if s > score {
+            best = .Some(i)
+            score = s
+        } else if best is .Some(b) {
+            // Two copies of one app are the same source. Two different apps are a guess.
+            if running[b].id != r.id { best = .None }
+        }
+    }
+    best
+}
+
+/// Zero when `name` is not a whole word in `service`. A leading or parenthesized name outranks
+/// one elsewhere, then the longer name wins.
+priv fn mention(service: str, name: str) -> u64 {
+    if service == name { return 0 }
+    if service.ends_with("($name)") { return 1_000_000 + name.len() }
+    let from: u64 = 0
+    while from + name.len() <= service.len() {
+        let at = std.text.find_from(service, name, from) ?? service.len()
+        if at == service.len() { return 0 }
+        let end = at + name.len()
+        let open = at == 0 || !std.text.is_ascii_alnum(service.byte(at - 1))
+        let close = end == service.len() || !std.text.is_ascii_alnum(service.byte(end))
+        if open && close { return (if at == 0 { 1_000_000 } else { 0 }) + name.len() }
+        from = end
+    }
+    0
+}
+
+/// The app bundle that owns `path`, or "". Climbs out of nested helper apps, but stops at an app
+/// that ships in another's `Applications` folder, such as Simulator inside Xcode.
+priv fn host_bundle(path: str) -> str {
+    let end = bundle_end(path, path.len())
+    while end > 0 {
+        let start = after_slash(path, end)
+        if start < 2 { break }
+        let folder: view str = path[after_slash(path, start - 1)..start - 1]
+        if folder == "Applications" { break }
+        let outer = bundle_end(path, start - 1)
+        if outer == 0 { break }
+        end = outer
+    }
+    path[0..end]
+}
+
+/// The deepest `.app` folder on `path`, or "".
+priv fn inner_bundle(path: str) -> str { path[0..bundle_end(path, path.len())] }
+
+/// Where the deepest `.app` folder at or before `end` finishes, or zero.
+priv fn bundle_end(path: str, end: u64) -> u64 {
+    let i = end
+    while i > 4 {
+        let whole = i == path.len() || path.byte(i) == '/'
+        if whole && path.byte(i - 5) != '/' && std.text.matches_at(path, i - 4, ".app") { return i }
+        i -= 1
+    }
+    0
+}
+
+/// Offset just past the last slash before `end`.
+priv fn after_slash(path: str, end: u64) -> u64 {
+    let i = end
+    while i > 0 && path.byte(i - 1) != '/' { i -= 1 }
+    i
+}
+
+priv fn position(running: [Running], pred: |Running| -> bool) -> Option<u64> {
+    for i in 0..running.len() { if pred(running[i]) { return .Some(i) } }
+    .None
+}

@@ -1,0 +1,98 @@
+namespace artery
+
+// A UID records intent. Object IDs are checked again on every snapshot, even
+// when a device with the same name and UID returns after sleep.
+priv fn ingest_devices(mut m: Model, devices: [catalog.Device]) {
+    let fresh: Vec<Output> = []
+    for device in devices {
+        if device.uid == "" || device.id == 0 || device_index(fresh, device.uid).is_some() { continue }
+        fresh.push(Output {
+            uid: device.uid.clone(), name: device.name.clone(), primary: device.is_default,
+            object: device.id, rate: device.rate
+        })
+    }
+    let changed = fresh.len() != m.outputs.len()
+    if !changed {
+        for i in 0..fresh.len() {
+            let a = fresh[i]
+            let b = m.outputs[i]
+            if a.uid != b.uid || a.object != b.object || a.primary != b.primary || a.rate != b.rate || a.name != b.name {
+                changed = true
+                break
+            }
+        }
+    }
+    if !changed { return }
+    m.outputs = fresh
+    m.out_first = 0
+    m.rebuild = true
+    m.dirty = true
+    if m.menu.kind == .Output || m.menu.kind == .Channel { m.menu = Popup {} }
+    if m.drag == .Cable { m.drag = .None }
+}
+
+priv fn add_sources(mut m: Model, apps: [catalog.App], playing: bool) {
+    for a in apps {
+        if a.playing != playing || a.id == "" || a.processes.len() == 0 { continue }
+        if index_of(m.sources, a.id) is .Some(i) {
+            let changed = !std.slice.eq(m.sources[i].objects, a.processes)
+            if changed || m.sources[i].pid != a.pid || m.sources[i].playing != a.playing {
+                m.sources[i].objects = a.processes.clone()
+                m.sources[i].pid = a.pid
+                m.sources[i].name = a.name.clone()
+                m.sources[i].playing = a.playing
+                m.dirty = true
+                m.rebuild = true
+            }
+            if a.playing { m.sources[i].participated = true }
+            m.sources[i].last_seen = m.now
+            m.sources[i].online = true
+        } else {
+            m.sources.push(Source {
+                id: a.id.clone(), name: a.name.clone(), pid: a.pid, objects: a.processes.clone(),
+                playing: a.playing, participated: a.playing, last_seen: m.now
+            })
+            m.rebuild = true
+            m.dirty = true
+        }
+    }
+}
+
+priv fn ingest_apps(mut m: Model, apps: [catalog.App]) {
+    let id = if m.selected < m.sources.len() { m.sources[m.selected].id.clone() } else { "" }
+    // Keep ordering stable across polls. A silent buffer never removes a
+    // route. Give the app two seconds to replace a group of audio helpers.
+    add_sources(mut m, apps, true)
+    add_sources(mut m, apps, false)
+    let now = m.now
+    let n = m.sources.len()
+    m.sources.retain { a => now <= a.last_seen || now - a.last_seen < 2000 }
+    if m.sources.len() != n {
+        m.rebuild = true
+        m.dirty = true
+        m.selected = index_of(m.sources, id) ?? 0
+        m.drag = .None
+        m.menu = Popup {}
+        neutral_if_missing(mut m)
+        focus(mut m)
+    }
+}
+
+priv fn refresh_catalog(mut m: Model) needs { catalog.Native } {
+    if m.preview { return }
+    ingest_devices(mut m, catalog.outputs())
+    ingest_apps(mut m, catalog.open_apps())
+}
+
+priv fn describe(m: Model) needs { std.sys.Stdio } {
+    std.sys.Stdio.eprintln("Artery · read-only audio inventory")
+    for o in m.outputs {
+        let mark = if o.primary { "*" } else { " " }
+        std.sys.Stdio.eprintln("$mark ${o.name}  ${o.rate} Hz")
+    }
+    for a in m.sources {
+        let mark = if a.playing { "playing" } else { "idle" }
+        std.sys.Stdio.eprintln("  ${a.name}  ($mark, ${a.objects.len()} processes)")
+    }
+    std.sys.Stdio.eprintln("${m.outputs.len()} outputs · ${m.sources.len()} apps · no taps opened")
+}
