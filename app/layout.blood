@@ -1,0 +1,134 @@
+namespace artery
+
+priv const MASTER_LEFT: f32 = 32.0
+priv const MASTER_RIGHT: f32 = 364.0
+priv const DIAL_X: f32 = 198.0
+priv const DIAL_Y: f32 = 230.0
+priv const APP_LEFT: f32 = 74.0
+priv const APP_RIGHT: f32 = 242.0
+priv const BUS_LEFT: f32 = 186.0
+priv const BUS_RIGHT: f32 = 560.0
+priv const FROM_X: f32 = 207.0
+priv const TO_X: f32 = 509.0
+priv const OPTION_H: f32 = 30.0
+priv const MAX_OPTIONS: u64 = 8
+
+priv fn row_y(row: u64) -> f32 { 344.0 + row.to_f32() * 64.0 }
+priv fn rack_y(row: u64) -> f32 { 139.0 + row.to_f32() * 74.0 }
+priv fn out_y(m: Model, row: u64) -> f32 {
+    let count = std.num.min(m.outputs.len(), RACK - 1)
+    if count == 0 { return 287.0 }
+    if count == 1 { return 187.0 + row.to_f32() * 200.0 }
+    139.0 + (296.0 / count.to_f32()) * row.to_f32()
+}
+
+priv fn inside(x: f32, y: f32, l: f32, t: f32, w: f32, h: f32) -> bool {
+    x >= l && y >= t && x < l + w && y < t + h
+}
+
+priv fn over(m: Model, x: f32, y: f32, w: f32, h: f32) -> bool {
+    m.menu.kind == .None && inside(m.x, m.y, x, y, w, h)
+}
+
+priv fn fraction(x: f32, left: f32, right: f32) -> u32 {
+    std.f32.round(std.f32.clamp((x - left) / (right - left), 0.0, 1.0) * 100.0).to_u32()
+}
+
+priv fn row_at(m: Model, x: f32, y: f32) -> Option<u64> {
+    for row in 0..slots(m) {
+        let i = m.first + row
+        if i >= m.sources.len() { break }
+        if m.view_id == PATCH {
+            if inside(x, y, 21.0, rack_y(row) - 31.0, 201.0, 62.0) { return .Some(i) }
+        } else if inside(x, y, 12.0, row_y(row), 372.0, 64.0) { return .Some(i) }
+    }
+    .None
+}
+
+// The recorder is pinned to the bottom of the output rack while hardware
+// destinations can scroll. Its index is exactly outputs.len().
+priv fn out_at(m: Model, x: f32, y: f32) -> Option<u64> {
+    let count = std.num.min(m.outputs.len(), RACK - 1)
+    for row in 0..(count + 1) {
+        if inside(x, y, 494.0, out_y(m, row) - 31.0, 202.0, 62.0) {
+            if row == count { return .Some(m.outputs.len()) }
+            let i = m.out_first + row
+            if i < m.outputs.len() { return .Some(i) }
+        }
+    }
+    .None
+}
+
+priv fn option_count(m: Model, kind: Menu) -> u64 {
+    match kind {
+        .Scenes => m.mix.prefs.scenes.len(),
+        .Output => m.outputs.len() + 1,
+        .Channel => m.outputs.len() + 2,
+        .Chat => m.sources.len() + 1,
+        .Details => 5,
+        .Options => 6,
+        .Access | .Record | .Send | .None => 0,
+    }
+}
+
+priv fn popup(mut m: Model, kind: Menu, left: f32, top: f32) {
+    m.drag = .None
+    m.dirty = true
+    let w: f32 = if kind == .Scenes { 154.0 } else { 246.0 }
+    let h = 12.0 + std.num.min(option_count(m, kind), MAX_OPTIONS).to_f32() * OPTION_H
+    let x = std.f32.clamp(left, 10.0, width(m).to_f32() - w - 10.0)
+    let y = std.f32.clamp(top, 10.0, height(m).to_f32() - h - 10.0)
+    m.menu = Popup { kind, x, y, width: w, height: h }
+    if kind == .Access || kind == .Record || kind == .Send {
+        m.menu.width = 346.0
+        m.menu.height = 224.0
+        m.menu.x = (width(m).to_f32() - 346.0) * 0.5
+        m.menu.y = (height(m).to_f32() - 224.0) * 0.5
+    }
+}
+
+priv fn menu_index(m: Model, x: f32, y: f32) -> Option<u64> {
+    let p = m.menu
+    if !inside(x, y, p.x + 4.0, p.y + 6.0, p.width - 8.0, p.height - 12.0) { return .None }
+    let i = p.first + ((y - p.y - 6.0) / OPTION_H).to_u64()
+    if i < option_count(m, p.kind) { return .Some(i) }
+    .None
+}
+
+priv fn header_code(m: Model, i: u64) -> bool {
+    if i >= m.sources.len() { return false }
+    m.sources[i].health == .Failed || m.sources[i].health == .Missing
+}
+
+priv fn shown_gain(m: Model, ch: mixer.Channel) -> u32 {
+    std.f32.round(mixer.effective(m.mix, ch) * 100.0).to_u32()
+}
+
+priv fn gain_label(m: Model, ch: mixer.Channel) -> str {
+    let value = shown_gain(m, ch)
+    if value != ch.level && ch.listen && !ch.muted && (m.mix.solo == "" || m.mix.solo == ch.id) {
+        return "${ch.level} → ${value}%"
+    }
+    "${ch.level}%"
+}
+
+priv fn routed(m: Model, index: u64, ch: mixer.Channel) -> bool {
+    if index == m.outputs.len() { return ch.record }
+    if !ch.listen { return false }
+    if destination(m, ch) is .Some(i) { return i == index }
+    false
+}
+
+priv fn app_scroll(mut m: Model, forward: bool) {
+    if forward && m.first + slots(m) < m.sources.len() { m.first += 1 }
+    if !forward && m.first > 0 { m.first -= 1 }
+    if m.first > m.selected { m.selected = m.first }
+    if m.first + slots(m) <= m.selected { m.selected = m.first + slots(m) - 1 }
+    m.dirty = true
+}
+
+priv fn device_scroll(mut m: Model, forward: bool) {
+    if forward && m.out_first + RACK - 1 < m.outputs.len() { m.out_first += 1 }
+    if !forward && m.out_first > 0 { m.out_first -= 1 }
+    m.dirty = true
+}

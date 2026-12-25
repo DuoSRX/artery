@@ -1,0 +1,243 @@
+namespace artery
+
+priv fn set_level(mut m: Model, level: u32) {
+    let ch = current(m)
+    if ch.id == "" { return }
+    ch.level = level
+    commit(mut m, move ch, false)
+}
+
+priv fn mute(mut m: Model) {
+    let ch = current(m)
+    if ch.id == "" { return }
+    ch.muted = !ch.muted
+    commit(mut m, move ch, false)
+}
+
+priv fn solo(mut m: Model) {
+    if m.selected >= m.sources.len() { return }
+    if !ready(m, m.selected) { notify(mut m, "Choose an available listening output first"); return }
+    let id = m.sources[m.selected].id.clone()
+    mixer.isolate(mut m.mix, id)
+    m.dirty = true
+}
+
+priv fn adjust_dial(mut m: Model, step: i32) {
+    if step != 0 && !can_balance(m) {
+        notify(mut m, "Choose an available chat app")
+        return
+    }
+    if step == 0 { mixer.tilt(mut m.mix, 0) }
+    else { mixer.adjust(mut m.mix, step) }
+    m.dirty = true
+}
+
+priv fn move_value(mut m: Model, x: f32, y: f32) {
+    m.x = x
+    m.y = y
+    m.dirty = true
+    match m.drag {
+        .Master => {
+            mixer.master(mut m.mix, fraction(x, MASTER_LEFT, MASTER_RIGHT))
+            m.changed = true
+        },
+        .Fader => set_level(mut m, fraction(x, APP_LEFT, APP_RIGHT)),
+        .Inspector => set_level(mut m, fraction(x, BUS_LEFT, BUS_RIGHT)),
+        .Send => {
+            let ch = current(m)
+            ch.send = fraction(x - m.menu.x, 26.0, 320.0)
+            commit(mut m, move ch, false)
+        },
+        .Dial => {
+            // Linear dragging works even when the pointer leaves the knob.
+            let displacement = (x - m.down_x) + (m.down_y - y) * 0.7
+            let p = std.f32.round(std.f32.clamp(m.down_pos.to_f32() + displacement, -100.0, 100.0))
+            mixer.tilt(mut m.mix, p.to_i32())
+        },
+        _ => {},
+    }
+}
+
+priv fn connect(mut m: Model, index: u64) {
+    if m.selected >= m.sources.len() || index > m.outputs.len() { return }
+    if m.recording { notify(mut m, "Stop recording to change routes"); return }
+    let ch = current(m)
+    if index == m.outputs.len() {
+        ch.record = !ch.record
+    } else if routed(m, index, ch) {
+        ch.listen = false
+    } else {
+        ch.listen = true
+        ch.output = m.outputs[index].uid.clone()
+    }
+    commit(mut m, move ch, true)
+}
+
+priv fn press_panel(mut m: Model, x: f32, y: f32) {
+    if y < 60.0 {
+        if x >= 256.0 { popup(mut m, .Scenes, 222.0, 53.0) }
+        else if x > 150.0 { request_enable(mut m) }
+        return
+    }
+    if y < 134.0 {
+        if y >= 98.0 && x >= 14.0 && x <= 382.0 {
+            m.drag = .Master
+            move_value(mut m, x, y)
+        } else if x > 341.0 { m.mix.quiet = !m.mix.quiet }
+        else if x > 12.0 { popup(mut m, .Output, 17.0, 99.0) }
+        return
+    }
+    if y >= 137.0 && y < 172.0 && x >= 256.0 {
+        mixer.lift(mut m.mix, x >= 332.0)
+        m.changed = true
+        return
+    }
+    if inside(x, y, 12.0, 190.0, 123.0, 96.0) { popup(mut m, .Chat, 16.0, 261.0); return }
+    if inside(x, y, 132.0, 278.0, 132.0, 31.0) { adjust_dial(mut m, 0); return }
+    if inside(x, y, 134.0, 171.0, 128.0, 107.0) {
+        if m.last_dial != 0 && m.now >= m.last_dial && m.now - m.last_dial <= 360 {
+            m.last_dial = 0
+            adjust_dial(mut m, 0)
+            return
+        }
+        m.last_dial = m.now
+        if !can_balance(m) { popup(mut m, .Chat, 76.0, 264.0); return }
+        m.drag = .Dial
+        m.down_pos = m.mix.position
+        return
+    }
+    if y >= 309.0 && y < row_y(0) {
+        if x > 338.0 && m.sources.len() > PAGE { app_scroll(mut m, x > 359.0) }
+        else if x > 215.0 && m.mix.solo != "" { m.mix.solo = "" }
+        return
+    }
+    if row_at(m, x, y) is .Some(i) {
+        m.selected = i
+        let top = row_y(i - m.first)
+        if x < 65.0 || (y < top + 31.0 && x < 204.0) {
+            popup(mut m, .Details, 20.0, top + 29.0)
+        } else if y < top + 31.0 { popup(mut m, .Channel, 132.0, top + 29.0) }
+        else if x >= 351.0 { mute(mut m) }
+        else if x >= 321.0 { solo(mut m) }
+        else if x <= 259.0 {
+            m.drag = .Fader
+            move_value(mut m, x, y)
+        }
+        return
+    }
+    if y >= 610.0 {
+        if x >= 347.0 { popup(mut m, .Options, 136.0, 415.0) }
+        else if x >= 296.0 { request_enable(mut m) }
+        else { switch_view(mut m, PATCH) }
+    }
+}
+
+priv fn press_patch(mut m: Model, x: f32, y: f32) {
+    if y <= 64.0 {
+        if x >= 611.0 { switch_view(mut m, PANEL) }
+        else if x >= 487.0 { popup(mut m, .Scenes, 454.0, 54.0) }
+        else if x >= 363.0 { ask_record(mut m) }
+        else if x >= 224.0 { request_enable(mut m) }
+        return
+    }
+    if y < 106.0 {
+        if x < 219.0 && m.sources.len() > RACK { app_scroll(mut m, x >= 182.0) }
+        if x > 490.0 && m.outputs.len() >= RACK { device_scroll(mut m, x > 541.0) }
+        return
+    }
+    if row_at(m, x, y) is .Some(i) {
+        m.selected = i
+        m.drag = .Cable
+        return
+    }
+    if out_at(m, x, y) is .Some(i) { connect(mut m, i); return }
+    if y >= 514.0 && m.selected < m.sources.len() {
+        if x < 153.0 { popup(mut m, .Details, 18.0, 342.0) }
+        else if x >= 669.0 { mute(mut m) }
+        else if x > 635.0 { solo(mut m) }
+        else if x <= 580.0 {
+            m.drag = .Inspector
+            move_value(mut m, x, y)
+        }
+    }
+}
+
+priv fn press(mut m: Model, x: f32, y: f32) {
+    m.down_x = x
+    m.down_y = y
+    m.x = x
+    m.y = y
+    m.drag = .None
+    m.dirty = true
+    m.banner_until = 0
+    if m.menu.kind != .None { menu_press(mut m, x, y); return }
+    if m.view_id == PANEL { press_panel(mut m, x, y) }
+    else if m.view_id == PATCH { press_patch(mut m, x, y) }
+}
+
+priv fn release(mut m: Model, x: f32, y: f32) {
+    if m.drag == .Cable {
+        if out_at(m, x, y) is .Some(i) { connect(mut m, i) }
+    } else if m.drag != .None { move_value(mut m, x, y) }
+    m.drag = .None
+    m.dirty = true
+}
+
+priv fn wheel(mut m: Model, x: f32, y: f32, delta: f32) {
+    if delta == 0.0 || m.drag != .None { return }
+    let on_dial = m.view_id == PANEL && inside(x, y, 131.0, 166.0, 134.0, 142.0)
+    if on_dial && m.now < m.detent_until && m.menu.kind == .None {
+        m.detent_until = m.now + 180
+        return
+    }
+    if m.last_scroll != 0 && m.now >= m.last_scroll && m.now - m.last_scroll < 55 { return }
+    m.last_scroll = m.now
+    if m.menu.kind != .None { menu_step(mut m, delta < 0.0); return }
+    let dir: i32 = if delta > 0.0 { 1 } else { -1 }
+    if on_dial {
+        let old = m.mix.position
+        adjust_dial(mut m, dir * 5)
+        if old != 0 && m.mix.position == 0 { m.detent_until = m.now + 180 }
+    } else if m.view_id == PANEL && y >= 62.0 && y <= 134.0 {
+        let next = std.num.clamp(mixer.scene(m.mix).master.to_i32() + 2 * dir, 0, 100)
+        mixer.master(mut m.mix, next.to_u32())
+        m.dirty = true
+        m.changed = true
+    } else if m.view_id == PATCH && x > 480.0 { device_scroll(mut m, delta < 0.0) }
+    else { app_scroll(mut m, delta < 0.0) }
+}
+
+priv fn key_down(mut m: Model, key: u32, mods: u32) {
+    let command = (mods & 0x100000) != 0
+    m.dirty = true
+    if command && key == 12 { m.quit = true; return } // Cmd-Q
+    if command && key == 11 && m.enabled { toggle_enabled(mut m); return } // Cmd-B
+    if key == 53 || (command && key == 13) {
+        if m.menu.kind != .None { m.menu = Popup {}; m.drag = .None }
+        else { switch_view(mut m, 0) }
+        return
+    }
+    if m.menu.kind != .None {
+        if key == 125 || key == 126 { menu_step(mut m, key == 125) }
+        if key == 36 {
+            if m.menu.kind == .Send { m.menu = Popup {} }
+            else if option_count(m, m.menu.kind) > 0 { choose(mut m, m.menu.cursor) }
+        }
+        return
+    }
+    if key == 123 || key == 124 { adjust_dial(mut m, if key == 123 { -5 } else { 5 }) }
+    if key == 29 || key == 82 { adjust_dial(mut m, 0) }
+    if key == 48 { switch_view(mut m, if m.view_id == PANEL { PATCH } else { PANEL }); return }
+    if key == 43 && command { popup(mut m, .Options, width(m).to_f32() - 260.0, 63.0); return }
+    if m.selected >= m.sources.len() { return }
+    if key == 125 && m.selected + 1 < m.sources.len() { m.selected += 1; focus(mut m) }
+    if key == 126 && m.selected > 0 { m.selected -= 1; focus(mut m) }
+    if key == 46 { mute(mut m) }
+    if key == 1 { solo(mut m) }
+    if key == 36 { popup(mut m, .Channel, 120.0, 220.0) }
+    if key == 24 || key == 27 {
+        let step: i32 = if key == 24 { 5 } else { -5 }
+        let value = std.num.clamp(current(m).level.to_i32() + step, 0, 100)
+        set_level(mut m, value.to_u32())
+    }
+}

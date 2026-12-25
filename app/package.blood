@@ -1,0 +1,8 @@
+Package {
+    name: "artery"
+    version: "0.1.0"
+    deps: [
+        Dep { name: "balance" },
+        Dep { name: "mixer" }
+    ]
+}

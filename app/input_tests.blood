@@ -1,0 +1,148 @@
+namespace artery
+
+priv fn click(mut m: Model, x: f32, y: f32) {
+    press(mut m, x, y)
+    release(mut m, x, y)
+}
+
+test "a relative wheel crosses onto the detent and ignores remaining momentum" {
+    let m = demo()
+    m.mix.position = -3
+    m.now = 1200
+    wheel(mut m, DIAL_X, DIAL_Y, 25.0)
+    assert m.mix.position == 0
+    for _ in 0..12 {
+        m.now += 80
+        wheel(mut m, DIAL_X, DIAL_Y, 3.0)
+    }
+    assert m.mix.position == 0
+    m.now += 200
+    wheel(mut m, DIAL_X, DIAL_Y, 2.0)
+    assert m.mix.position == 5
+}
+
+test "drag and double click are relative to the value on mouse down" {
+    let m = demo()
+    m.now = 500
+    press(mut m, DIAL_X, DIAL_Y)
+    move_value(mut m, DIAL_X - 53.0, DIAL_Y)
+    release(mut m, DIAL_X - 53.0, DIAL_Y)
+    assert m.mix.position == -53
+    m.now = 1200
+    click(mut m, DIAL_X, DIAL_Y)
+    m.now += 130
+    click(mut m, DIAL_X, DIAL_Y)
+    assert m.mix.position == 0
+}
+
+test "switching windows is a view change and the inspector shares the fader" {
+    let m = demo()
+    click(mut m, 158.0, row_y(0) + 44.0)
+    assert current(m).level == 50
+    adjust_dial(mut m, -50)
+    assert gain_label(m, current(m)) == "50 → 25%"
+    click(mut m, 90.0, 630.0)
+    assert m.view_id == PATCH && m.mix.position == -50
+    click(mut m, BUS_RIGHT, 550.0)
+    assert current(m).level == 100
+    click(mut m, 671.0, 32.0)
+    assert m.view_id == PANEL && gain_label(m, current(m)) == "100 → 50%"
+    click(mut m, DIAL_X, 289.0)
+    assert gain_label(m, current(m)) == "100%"
+}
+
+test "drag to connect and click to disconnect preserves the independent record send" {
+    let m = demo()
+    switch_view(mut m, PATCH)
+    press(mut m, 93.0, rack_y(1))
+    release(mut m, TO_X, out_y(m, 1))
+    assert m.selected == 1 && current(m).output == "builtin"
+    assert routed(m, 1, current(m)) && current(m).record
+    click(mut m, 650.0, out_y(m, 1))
+    assert !current(m).listen && current(m).record
+    click(mut m, 650.0, out_y(m, 3))
+    assert !current(m).record && !current(m).listen
+    assert !m.request_record
+}
+
+test "silent chat stays connected, losing the selected listening route centers" {
+    let m = demo()
+    m.sources[1].peak = 0.0
+    adjust_dial(mut m, -55)
+    neutral_if_missing(mut m)
+    assert m.mix.position == -55
+    m.sources[1].online = false
+    neutral_if_missing(mut m)
+    assert m.mix.position == 0
+    m.sources[1].online = true
+    m.sources[1].health = .Failed
+    m.enabled = true
+    m.preview = false
+    adjust_dial(mut m, -55)
+    assert m.mix.position == 0
+}
+
+test "master and fader edits are clamped and solo is temporary" {
+    let m = demo()
+    press(mut m, MASTER_RIGHT, 113.0)
+    release(mut m, -80.0, 125.0)
+    assert mixer.scene(m.mix).master == 0
+    click(mut m, MASTER_RIGHT, 113.0)
+    assert mixer.scene(m.mix).master == 100
+    click(mut m, 334.0, row_y(0) + 45.0)
+    assert m.mix.solo == "game"
+    click(mut m, 370.0, row_y(1) + 44.0)
+    assert current(m).muted && m.mix.solo == "game"
+    click(mut m, 274.0, 327.0)
+    assert m.mix.solo == ""
+    key_down(mut m, 125, 0)
+    assert m.selected == 2
+    key_down(mut m, 24, 0)
+    assert current(m).level == 45
+}
+
+test "launch and dismissal never enable taps, and bypass stops recording" {
+    let m = Model { mix: mixer.defaults() }
+    assert !m.enabled && !m.recording && !m.request_record
+    click(mut m, 202.0, 32.0)
+    assert m.menu.kind == .Access && !m.enabled
+    key_down(mut m, 53, 0)
+    assert !m.enabled && m.menu.kind == .None
+    request_enable(mut m)
+    click(mut m, m.menu.x + 250.0, m.menu.y + 184.0)
+    assert m.enabled && m.rebuild
+    m.recording = true
+    key_down(mut m, 11, 0x100000)
+    assert !m.enabled && m.request_record
+}
+
+test "detached destination stays distinct from a follow-default route" {
+    let m = demo()
+    mixer.device(mut m.mix, "not-here")
+    assert destination(m, current(m)).is_none()
+    assert resolved_name(m, current(m)) == "Unavailable"
+    m.selected = 2
+    assert destination(m, current(m)) is .Some(i) && i == 2
+    popup(mut m, .Output, 10.0, 10.0)
+    choose(mut m, 0)
+    m.selected = 0
+    assert destination(m, current(m)) is .Some(i) && i == 0
+}
+
+test "keyboard access reaches devices, chat, mute and scene changes" {
+    let m = demo()
+    key_down(mut m, 36, 0)
+    assert m.menu.kind == .Channel
+    key_down(mut m, 125, 0)
+    key_down(mut m, 125, 0)
+    key_down(mut m, 36, 0)
+    assert current(m).output == "builtin"
+    key_down(mut m, 46, 0)
+    assert current(m).muted
+    popup(mut m, .Details, 0.0, 0.0)
+    choose(mut m, 0)
+    assert mixer.scene(m.mix).chat == "game"
+    popup(mut m, .Scenes, 0.0, 0.0)
+    choose(mut m, 1)
+    assert mixer.scene(m.mix).chat == "com.hnc.Discord" && current(m).output == ""
+}

@@ -172,4 +172,3 @@ test "zero-frame changes and a full fade land exactly on their targets" {
     for _ in 0..441 { let _ = next_gain(mut r) }
     assert r.current == 0.0 && r.remaining == 0
 }
-

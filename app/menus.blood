@@ -1,0 +1,189 @@
+namespace artery
+
+// Every menu row is an action and a label generated from the same snapshot.
+// Activating rows never involves a PID captured from a previous refresh.
+priv struct Choice {
+    label: str
+    checked: bool = false
+    symbol: str = ""
+    destructive: bool = false
+}
+
+priv fn choice(m: Model, kind: Menu, i: u64) -> Choice {
+    let sc = mixer.scene(m.mix)
+    let ch = current(m)
+    match kind {
+        .Scenes => Choice { label: m.mix.prefs.scenes[i].name.clone(), checked: i == m.mix.prefs.active },
+        .Output | .Channel => {
+            let pin = if kind == .Output { sc.output.clone() } else { ch.output.clone() }
+            let listen = kind == .Output || ch.listen
+            if i == 0 {
+                let title = if kind == .Output { "Follow system default" } else { "Follow main output" }
+                return Choice { label: title, checked: pin == "" && listen }
+            }
+            if i > m.outputs.len() { return Choice { label: "Disconnect listening", checked: !listen } }
+            let o = m.outputs[i - 1]
+            Choice { label: o.name.clone(), checked: listen && o.uid == pin }
+        },
+        .Chat => {
+            if i == 0 { return Choice { label: "Discord", checked: sc.chat == "com.hnc.Discord" } }
+            let a = m.sources[i - 1]
+            Choice { label: a.name.clone(), checked: sc.chat == a.id }
+        },
+        .Options => match i {
+            0 => Choice { label: if m.enabled { "Bypass Artery" } else { "Enable mixer…" }, symbol: "power" },
+            1 => Choice { label: "Refresh audio devices", symbol: "arrow.clockwise" },
+            2 => Choice { label: "Reduce motion", checked: m.mix.prefs.reduce_motion },
+            3 => Choice { label: "Center chat balance", symbol: "dial.medium" },
+            4 => Choice { label: "Reset this scene", symbol: "arrow.uturn.backward" },
+            _ => Choice { label: "Quit Artery", symbol: "xmark.circle" },
+        },
+        .Details => match i {
+            0 => Choice { label: "Use as chat", checked: sc.chat == ch.id },
+            1 => Choice { label: "Exclude from balance", checked: ch.exempt && sc.chat != ch.id },
+            2 => Choice { label: "Send to recording", checked: ch.record },
+            3 => Choice { label: "Recording level…", symbol: "slider.horizontal.3" },
+            _ => Choice { label: "Reset this app", symbol: "arrow.uturn.backward" },
+        },
+        _ => Choice { label: "" },
+    }
+}
+
+priv fn request_enable(mut m: Model) {
+    if m.enabled || m.preview { toggle_enabled(mut m) }
+    else { popup(mut m, .Access, 0.0, 0.0) }
+}
+
+priv fn ask_record(mut m: Model) {
+    if m.preview { notify(mut m, "Preview only · no files saved"); return }
+    if m.recording { m.request_record = true; return }
+    if !m.enabled { notify(mut m, "Enable the mixer before recording"); return }
+    let count: u64 = 0
+    for a in m.sources {
+        if a.health == .Live && mixer.channel(m.mix, a.id).record { count += 1 }
+    }
+    if count == 0 { notify(mut m, "Connect an app to Recording first"); return }
+    popup(mut m, .Record, 0.0, 0.0)
+}
+
+priv fn chat_choice(mut m: Model, i: u64) {
+    if i >= m.sources.len() { return }
+    let id = m.sources[i].id.clone()
+    let name = m.sources[i].name.clone()
+    mixer.chat(mut m.mix, id, name)
+    m.changed = true
+}
+
+priv fn choose_detail(mut m: Model, i: u64) {
+    let ch = current(m)
+    if ch.id == "" { return }
+    match i {
+        0 => { chat_choice(mut m, m.selected); return },
+        1 => {
+            if mixer.scene(m.mix).chat == ch.id {
+                notify(mut m, "Choose a different chat app first")
+                return
+            }
+            ch.exempt = !ch.exempt
+        },
+        2 => {
+            if m.recording { notify(mut m, "Stop recording to edit sends"); return }
+            ch.record = !ch.record
+        },
+        3 => { popup(mut m, .Send, 0.0, 0.0); return },
+        _ => {
+            if m.recording { notify(mut m, "Stop recording to reset an app"); return }
+            ch = mixer.Channel { id: ch.id.clone() }
+        },
+    }
+    commit(mut m, move ch, i == 2 || i == 4)
+}
+
+priv fn choose(mut m: Model, i: u64) {
+    let kind = m.menu.kind
+    m.menu = Popup {}
+    m.dirty = true
+    if i >= option_count(m, kind) { return }
+    match kind {
+        .Scenes => {
+            if m.recording { notify(mut m, "Stop recording to change scenes"); return }
+            mixer.select(mut m.mix, i)
+            m.rebuild = true
+            m.changed = true
+        },
+        .Output => {
+            if m.recording { notify(mut m, "Stop recording to change devices"); return }
+            let uid = if i == 0 { "" } else { m.outputs[i - 1].uid.clone() }
+            mixer.device(mut m.mix, uid)
+            m.rebuild = true
+            m.changed = true
+        },
+        .Channel => {
+            if m.recording { notify(mut m, "Stop recording to change devices"); return }
+            let ch = current(m)
+            if ch.id == "" { return }
+            ch.listen = i <= m.outputs.len()
+            if ch.listen { ch.output = if i == 0 { "" } else { m.outputs[i - 1].uid.clone() } }
+            commit(mut m, move ch, true)
+        },
+        .Chat => {
+            if i == 0 { mixer.chat(mut m.mix, "com.hnc.Discord", "Discord"); m.changed = true }
+            else { chat_choice(mut m, i - 1) }
+        },
+        .Options => match i {
+            0 => request_enable(mut m),
+            1 => { m.retry = true; m.rebuild = true; notify(mut m, "Refreshing audio devices") },
+            2 => { m.mix.prefs.reduce_motion = !m.mix.prefs.reduce_motion; m.changed = true },
+            3 => { mixer.tilt(mut m.mix, 0) },
+            4 => {
+                if m.recording { notify(mut m, "Stop recording to reset a scene"); return }
+                let idx = m.mix.prefs.active
+                let name = mixer.scene(m.mix).name.clone()
+                m.mix.prefs.scenes[idx] = mixer.Scene { name }
+                m.mix.solo = ""
+                m.mix.position = 0
+                m.mix.quiet = false
+                m.changed = true
+                m.rebuild = true
+                notify(mut m, "Scene reset to system playback")
+            },
+            _ => { m.quit = true },
+        },
+        .Details => choose_detail(mut m, i),
+        _ => {},
+    }
+}
+
+priv fn menu_press(mut m: Model, x: f32, y: f32) {
+    m.dirty = true
+    let kind = m.menu.kind
+    if kind == .Access || kind == .Record || kind == .Send {
+        let dx = x - m.menu.x
+        let dy = y - m.menu.y
+        if kind == .Send && inside(dx, dy, 14.0, 100.0, 318.0, 44.0) {
+            m.drag = .Send
+            let ch = current(m)
+            ch.send = fraction(dx, 26.0, 320.0)
+            commit(mut m, move ch, false)
+            return
+        }
+        if inside(dx, dy, 183.0, 166.0, 143.0, 38.0) {
+            if kind == .Access { toggle_enabled(mut m) }
+            if kind == .Record { m.request_record = true }
+        }
+        m.menu = Popup {}
+    } else if menu_index(m, x, y) is .Some(i) { choose(mut m, i) }
+    else { m.menu = Popup {} }
+}
+
+priv fn menu_step(mut m: Model, down: bool) {
+    let count = option_count(m, m.menu.kind)
+    if count == 0 { return }
+    if down { m.menu.cursor = (m.menu.cursor + 1) % count }
+    else if m.menu.cursor == 0 { m.menu.cursor = count - 1 }
+    else { m.menu.cursor -= 1 }
+    let cursor = m.menu.cursor
+    if m.menu.first > cursor { m.menu.first = cursor }
+    if m.menu.first + MAX_OPTIONS <= cursor { m.menu.first = cursor + 1 - MAX_OPTIONS }
+    m.dirty = true
+}

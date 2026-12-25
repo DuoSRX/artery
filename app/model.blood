@@ -1,0 +1,221 @@
+namespace artery
+
+// Both windows edit this model on the AppKit thread. No window, PID, hardware
+// handle or permission flag is part of mixer.Settings.
+priv const PANEL: u32 = 1
+priv const PATCH: u32 = 2
+priv const PANEL_W: u32 = 396
+priv const PANEL_H: u32 = 658
+priv const PATCH_W: u32 = 716
+priv const PATCH_H: u32 = 584
+priv const PAGE: u64 = 4
+priv const RACK: u64 = 5
+
+@derive(Copy, Eq)
+priv enum Health { Idle, Opening, Live, Failed, Missing }
+
+priv struct Source {
+    id: str
+    name: str
+    pid: i32 = 0
+    objects: Vec<u32> = []
+    peak: f32 = 0.0
+    health: Health = .Idle
+    error: str = ""
+    last_seen: u64 = 0
+    online: bool = true
+}
+
+priv struct Output {
+    uid: str
+    name: str
+    primary: bool = false
+    rate: u32 = 0
+    object: u32 = 0
+}
+
+@derive(Copy, Eq)
+priv enum Menu { None, Scenes, Output, Channel, Chat, Options, Access, Record, Send, Details }
+
+@derive(Copy, Eq)
+priv enum Drag { None, Master, Fader, Dial, Cable, Inspector, Send }
+
+priv struct Popup {
+    kind: Menu = .None
+    x: f32 = 0.0
+    y: f32 = 0.0
+    width: f32 = 224.0
+    height: f32 = 0.0
+    first: u64 = 0
+    cursor: u64 = 0
+}
+
+priv struct Model {
+    mix: mixer.Session
+    sources: Vec<Source> = []
+    outputs: Vec<Output> = []
+    selected: u64 = 0
+    first: u64 = 0
+    out_first: u64 = 0
+    view_id: u32 = PANEL
+    menu: Popup = Popup {}
+    drag: Drag = .None
+    x: f32 = -1.0
+    y: f32 = -1.0
+    down_x: f32 = 0.0
+    down_y: f32 = 0.0
+    down_pos: i32 = 0
+    last_dial: u64 = 0
+    last_scroll: u64 = 0
+    detent_until: u64 = 0
+    now: u64 = 0
+    banner: str = ""
+    banner_until: u64 = 0
+    enabled: bool = false
+    preview: bool = false
+    recording: bool = false
+    rec_start: u64 = 0
+    record_peak: f32 = 0.0
+    request_record: bool = false
+    dirty: bool = true
+    changed: bool = false
+    rebuild: bool = false
+    retry: bool = false
+    quit: bool = false
+}
+
+priv fn width(m: Model) -> u32 { if m.view_id == PATCH { PATCH_W } else { PANEL_W } }
+priv fn height(m: Model) -> u32 { if m.view_id == PATCH { PATCH_H } else { PANEL_H } }
+priv fn slots(m: Model) -> u64 { if m.view_id == PATCH { RACK } else { PAGE } }
+
+priv fn notify(mut m: Model, value: str) {
+    m.banner = value.clone()
+    m.banner_until = m.now + 3200
+    m.dirty = true
+}
+
+priv fn has_banner(m: Model) -> bool { m.now < m.banner_until && m.banner != "" }
+
+priv fn focus(mut m: Model) {
+    let n = slots(m)
+    if m.selected >= m.sources.len() { m.selected = 0 }
+    if m.first > m.selected { m.first = m.selected }
+    if m.selected >= m.first + n { m.first = m.selected + 1 - n }
+    if m.sources.len() < n { m.first = 0 }
+    else { m.first = std.num.min(m.first, m.sources.len() - n) }
+}
+
+priv fn switch_view(mut m: Model, next: u32) {
+    m.view_id = next
+    m.menu = Popup {}
+    m.drag = .None
+    m.x = -1.0
+    m.y = -1.0
+    m.dirty = true
+    focus(mut m)
+}
+
+priv fn index_of(sources: [Source], id: str) -> Option<u64> {
+    for i in 0..sources.len() {
+        if sources[i].id == id { return .Some(i) }
+    }
+    .None
+}
+
+priv fn device_index(outputs: [Output], uid: str) -> Option<u64> {
+    for i in 0..outputs.len() {
+        if uid == "" && outputs[i].primary { return .Some(i) }
+        if uid != "" && outputs[i].uid == uid { return .Some(i) }
+    }
+    .None
+}
+
+priv fn destination(m: Model, ch: mixer.Channel) -> Option<u64> {
+    if ch.output != "" { return device_index(m.outputs, ch.output) }
+    device_index(m.outputs, mixer.scene(m.mix).output)
+}
+
+priv fn resolved_name(m: Model, ch: mixer.Channel) -> str {
+    if !ch.listen { return "Disconnected" }
+    if destination(m, ch) is .Some(i) { return m.outputs[i].name.clone() }
+    if ch.output == "" && mixer.scene(m.mix).output == "" { return "No output" }
+    "Unavailable"
+}
+
+priv fn current(m: Model) -> mixer.Channel {
+    if m.selected >= m.sources.len() { return mixer.Channel { id: "" } }
+    mixer.channel(m.mix, m.sources[m.selected].id)
+}
+
+priv fn chat_index(m: Model) -> Option<u64> {
+    index_of(m.sources, mixer.scene(m.mix).chat)
+}
+
+priv fn ready(m: Model, i: u64) -> bool {
+    if i >= m.sources.len() || !m.sources[i].online { return false }
+    if m.enabled && !m.preview && m.sources[i].health != .Live { return false }
+    let ch = mixer.channel(m.mix, m.sources[i].id)
+    ch.listen && destination(m, ch).is_some()
+}
+
+priv fn can_balance(m: Model) -> bool {
+    if chat_index(m) is .Some(i) { return ready(m, i) }
+    false
+}
+
+priv fn neutral_if_missing(mut m: Model) {
+    if m.mix.solo != "" {
+        let ix = index_of(m.sources, m.mix.solo)
+        if ix is .None || (ix is .Some(i) && !ready(m, i)) { m.mix.solo = "" }
+    }
+    if m.mix.position != 0 && !can_balance(m) {
+        m.mix.position = 0
+        notify(mut m, "Chat unavailable · balance centered")
+    }
+}
+
+priv fn commit(mut m: Model, move ch: mixer.Channel, route: bool) {
+    mixer.set(mut m.mix, move ch)
+    m.changed = true
+    m.dirty = true
+    if route {
+        m.rebuild = true
+        neutral_if_missing(mut m)
+    }
+}
+
+priv fn toggle_enabled(mut m: Model) {
+    if m.preview { notify(mut m, "Preview only · no audio access"); return }
+    if m.recording { m.request_record = true }
+    m.enabled = !m.enabled
+    m.mix.position = 0
+    m.mix.solo = ""
+    m.mix.quiet = false
+    m.retry = m.enabled
+    m.rebuild = true
+    m.dirty = true
+    if !m.enabled { notify(mut m, "Bypassed · macOS handles playback") }
+}
+
+priv fn demo() -> Model {
+    let m = Model { mix: mixer.defaults(), preview: true }
+    m.outputs = [
+        Output { uid: "pods", name: "AirPods Pro", rate: 48000, primary: true },
+        Output { uid: "builtin", name: "MacBook Pro", rate: 48000 },
+        Output { uid: "display", name: "Studio Display", rate: 48000 }
+    ]
+    m.sources = [
+        Source { id: "game", name: "Game", peak: 0.49 },
+        Source { id: "com.hnc.Discord", name: "Discord", peak: 0.74 },
+        Source { id: "music", name: "Spotify", peak: 0.29 },
+        Source { id: "browser", name: "Safari" },
+        Source { id: "video", name: "QuickTime Player", peak: 0.38 }
+    ]
+    mixer.master(mut m.mix, 76)
+    mixer.set(mut m.mix, mixer.Channel { id: "game", level: 60, record: true })
+    mixer.set(mut m.mix, mixer.Channel { id: "com.hnc.Discord", level: 80, record: true })
+    mixer.set(mut m.mix, mixer.Channel { id: "music", level: 40, output: "display" })
+    mixer.set(mut m.mix, mixer.Channel { id: "browser", level: 52, muted: true, output: "builtin" })
+    mixer.set(mut m.mix, mixer.Channel { id: "video", level: 72, output: "builtin", record: true })
+    m
+}
