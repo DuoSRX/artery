@@ -822,3 +822,76 @@ test "Lift at unity keeps the same attenuated link until the dial returns to cen
         assert r.links[0].last_gain == 0.7
     }
 }
+
+test "chat starting does not hold other apps muted after the soloed route fails" {
+    provide { TestAudio } {
+        let m = direct_chat()
+        let r = Audio {}
+        m.sources.push(Source { id: "music", name: "Music", objects: [903], participated: true })
+        solo(mut m)
+        mixer.set(mut m.mix, mixer.Channel { id: "game", output: "unplugged" })
+        reconcile(mut r, mut m)
+        assert m.sources[0].health == .Missing && m.sources[1].health == .Opening
+        assert m.mix.solo == "" && m.rebuild
+        assert listen_gain(m, mixer.channel(m.mix, "music")) == 0.4
+        reconcile(mut r, mut m)
+        assert r.links.len() == 1 && r.links[0].target.id == "music"
+        r.links[0].handle = 11
+        r.links[0].meter = false
+        apply_gains(mut r, m)
+        assert r.links[0].last_gain == 0.4
+    }
+}
+
+test "a zero-only chat meter releases the balance offset and reconciles immediately" {
+    provide { TestAudio } {
+        let m = direct_chat()
+        let r = Audio {}
+        adjust_dial(mut m, 50)
+        reconcile(mut r, mut m)
+        let .Some(j) = next_job(mut r, m) else { assert false; return }
+        accepted(mut r, mut m, Answer { ticket: j.ticket, opened: transport.Opened { handle: 10, status: 0, stage: 0 } })
+        assert can_balance(m) && m.mix.position == 50
+        m.now += 4100
+        observe(mut r, mut m)
+        assert m.sources[1].error.contains("permission") && m.mix.position == 0 && m.rebuild
+        reconcile(mut r, mut m)
+        assert can_balance(m) && r.links.is_empty()
+    }
+}
+
+test "disconnecting an opening chat or solo route releases only the affected control" {
+    provide { TestAudio } {
+        let m = direct_chat()
+        let r = Audio {}
+        adjust_dial(mut m, 50)
+        reconcile(mut r, mut m)
+        assert m.sources[1].health == .Opening && can_balance(m)
+        let ch = mixer.channel(m.mix, "com.hnc.Discord")
+        ch.listen = false
+        commit(mut m, move ch, true)
+        assert !can_balance(m) && m.mix.position == 0
+        solo(mut m)
+        set_level(mut m, 70)
+        reconcile(mut r, mut m)
+        assert m.mix.solo == "game" && m.sources[0].health == .Opening
+        let game = current(m)
+        game.listen = false
+        commit(mut m, move game, true)
+        assert m.mix.solo == ""
+    }
+}
+
+test "pressing S again is always an escape from solo during a handoff" {
+    provide { TestAudio } {
+        let m = direct_mix()
+        let r = Audio {}
+        switch_view(mut m, PATCH)
+        key_down(mut m, 1, 0)
+        set_level(mut m, 70)
+        reconcile(mut r, mut m)
+        assert m.mix.solo == "game" && m.sources[0].health == .Opening
+        key_down(mut m, 1, 0)
+        assert m.mix.solo == "" && m.rebuild
+    }
+}

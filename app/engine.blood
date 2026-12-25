@@ -171,9 +171,6 @@ priv fn reflect(mut m: Model, r: Audio) {
             m.dirty = true
         }
     }
-    // During a helper handoff, the old and new generations must not briefly
-    // overwrite the user's offset. A failed or missing route does center it.
-    if chat_index(m) is .Some(i) && m.sources[i].health == .Opening { return }
     neutral_if_missing(mut m)
 }
 

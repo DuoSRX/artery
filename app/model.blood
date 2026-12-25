@@ -209,31 +209,37 @@ priv fn available_direct(m: Model, a: Source, ch: mixer.Channel) -> bool {
     a.online && (a.playing || a.participated) && direct(m, ch)
 }
 
-priv fn ready(m: Model, i: u64) -> bool {
-    if i >= m.sources.len() || !m.sources[i].online { return false }
-    let ch = mixer.channel(m.mix, m.sources[i].id)
-    if m.enabled && !m.preview && m.sources[i].health != .Live {
-        if !available_direct(m, m.sources[i], ch) { return false }
-    }
-    !ch.bypassed && ch.listen && destination(m, ch).is_some()
+// Only a control that was already engaged may survive a pending handoff.
+// Missing, disconnected or failed routes must release it independently of
+// the status of any other source.
+priv fn listenable(m: Model, i: u64, engaged: bool) -> bool {
+    if i >= m.sources.len() { return false }
+    let a = m.sources[i]
+    let ch = mixer.channel(m.mix, a.id)
+    if !a.online || ch.bypassed || !ch.listen || destination(m, ch).is_none() { return false }
+    if !m.enabled || m.preview || a.health == .Live || available_direct(m, a, ch) { return true }
+    engaged && a.health == .Opening && a.error == ""
 }
 
+priv fn ready(m: Model, i: u64) -> bool { listenable(m, i, false) }
+
 priv fn can_balance(m: Model) -> bool {
-    if chat_index(m) is .Some(i) {
-        if m.mix.prefs.on_demand && m.mix.position != 0 && m.sources[i].health == .Opening &&
-                m.sources[i].online && m.sources[i].error == "" { return true }
-        return ready(m, i)
-    }
-    false
+    let .Some(i) = chat_index(m) else { return false }
+    listenable(m, i, m.mix.position != 0)
 }
 
 priv fn neutral_if_missing(mut m: Model) {
     if m.mix.solo != "" {
         let ix = index_of(m.sources, m.mix.solo)
-        if ix is .None || (ix is .Some(i) && m.sources[i].health != .Opening && !ready(m, i)) { m.mix.solo = "" }
+        if ix is .None || (ix is .Some(i) && !listenable(m, i, true)) {
+            m.mix.solo = ""
+            m.dirty = true
+            if m.mix.prefs.on_demand { m.rebuild = true }
+        }
     }
     if m.mix.position != 0 && !can_balance(m) {
         m.mix.position = 0
+        if m.mix.prefs.on_demand { m.rebuild = true }
         notify(mut m, "Chat unavailable · balance centered")
     }
 }

@@ -16,9 +16,10 @@ priv fn mute(mut m: Model) {
 
 priv fn solo(mut m: Model) {
     if m.selected >= m.sources.len() { return }
-    if !ready(m, m.selected) { notify(mut m, "Choose an available listening output first"); return }
     let id = m.sources[m.selected].id.clone()
+    if m.mix.solo != id && !ready(m, m.selected) { notify(mut m, "Choose an available listening output first"); return }
     mixer.isolate(mut m.mix, id)
+    if m.mix.prefs.on_demand { m.rebuild = true }
     m.dirty = true
 }
 
