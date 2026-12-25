@@ -36,7 +36,7 @@ This builds and opens `dist/Artery.app`. The drop in the menu bar brings back th
 
 ## Record
 
-Connect the desired apps to **Recording** in the patchbay. Click **Record**, check the list of active sources and click **Start recording**. Click the timer to stop. **Show recordings** opens `~/Music/Artery/`.
+Click **Record** in the mixer or patchbay. Select the active apps you want, check their send levels and click **Start recording**. Connecting apps to **Recording** in the patchbay preselects them. Click the timer in either view to stop. **Show recordings** opens `~/Music/Artery/`.
 
 The recorder writes a stereo, 32-bit float WAV with independent send levels. Per-app mute affects both listening and recording. The listening faders, master, solo and chat balance leave the recording alone. Inputs must share a sample rate. A lost feed or disk error can end the take early. Artery doesn't capture a microphone, install an audio driver or create a virtual streaming device.
 

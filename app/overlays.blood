@@ -32,23 +32,32 @@ priv fn planned_recording(c: u64, m: Model) needs { paint.Native } {
     let x = m.menu.x
     let y = m.menu.y
     let first = m.menu.first
-    let n = m.record_plan.len()
-    let end = std.num.min(n, first + 6)
-    let count = if n > 6 { "${first + 1}–$end of $n" } else { "$n" }
-    label(c, x + 21.0, y + 67.0, 231.0, "Stereo WAV · selected apps", 12.0, 0, SUB)
-    right(c, x + 324.0, y + 67.0, 80.0, count, 11.0, 3, SUB)
+    let n = m.record_choices.len()
+    let end = std.num.min(n, first + RECORD_ROWS)
+    let count = if n > RECORD_ROWS { "${first + 1}–$end of $n" } else { "Stereo WAV" }
+    label(c, x + 21.0, y + 67.0, 203.0, "${m.record_plan.len()} selected", 12.0, 0, SUB)
+    right(c, x + 324.0, y + 67.0, 110.0, count, 11.0, 3, SUB)
+    let hover = record_row(m, m.x, m.y)
     for i in first..end {
-        let cy = y + 96.0 + (i - first).to_f32() * 27.0
-        if index_of(m.sources, m.record_plan[i]) is .Some(j) {
+        let cy = y + 98.0 + (i - first).to_f32() * RECORD_ROW
+        let id = m.record_choices[i]
+        let checked = m.record_plan.contains(id)
+        let active = if hover is .Some(j) { j == i } else { i == m.menu.cursor }
+        if active { paint.rect(c, x + 13.0, cy - 15.0, 320.0, 30.0, 6.0, 0x14ffffff) }
+        glyph(c, x + 30.0, cy, 17.0, if checked { "checkmark.square.fill" } else { "square" }, if checked { HOT } else { SUB })
+        if index_of(m.sources, id) is .Some(j) {
             let a = m.sources[j]
-            let ch = mixer.channel(m.mix, a.id)
-            source_icon(c, a, x + 21.0, cy - 9.0, 18.0)
-            label(c, x + 48.0, cy, 201.0, a.name, 13.0, 1, INK)
-            let status = if a.health != .Live { "Offline" } else if ch.muted { "Muted" } else { "${ch.send}%" }
+            let ch = mixer.channel(m.mix, id)
+            source_icon(c, a, x + 49.0, cy - 10.0, 20.0)
+            label(c, x + 78.0, cy, 170.0, a.name, 13.0, 1, if checked { INK } else { SUB })
+            let status = if !m.preview && a.health != .Live { "Offline" } else if ch.muted { "Muted" } else { "${ch.send}%" }
             right(c, x + 324.0, cy, 74.0, status, 11.5, 3, SUB)
+        } else {
+            label(c, x + 49.0, cy, 245.0, "App disconnected", 12.0, 0, SUB)
         }
     }
-    label(c, x + 21.0, y + m.menu.height - 85.0, 309.0, "Saved in Music/Artery. No microphone.", 12.0, 0, SUB)
+    let note = if m.preview { "Preview only · no audio will be saved." } else { "Saved in Music/Artery. No microphone." }
+    label(c, x + 21.0, y + m.menu.height - 85.0, 309.0, note, 12.0, 0, SUB)
 }
 
 priv fn draw_sheet(c: u64, m: Model) needs { paint.Native } {
@@ -58,14 +67,14 @@ priv fn draw_sheet(c: u64, m: Model) needs { paint.Native } {
     let title = match p.kind {
         .Trouble => "Check audio",
         .Send => "Recording level",
-        .Record => "Start recording?",
+        .Record => "Record apps",
         .Reset => "Reset ${mixer.scene(m.mix).name}?",
         _ => "Enable the mixer?",
     }
     let action = match p.kind {
         .Trouble => "Refresh",
         .Send => "Done",
-        .Record => "Start recording",
+        .Record => if m.preview { "Apply sends" } else { "Start recording" },
         .Reset => "Reset scene",
         _ => "Enable",
     }
@@ -122,6 +131,11 @@ priv fn draw_sheet(c: u64, m: Model) needs { paint.Native } {
     if p.kind != .Send {
         chip(c, x + 20.0, buttons, 146.0, 38.0, inside(m.x, m.y, x + 20.0, buttons, 146.0, 38.0), false)
         center(c, x + 93.0, buttons + 19.0, 125.0, "Cancel", 13.0, 1, INK)
+    }
+    if p.kind == .Record && m.record_plan.is_empty() {
+        chip(c, x + 183.0, buttons, 143.0, 38.0, false, false)
+        center(c, x + 254.5, buttons + 19.0, 134.0, action, 13.0, 1, SUB)
+        return
     }
     let hot = inside(m.x, m.y, x + 183.0, buttons, 143.0, 38.0)
     paint.gradient(c, x + 183.0, buttons, 143.0, 38.0, 9.0,

@@ -84,6 +84,7 @@ priv struct Model {
     record_peak: f32 = 0.0
     request_record: bool = false
     record_plan: Vec<str> = []
+    record_choices: Vec<str> = []
     reveal_recordings: bool = false
     dirty: bool = true
     changed: bool = false

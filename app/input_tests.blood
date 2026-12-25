@@ -258,3 +258,46 @@ test "a recovered or departed source cannot leave a stale warning tooltip" {
     hover(mut m, -1.0, -1.0)
     assert !m.hint_visible && m.hint_at == 0
 }
+
+test "the mixer can select recording sources from scratch, cancel, start and stop in either view" {
+    let m = demo()
+    m.preview = false
+    m.enabled = true
+    for a in mut m.sources {
+        a.health = .Live
+        mixer.set(mut m.mix, mixer.Channel { id: a.id.clone() })
+    }
+    click(mut m, 245.0, 634.0)
+    assert m.menu.kind == .Record && m.record_plan.is_empty() && m.record_choices.len() == 5
+    let start = m.menu.y + m.menu.height - 40.0
+    click(mut m, m.menu.x + 248.0, start)
+    assert !m.request_record && m.menu.kind == .Record
+    click(mut m, m.menu.x + 91.0, m.menu.y + 130.0)
+    assert m.record_plan.len() == 1 && m.record_plan[0] == "com.hnc.Discord"
+    click(mut m, m.menu.x + 81.0, start)
+    assert !m.request_record && !mixer.channel(m.mix, "com.hnc.Discord").record
+    click(mut m, 245.0, 634.0)
+    key_down(mut m, 125, 0)
+    key_down(mut m, 49, 0)
+    assert !m.request_record
+    click(mut m, m.menu.x + 248.0, start)
+    assert m.request_record && mixer.channel(m.mix, "com.hnc.Discord").record
+    assert !mixer.channel(m.mix, "game").record
+    m.recording = true
+    for view in [PANEL, PATCH] {
+        m.request_record = false
+        switch_view(mut m, view)
+        click(mut m, record_x(m) + 25.0, record_y(m))
+        assert m.request_record && m.menu.kind == .None
+    }
+}
+
+test "preview can edit sends but cannot request a recording" {
+    let m = demo()
+    switch_view(mut m, PATCH)
+    click(mut m, 407.0, 32.0)
+    assert m.menu.kind == .Record && m.record_plan.len() == 3
+    click(mut m, m.menu.x + 91.0, m.menu.y + 98.0)
+    click(mut m, m.menu.x + 242.0, m.menu.y + m.menu.height - 39.0)
+    assert !m.request_record && !m.recording && !mixer.channel(m.mix, "game").record
+}

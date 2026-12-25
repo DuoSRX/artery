@@ -65,17 +65,53 @@ priv fn request_enable(mut m: Model) {
 }
 
 priv fn ask_record(mut m: Model) {
-    if m.preview { notify(mut m, "Preview only · no files saved"); return }
     if m.recording { m.request_record = true; return }
-    if !m.enabled { notify(mut m, "Enable the mixer before recording"); return }
+    if !m.enabled && !m.preview { notify(mut m, "Enable the mixer before recording"); return }
     m.record_plan.clear()
+    m.record_choices.clear()
     for a in m.sources {
-        if a.health == .Live && mixer.channel(m.mix, a.id).record { m.record_plan.push(a.id.clone()) }
+        if !m.preview && a.health != .Live { continue }
+        m.record_choices.push(a.id.clone())
+        if mixer.channel(m.mix, a.id).record { m.record_plan.push(a.id.clone()) }
     }
-    if m.record_plan.len() == 0 { notify(mut m, "Connect a playing app to Recording first"); return }
+    if m.record_choices.is_empty() { notify(mut m, "Play audio in an app before recording"); return }
     popup(mut m, .Record, 0.0, 0.0)
-    m.menu.height = 204.0 + std.num.min(m.record_plan.len(), 6).to_f32() * 27.0
+    m.menu.height = 200.0 + std.num.min(m.record_choices.len(), RECORD_ROWS).to_f32() * RECORD_ROW
     m.menu.y = (height(m).to_f32() - m.menu.height) * 0.5
+}
+
+priv fn toggle_record_choice(mut m: Model, i: u64) {
+    if i >= m.record_choices.len() { return }
+    m.menu.cursor = i
+    let id = m.record_choices[i].clone()
+    if m.record_plan.contains(id) { m.record_plan.retain { item => item != id } }
+    else { m.record_plan.push(id) }
+    m.dirty = true
+}
+
+// The list is fixed when the sheet opens. Commit the chosen sends only
+// after confirmation, before the recorder drains any sample buffers.
+priv fn confirm_recording(mut m: Model) {
+    if m.record_plan.is_empty() { return }
+    m.menu = Popup {}
+    for id in m.record_plan {
+        if !(index_of(m.sources, id) is .Some(i) && (m.preview || m.sources[i].health == .Live)) {
+            notify(mut m, "Sources changed · review recording again")
+            return
+        }
+    }
+    for id in m.record_choices {
+        let ch = mixer.channel(m.mix, id)
+        let send = m.record_plan.contains(id)
+        if ch.record == send { continue }
+        ch.record = send
+        mixer.set(mut m.mix, move ch)
+        m.changed = true
+        m.rebuild = true
+    }
+    m.record_choices.clear()
+    if m.preview { notify(mut m, "Preview only · no audio saved") }
+    else { m.request_record = true }
 }
 
 priv fn chat_choice(mut m: Model, i: u64) {
@@ -172,6 +208,7 @@ priv fn menu_press(mut m: Model, x: f32, y: f32) {
     if kind == .Trouble || kind == .Reset || kind == .Access || kind == .Record || kind == .Send {
         let dx = x - m.menu.x
         let dy = y - m.menu.y
+        if record_row(m, x, y) is .Some(row) { toggle_record_choice(mut m, row); return }
         if kind == .Send && inside(dx, dy, 14.0, 100.0, 318.0, 44.0) {
             m.drag = .Send
             let ch = current(m)
@@ -197,7 +234,7 @@ priv fn menu_press(mut m: Model, x: f32, y: f32) {
                 notify(mut m, "Scene reset to system playback")
             }
             if kind == .Access { toggle_enabled(mut m) }
-            if kind == .Record { m.request_record = true }
+            if kind == .Record { confirm_recording(mut m); return }
         }
         m.menu = Popup {}
     } else if menu_index(m, x, y) is .Some(i) { choose(mut m, i) }
@@ -206,8 +243,10 @@ priv fn menu_press(mut m: Model, x: f32, y: f32) {
 
 priv fn menu_step(mut m: Model, down: bool) {
     if m.menu.kind == .Record {
-        if down && m.menu.first + 6 < m.record_plan.len() { m.menu.first += 1 }
-        if !down && m.menu.first > 0 { m.menu.first -= 1 }
+        if down && m.menu.cursor + 1 < m.record_choices.len() { m.menu.cursor += 1 }
+        if !down && m.menu.cursor > 0 { m.menu.cursor -= 1 }
+        if m.menu.cursor < m.menu.first { m.menu.first = m.menu.cursor }
+        if m.menu.cursor >= m.menu.first + RECORD_ROWS { m.menu.first = m.menu.cursor + 1 - RECORD_ROWS }
         m.dirty = true
         return
     }

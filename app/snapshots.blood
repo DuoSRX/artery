@@ -29,6 +29,8 @@ priv fn snapshot(kind: str, path: str) -> bool needs { paint.Native, catalog.Nat
     let s = create_surface(m.view_id == PATCH)
     if s.canvas == 0 { return false }
     defer paint.destroy(s.canvas)
+    if kind == "record" { ask_record(mut m) }
+    if kind == "recording" { m.recording = true; m.now = 376000 }
     if kind == "access" { popup(mut m, .Access, 0.0, 0.0) }
     if kind == "options" { popup(mut m, .Options, 136.0, 410.0) }
     draw(mut s, m, 2.75)

@@ -125,9 +125,8 @@ priv fn press_panel(mut m: Model, x: f32, y: f32) {
         return
     }
     if y >= 610.0 {
-        if m.recording && x >= 211.0 && x < 295.0 { ask_record(mut m); return }
         if x >= 347.0 { popup(mut m, .Options, 136.0, 415.0) }
-        else if x < 296.0 { switch_view(mut m, PATCH) }
+        else if x < 193.0 { switch_view(mut m, PATCH) }
     }
 }
 
@@ -135,7 +134,6 @@ priv fn press_patch(mut m: Model, x: f32, y: f32) {
     if y <= 64.0 {
         if x >= 611.0 { switch_view(mut m, PANEL) }
         else if x >= 487.0 { popup(mut m, .Scenes, 454.0, 54.0) }
-        else if x >= 363.0 { ask_record(mut m) }
         return
     }
     if y < 106.0 {
@@ -176,6 +174,7 @@ priv fn press(mut m: Model, x: f32, y: f32) {
         popup(mut m, .Trouble, 0.0, 0.0)
         return
     }
+    if on_record(m, x, y) { ask_record(mut m); return }
     if on_state(m, x, y) { request_enable(mut m); return }
     if on_pin(m, x, y) { toggle_pin(mut m); return }
     if m.view_id == PANEL { press_panel(mut m, x, y) }
@@ -226,6 +225,10 @@ priv fn key_down(mut m: Model, key: u32, mods: u32) {
     }
     if m.menu.kind != .None {
         if key == 125 || key == 126 { menu_step(mut m, key == 125) }
+        if m.menu.kind == .Record && (key == 36 || key == 49) {
+            toggle_record_choice(mut m, m.menu.cursor)
+            return
+        }
         if key == 36 {
             if m.menu.kind == .Send { m.menu = Popup {} }
             else if option_count(m, m.menu.kind) > 0 { choose(mut m, m.menu.cursor) }

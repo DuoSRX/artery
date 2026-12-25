@@ -42,7 +42,8 @@ priv fn add_sources(mut m: Model, apps: [catalog.App], playing: bool) {
                 m.sources[i].peak = 0.0
                 m.sources[i].health = .Idle
                 m.sources[i].error = ""
-                if !m.recording && (m.menu.kind == .Record || m.request_record) && m.record_plan.contains(a.id) {
+                if !m.recording && ((m.menu.kind == .Record && m.record_choices.contains(a.id)) || (m.request_record && m.record_plan.contains(a.id))) {
+                    m.record_choices.clear()
                     m.record_plan.clear()
                     m.request_record = false
                     m.menu = Popup {}

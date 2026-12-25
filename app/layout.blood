@@ -34,6 +34,23 @@ priv fn fraction(x: f32, left: f32, right: f32) -> u32 {
     std.f32.round(std.f32.clamp((x - left) / (right - left), 0.0, 1.0) * 100.0).to_u32()
 }
 
+priv const RECORD_ROW: f32 = 32.0
+priv const RECORD_ROWS: u64 = 6
+
+priv fn record_x(m: Model) -> f32 { if m.view_id == PATCH { 367.0 } else { 198.0 } }
+priv fn record_y(m: Model) -> f32 { if m.view_id == PATCH { 32.0 } else { 634.0 } }
+priv fn record_width(m: Model) -> f32 { if m.view_id == PATCH { 116.0 } else { 97.0 } }
+
+priv fn on_record(m: Model, x: f32, y: f32) -> bool {
+    inside(x, y, record_x(m) - 2.0, record_y(m) - 17.0, record_width(m) + 4.0, 34.0)
+}
+
+priv fn record_row(m: Model, x: f32, y: f32) -> Option<u64> {
+    if m.menu.kind != .Record || !inside(x, y, m.menu.x + 13.0, m.menu.y + 82.0, 320.0, RECORD_ROW * RECORD_ROWS.to_f32()) { return .None }
+    let i = m.menu.first + ((y - m.menu.y - 82.0) / RECORD_ROW).to_u64()
+    if i < m.record_choices.len() { .Some(i) } else { .None }
+}
+
 priv fn state_x(m: Model) -> f32 { if m.view_id == PATCH { 249.0 } else { 151.0 } }
 
 priv fn on_state(m: Model, x: f32, y: f32) -> bool {
