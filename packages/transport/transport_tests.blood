@@ -611,3 +611,44 @@ test "the aggregate description names one output, one tap and nothing shared" {
         assert Lab.value(look_up(Lab.item(outputs, 0), "drift")) == 0
     }
 }
+
+// Exercise the real callback entry point with deterministic samples, without
+// asking a shared device to change its clock or hardware buffer size.
+priv fn check_period(rate: u32, period: u32) needs { std.Unsafe, Memory, Lab } {
+    let ramp = rate / 100
+    let rig = new_rig(Config { rate, ramp_frames: ramp, fall_frames: rate / 5, right: 1 }, 1.0)
+    defer free_rig(rig)
+    plug_in(rig, period)
+    feed(rig, period.to_u64(), 0.75, -0.25)
+    let n = period.to_u64()
+    let length = ramp.to_u64()
+    let blocks = (length + n - 1) / n + 1
+    let raw = Vec.filled<f32>(n * 2, 0.0)
+    for gain in [1.0f32, 0.0f32] {
+        Memory.store32(rig.session + TARGET, std.f32.to_bits(gain), RELAXED)
+        for j in 0..blocks {
+            cycle(rig)
+            assert drain(rig.session, mut raw) == n
+            for i in 0..n {
+                let frame = j * n + i + 1
+                let fraction = std.num.min(frame, length).to_f32() / length.to_f32()
+                let expected = if gain == 1.0 { fraction } else { 1.0 - fraction }
+                assert near(peek_f32(rig.samples_out, i * 2), 0.75 * expected)
+                assert near(peek_f32(rig.samples_out, i * 2 + 1), -0.25 * expected)
+                assert holds(raw[i * 2] == 0.75 && raw[i * 2 + 1] == -0.25)
+            }
+        }
+    }
+    assert counter(rig.session, DROPPED) == 0 && counter(rig.session, FAULTS) == 0
+}
+
+test "ten millisecond ramps and independent stereo sends survive common clock and buffer combinations" {
+    provide { std.Unsafe, Memory, CoreAudio, Lab } {
+        assert !CoreAudio.callback().is_null()
+        for rate in [44100u32, 48000u32, 96000u32] {
+            for period in [64u32, 128u32, 256u32, 512u32] {
+                check_period(rate, period)
+            }
+        }
+    }
+}

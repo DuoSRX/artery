@@ -53,6 +53,10 @@ The tests use offline sample buffers, synthetic input, temporary files and fake 
 
 `make verify-source` starts [a silent helper](../tools/silence/) with a private pipe. `make verify-tap` additionally runs [the tap diagnostic](../app/diagnostic.blood) inside the signed app bundle. Quit any running copy first. The probe checks its own child's Core Audio object, never accepts a caller-supplied PID and has no fallback to other apps. It measures callback progress, ring delivery, faults, dropped frames, visibility in the output list and overlap during replacement. It reports whether an in-place update was accepted.
 
+`make verify-sustained` extends the same diagnostic for 60 seconds with the successor at zero gain. It renders an animated demo patchbay offscreen, verifies the child identity each second, checks every sample for silence and reports the count of audio frames and callbacks. It fails on any ring overflow, callback fault, unexpected input, long stall or a frame count more than 1% from the nominal clock. This measures delivery across the run. Round-trip latency and the delay of individual callbacks require separate measurements.
+
+The offline callback tests feed stereo samples directly to the same Blood function at 44.1, 48 and 96 kHz with 64, 128, 256 and 512 frames per block. They check both channels throughout a 10 ms fade in each direction and confirm the raw send is unchanged.
+
 ### Remaining listening checks
 
 These require an intentional live session. The silent diagnostic cannot establish any of them.

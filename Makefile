@@ -4,7 +4,7 @@ APP := dist/Artery.app
 BIN := $(APP)/Contents/MacOS
 SOURCES := $(shell find app packages tools -name '*.blood') workspace.blood package.lock
 
-.PHONY: all build run demo test check clean verify-source verify-tap devices shots showcase smoke
+.PHONY: all build package run demo test check clean verify-source verify-tap verify-sustained devices shots showcase smoke
 all: build
 build: $(APP)/Contents/_CodeSignature/CodeResources
 
@@ -36,6 +36,10 @@ $(APP)/Contents/_CodeSignature/CodeResources: .build/Artery .build/ArteryProbe .
 	codesign --force --sign "$(SIGN_IDENTITY)" --identifier com.duosrx.artery.probe $(BIN)/ArteryProbe
 	codesign --force --sign "$(SIGN_IDENTITY)" $(APP)
 	codesign --verify --strict --deep $(APP)
+
+package: build
+	codesign --verify --deep --strict $(APP)
+	ditto -c -k --keepParent $(APP) dist/Artery-macOS-arm64.zip
 
 run: build
 	open $(APP)
@@ -80,11 +84,11 @@ verify-source: build
 	$(BIN)/Artery --verify-source
 
 # Explicitly opt in. This can cause the macOS audio-capture permission prompt.
-verify-tap: build
+verify-tap verify-sustained: build
 	: > .build/tap-check.log
-	open -n -g -W --stderr "$(CURDIR)/.build/tap-check.log" "$(CURDIR)/$(APP)" --args --verify-tap
+	open -n -g -W --stderr "$(CURDIR)/.build/tap-check.log" "$(CURDIR)/$(APP)" --args --verify-tap $(if $(filter verify-sustained,$@),--soak)
 	cat .build/tap-check.log
 	grep -q "^Artery diagnostic passed$$" .build/tap-check.log
 
 clean:
-	rm -rf .build dist/Artery.app dist/Artery-demo.mp4
+	rm -rf .build dist/Artery.app dist/Artery-demo.mp4 dist/Artery-macOS-arm64.zip

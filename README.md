@@ -50,7 +50,8 @@ Local builds use an ad hoc signature and aren't notarized. macOS can ask for acc
 ## Development
 
 ```sh
-make build          # Package and verify the signed app
+make build          # Build and verify the signed app
+make package        # Create dist/Artery-macOS-arm64.zip
 make test           # Check the workspace and run release tests
 make smoke          # Exercise both views and the worker offscreen
 make shots          # Render sample PNGs into .build/shots
@@ -58,6 +59,7 @@ make showcase       # Encode a silent demo in dist/ with FFmpeg
 make devices        # Print the local app and device inventory, without taps
 make verify-source  # Start and identify a dedicated silent playback helper
 make verify-tap     # Opt-in Core Audio test. May trigger the permission prompt
+make verify-sustained  # Same test plus one minute under rendering load
 ```
 
 The tap diagnostic targets only its own silent helper. It checks callbacks, routing setup and a live handoff. Silence can't demonstrate capture permission, audible gain, latency or click-free playback. See [how Artery works and what remains to test](docs/architecture.md).

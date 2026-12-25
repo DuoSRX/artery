@@ -14,7 +14,8 @@ priv fn test_object(mut child: std.sys.PipeChild) -> Option<u32>
     .None
 }
 
-priv fn verify_source(tap: bool) -> bool needs { std.sys.Stdio, std.sys.Process, std.sys.Clock, catalog.Native, transport.Engine } {
+priv fn verify_source(tap: bool, soak: bool) -> bool
+        needs { std.sys.Stdio, std.sys.Process, std.sys.Clock, catalog.Native, transport.Engine, paint.Native } {
     let exe = std.sys.Process.self_path() ?? ""
     let dir = std.path.parent(exe) ?? ""
     if dir == "" { return false }
@@ -28,7 +29,7 @@ priv fn verify_source(tap: bool) -> bool needs { std.sys.Stdio, std.sys.Process,
     let ready = test_object(mut child)
     let ok = if ready is .Some(id) {
         std.sys.Stdio.eprintln("Isolated silent playback client ready · Core Audio object $id")
-        !tap || verify_tap(child.pid(), id)
+        !tap || verify_tap(child.pid(), id, soak)
     } else {
         std.sys.Stdio.eprintln("Could not identify the silent playback client. No tap opened.")
         false

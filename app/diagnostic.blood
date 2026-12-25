@@ -1,7 +1,7 @@
 namespace artery
 
-priv fn exercise_tap(process: u32, uid: str, meters: bool) -> bool
-        needs { std.sys.Clock, std.sys.Stdio, transport.Engine, catalog.Native } {
+priv fn exercise_tap(pid: u32, process: u32, uid: str, meters: bool, soak: bool) -> bool
+        needs { std.sys.Clock, std.sys.Stdio, transport.Engine, catalog.Native, paint.Native } {
     let mode = if meters { "meter" } else { "playback" }
     let opened = transport.start([process], uid, 1.0, meters)
     if opened.handle == 0 {
@@ -58,20 +58,78 @@ priv fn exercise_tap(process: u32, uid: str, meters: bool) -> bool
     std.sys.Clock.sleep(std.time.millis(250))
     let after = transport.calls(successor)
     std.sys.Stdio.eprintln("Replacement · $during callbacks during overlap · ${after - during} after handoff")
-    after > during && transport.faults(successor) == 0 && transport.input_peak(successor) < 0.000001
+    if after <= during || transport.faults(successor) != 0 || transport.input_peak(successor) >= 0.000001 { return false }
+    !soak || stress_silent(pid, process, successor)
 }
 
-priv fn verify_tap(pid: u32, process: u32) -> bool
-        needs { std.sys.Clock, std.sys.Stdio, transport.Engine, catalog.Native } {
+priv fn verify_tap(pid: u32, process: u32, soak: bool) -> bool
+        needs { std.sys.Clock, std.sys.Stdio, transport.Engine, catalog.Native, paint.Native } {
     for dev in catalog.outputs() {
         if dev.is_default && dev.uid != "" {
             if (catalog.playback_object(pid) ?? 0) != process { return false }
-            if !exercise_tap(process, dev.uid, true) { return false }
+            if !exercise_tap(pid, process, dev.uid, true, false) { return false }
             if (catalog.playback_object(pid) ?? 0) != process { return false }
-            if !exercise_tap(process, dev.uid, false) { return false }
+            if !exercise_tap(pid, process, dev.uid, false, soak) { return false }
             return (catalog.playback_object(pid) ?? 0) == process
         }
     }
     std.sys.Stdio.eprintln("No default output is available for the silent test.")
     false
+}
+
+// The real tap stays at zero gain and its source submits only zeros. Render
+// a synthetic board independently, using neither live data nor user settings.
+priv fn stress_silent(pid: u32, process: u32, h: u64) -> bool
+        needs { std.sys.Clock, std.sys.Stdio, transport.Engine, catalog.Native, paint.Native } {
+    let s = create_surface(true)
+    defer paint.destroy(s.canvas)
+    if s.canvas == 0 { return false }
+    let m = demo()
+    switch_view(mut m, PATCH)
+    let samples = Vec.filled<f32>(32768, 0.0)
+    let rate = transport.sample_rate(h).to_u64()
+    let frames: u64 = 0
+    let draws: u64 = 0
+    let max_batch: u64 = 0
+    transport.discard(h)
+    let initial = transport.calls(h)
+    let start = millis()
+    let check_pid = start
+    let last_data = start
+    let now = start
+    while now - start < 60000 {
+        if now >= check_pid {
+            if (catalog.playback_object(pid) ?? 0) != process { return false }
+            check_pid = now + 1000
+        }
+        let seconds = (now - start).to_f32() / 1000.0
+        m.now = now
+        preview_peaks(mut m, seconds)
+        draw(mut s, m, seconds)
+        draws += 1
+        let wait_until = now + 33
+        let done = millis()
+        if done < wait_until { std.sys.Clock.sleep(std.time.millis((wait_until - done).to_i64())) }
+        now = millis()
+        let n = transport.read(h, mut samples)
+        if n > 0 { last_data = now }
+        if now - last_data > 1000 || transport.faults(h) != 0 || transport.dropped(h) != 0 { return false }
+        for sample in samples[..n * 2] {
+            if sample != 0.0 {
+                std.sys.Stdio.eprintln("Unexpected signal in the silent diagnostic. Aborting.")
+                return false
+            }
+        }
+        max_batch = std.num.max(max_batch, n)
+        frames += n
+    }
+    let elapsed = now - start
+    let calls = transport.calls(h) - initial
+    if calls == 0 || rate == 0 { return false }
+    let expected = rate * elapsed / 1000
+    let error = std.num.max(expected, frames) - std.num.min(expected, frames)
+    std.sys.Stdio.eprintln("Sustained · $elapsed ms · $draws offscreen frames · $frames audio frames · $calls callbacks")
+    std.sys.Stdio.eprintln("Sustained · $rate Hz · ${frames / calls} frames/callback (mean) · largest read $max_batch frames")
+    std.sys.Stdio.eprintln("Sustained · ${transport.faults(h)} faults · ${transport.dropped(h)} dropped · all samples silent")
+    error < expected / 100 && draws >= 1200
 }
