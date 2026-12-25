@@ -15,7 +15,7 @@ Turn one dial to hear your friends over the game. Turn it the other way for the 
 
 Apple silicon · macOS 15 or later · Xcode Command Line Tools · [Blood](https://blood-lang.org/) 0.0.19
 
-Run `make demo` for an interactive tour. Try dragging the dial, press **Tab** to open the patchbay, then pull a cable from an app to a device. Preview uses sample apps and leaves audio, settings and global shortcuts alone.
+Run `make demo` for an interactive tour. Try dragging the dial, press **Tab** to open the patchbay, then pull a cable from an app to a device. Press **?** for keyboard controls. Preview uses sample apps and leaves audio, settings and global shortcuts alone.
 
 Quit Preview with **⌘Q**. Run `make run` for the real menu bar app. It starts **Bypassed**. Click the slashed drop, then **Bypassed → Enable** when you want to let Artery mix app audio. macOS may ask for system audio recording access.
 

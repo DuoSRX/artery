@@ -75,6 +75,8 @@ The vials on apps show listening peaks. The **Recording** vial shows the stronge
 
 ## Keyboard
 
+Press **?** in either view for a quick reference. The same **?** button appears at the top of Settings. These keys work while Artery has focus.
+
 Open the gear in either view or press **⌘,**. **General** includes pins, tooltips and reduced motion. **Audio** sets the fader step to 1%, 2%, 5% or 10%. Scroll over a fader to change it, or over the names to move through a list.
 
 | In the active window | Action |
@@ -85,16 +87,19 @@ Open the gear in either view or press **⌘,**. **General** includes pins, toolt
 | **Return** | Choose the selected app’s output |
 | **I** | Open the selected app’s options. In Recording level, use **←** or **→** to adjust the send. |
 | **O** | Open Output volumes. Use **↑** and **↓** to select, **←** and **→** to adjust, and **M** to mute. |
+| **C** | Choose the chat app |
 | **←** / **→** / **0** | Favor chat, favor other apps or center |
 | **Tab** | Switch views or switch Settings tabs |
+| **⌘R** | Review apps to record or stop the current take |
 | **Space** or **Return** in Record | Toggle the highlighted source |
+| **⌘Return** in Record | Confirm the selection once all chosen sources are ready |
 | **Esc** | Cancel the current sheet or close the view |
 
 **Settings → Shortcuts** can register ten actions while another app has focus. Choose a preset or click a binding and press a key with Control, Option or Command. Escape cancels and Delete clears it. Key labels use US physical positions. Enable **Global shortcuts** when ready. The optional volume overlay shows changes while the mixer is hidden. If a combination is taken, Artery tries to restore your previous bindings.
 
 <p>
+  <img src="key-guide.webp" alt="Keyboard controls for the active mixer and patchbay" width="325">
   <img src="keys.webp" alt="Global shortcuts editor showing the J, K and L preset" width="325">
-  <img src="warning.webp" alt="A No signal tooltip on Discord explains how to check audio access" width="325">
 </p>
 
 ## When Artery listens
@@ -102,6 +107,11 @@ Open the gear in either view or press **⌘,**. **General** includes pins, toolt
 Every launch starts bypassed. Enabling Artery allows it to open a Core Audio tap for an app, even while the mixer is hidden. The [macOS privacy indicator](https://support.apple.com/en-ca/guide/mac-help/mchl50f94f8f/27/mac/27) can appear during live mixing. The WAV writer starts only after your confirmation.
 
 **Settings → Audio → Process on demand** lets unchanged apps play through macOS. **Direct** means there’s no active Artery tap or live meter for that app. This works when the app follows the system output at 100%, with neutral listening gain and no active recording request. An explicit route, a change in gain, mute or selection for a recording can open a tap. A saved send alone does not. The first adjustment can take longer in this mode. Leave it off for continuous meters while apps play.
+
+<p>
+  <img src="access.webp" alt="Before enabling the mixer, Artery explains when macOS shows the privacy indicator" width="325">
+  <img src="warning.webp" alt="A No signal tooltip on Discord explains how to check audio access" width="325">
+</p>
 
 ### If a vial stays empty
 
