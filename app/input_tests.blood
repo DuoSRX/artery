@@ -151,10 +151,10 @@ test "a global shortcut preset is opt-in and the overlay can be toggled separate
     let m = demo()
     assert m.mix.prefs.shortcuts == 0
     popup(mut m, .Keys, 10.0, 10.0)
-    setting_action(mut m, 1, 1)
+    setting_action(mut m, 0, 1)
     assert m.mix.prefs.shortcuts == 1 && m.mix.prefs.shortcut_overlay
     popup(mut m, .Keys, 10.0, 10.0)
-    setting_action(mut m, 4, 1)
+    setting_action(mut m, 1, 1)
     assert m.mix.prefs.shortcuts == 1 && !m.mix.prefs.shortcut_overlay
     switch_view(mut m, 0)
     handle(mut m, desk.Event { kind: desk.BALANCE_LEFT })
@@ -450,4 +450,87 @@ test "both gears and Command comma open the same settings and volume step" {
     assert saved.prefs.volume_step == 10
     m.mix.prefs.volume_step = 0
     assert !mixer.valid(m.mix.prefs)
+}
+
+test "the shortcut editor guards against bare keys, duplicates and reserved commands, and Escape cancels" {
+    let m = demo()
+    assert desk.HOTKEY_COUNT == mixer.ACTIONS
+    popup(mut m, .Keys, 0.0, 0.0)
+    let x = m.menu.x + 235.0
+    let y = m.menu.y + settings_y(.Keys, 5)
+    click(mut m, x, y)
+    assert m.menu.listening is .Some(i) && i == 3
+    handle(mut m, desk.Event { kind: desk.CANCEL_EDIT })
+    assert m.menu.listening.is_none() && m.menu.kind == .Keys
+    click(mut m, x, y)
+    key_down(mut m, 27, 0)
+    assert m.menu.listening.is_some() && m.key_problem != "" && current(m).level == 60
+    key_down(mut m, 12, 0x100000)
+    assert !m.quit && m.key_problem.contains("Reserved")
+    key_down(mut m, 38, 0x1c0000)
+    assert m.key_problem.contains("Favor chat")
+    key_down(mut m, 53, 0)
+    assert m.menu.listening.is_none() && m.menu.kind == .Keys && m.mix.prefs.shortcuts == 0
+    click(mut m, x, y)
+    key_down(mut m, 0, 0x0e0000)
+    assert m.menu.listening.is_none() && m.mix.prefs.shortcuts == 0 && m.mix.prefs.bindings[3] == 0x1a00
+    assert key_title(m.mix.prefs.bindings[3]) == "⌃⌥⇧A"
+    click(mut m, m.menu.x + 312.0, m.menu.y + 118.0)
+    assert m.mix.prefs.shortcuts == mixer.CUSTOM && m.keys_dirty
+    click(mut m, m.menu.x + 239.0, m.menu.y + 182.0)
+    assert m.mix.prefs.bindings[0] == 0x197b && m.mix.prefs.bindings[3] == 0x1a00
+    click(mut m, x, y)
+    key_down(mut m, 51, 0)
+    assert m.mix.prefs.bindings[3] == 0
+    click(mut m, x, y)
+    key_down(mut m, 98, 0x100000)
+    assert key_title(m.mix.prefs.bindings[3]) == "⌘F7"
+    let .Some(saved) = mixer.decode(std.json.encode(m.mix.prefs)) else { assert false; return }
+    assert mixer.keymap(saved.prefs)[3] == 0x162
+    click(mut m, m.menu.x + 322.0, y)
+    assert m.mix.prefs.bindings[3] == 0
+    shortcut_action(mut m, 0)
+    assert m.mix.prefs.shortcuts == 0 && m.mix.prefs.bindings[0] == 0x197b
+    shortcut_action(mut m, 0)
+    assert m.mix.prefs.shortcuts == mixer.CUSTOM && mixer.keymap(m.mix.prefs)[0] == 0x197b
+}
+
+test "conflicts retain the working bindings, and a failed rollback switches them off" {
+    let m = demo()
+    popup(mut m, .Keys, 0.0, 0.0)
+    let old = mixer.preset_keys(1)
+    m.mix.prefs.shortcuts = 3
+    conflict(mut m, old, 2, true)
+    assert m.mix.prefs.shortcuts == mixer.CUSTOM && m.mix.prefs.bindings[0] == 0x1926
+    assert m.key_problem.contains("Center balance")
+    conflict(mut m, old, 1, false)
+    assert m.mix.prefs.shortcuts == 0 && m.mix.prefs.bindings[2] == 0x1925
+    m.mix.prefs.bindings[4] = 0x197b
+    choose_preset(mut m, 2)
+    assert m.mix.prefs.bindings[0] == 0x1926 && m.key_problem.contains("Master volume down")
+}
+
+test "volume hotkeys respect bypass, selection and step and the mixer can be summoned while hidden" {
+    let m = demo()
+    m.preview = false
+    switch_view(mut m, 0)
+    handle(mut m, desk.Event { kind: desk.MASTER_DOWN })
+    assert mixer.scene(m.mix).master == 76 && m.view_id == 0
+    handle(mut m, desk.Event { kind: desk.TOGGLE_MIXER })
+    assert m.view_id == PANEL
+    handle(mut m, desk.Event { kind: desk.TOGGLE_MIXER })
+    assert m.view_id == 0
+    m.enabled = true
+    m.mix.prefs.volume_step = 2
+    handle(mut m, desk.Event { kind: desk.MASTER_DOWN })
+    assert mixer.scene(m.mix).master == 74 && m.view_id == 0
+    handle(mut m, desk.Event { kind: desk.MASTER_UP })
+    handle(mut m, desk.Event { kind: desk.MASTER_MUTE })
+    assert mixer.scene(m.mix).master == 76 && m.mix.quiet
+    handle(mut m, desk.Event { kind: desk.APP_UP })
+    assert current(m).level == 62
+    handle(mut m, desk.Event { kind: desk.APP_DOWN })
+    handle(mut m, desk.Event { kind: desk.APP_MUTE })
+    assert current(m).level == 60 && current(m).muted
+    assert mixer.channel(m.mix, "com.hnc.Discord").level == 80
 }

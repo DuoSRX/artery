@@ -5,6 +5,15 @@ namespace artery
 priv fn snapshot(kind: str, path: str) -> bool needs { paint.Native, catalog.Native } {
     if kind == "motion" { return preview_frames(path) }
     let m = demo()
+    if kind == "hud" || kind == "app-hud" {
+        let canvas = paint.create(324, 74, 2.0)
+        if canvas == 0 { return false }
+        defer paint.destroy(canvas)
+        m.enabled = true
+        m.mix.position = -40
+        draw_hud(canvas, m, if kind == "hud" { desk.BALANCE_LEFT } else { desk.APP_DOWN })
+        return paint.save_png(canvas, path)
+    }
     if kind == "inventory" {
         m = Model { mix: mixer.defaults() }
         refresh_catalog(mut m)
@@ -40,7 +49,11 @@ priv fn snapshot(kind: str, path: str) -> bool needs { paint.Native, catalog.Nat
     if kind == "access" { popup(mut m, .Access, 0.0, 0.0) }
     if kind == "options" { popup(mut m, .Options, 0.0, 0.0) }
     if kind == "audio" { popup(mut m, .Playback, 0.0, 0.0) }
-    if kind == "keys" { popup(mut m, .Keys, 0.0, 0.0) }
+    if kind == "keys" || kind == "edit-key" {
+        popup(mut m, .Keys, 0.0, 0.0)
+        shortcut_action(mut m, 0)
+        if kind == "edit-key" { m.menu.cursor = 5; shortcut_action(mut m, 5) }
+    }
     draw(mut s, m, 2.75)
     paint.replace_pixels(s.canvas, s.frame)
     paint.save_png(s.canvas, path)

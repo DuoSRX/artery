@@ -106,13 +106,14 @@ priv const TINT: u64 = 14
 priv const RESHADOW: u64 = 15
 priv const MONITOR: u64 = 16
 priv const HANDLER: u64 = 17
-priv const KEYS: u64 = 18 // three hot key refs
+priv const CAPTURE_KEY: u64 = 18 // local shortcut editor, never a system keyboard tap
 priv const HEAD: u64 = 21
 priv const TAIL: u64 = 22
 priv const BLOCK: u64 = 24 // an Objective-C block literal and its descriptor, 7 words
 priv const ANCHOR_UNTIL: u64 = 31 // first layout may precede the menu bar
 priv const PINS: u64 = 32
-priv const SLOTS: u64 = 33
+priv const KEYS: u64 = 33 // one Carbon reference per action, immediately before the ring
+priv const SLOTS: u64 = KEYS + HOTKEY_COUNT
 
 priv const RING: u64 = 64
 priv const EVENT_BYTES: u64 = 24

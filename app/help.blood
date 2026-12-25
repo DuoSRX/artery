@@ -21,7 +21,7 @@ priv fn hover(mut m: Model, x: f32, y: f32) {
     m.x = x
     m.y = y
     if x >= 0.0 && y >= 0.0 && m.drag == .None { m.hint_at = m.now + 480 }
-    if settings_page(m.menu.kind) && settings_row(m.menu, x, y) is .Some(k) { m.menu.cursor = k }
+    if settings_page(m.menu.kind) && m.menu.listening.is_none() && settings_row(m.menu, x, y) is .Some(k) { m.menu.cursor = k }
     if m.menu.kind != .None && menu_index(m, x, y) is .Some(i) { m.menu.cursor = i }
     m.dirty = true
 }

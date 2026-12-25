@@ -40,7 +40,7 @@ Enable **Settings → Audio → Process on demand** to let unchanged apps play d
 - **Keep on top.** Click the pin in the mixer footer or patchbay toolbar. Each window remembers its own setting. A pinned mixer stays open when you switch apps. Press Escape or click the menu bar drop to dismiss it.
 - **Scenes.** Gaming, Everyday, Focus and Studio remember separate mixes. Balance position, solo, master mute, recording and live sessions reset on launch. Scenes and preferences are stored in `~/Library/Application Support/Artery/mix.json`.
 - **Settings.** Use the gear in either view or **⌘,**. General manages the two pins, motion and tooltips. Audio sets the volume step to 1%, 2%, 5% or 10%. Use **Tab** to switch pages, arrow keys to select an action and **Escape** to close.
-- **Shortcuts.** Open **Settings → Shortcuts**. Global controls are off initially. Choose **⌃⌥⌘ J / K / L**, the left/up/right arrows, or 1/2/3 with the same modifiers. They favor chat, center the dial and favor everything else. A brief optional overlay shows the result while the mixer is hidden.
+- **Shortcuts.** Open **Settings → Shortcuts**. Click any of the ten actions and press a key with Control, Option or Command. Escape cancels and Delete clears. Turn on **Global shortcuts** to use them while gaming. The J/K/L, arrow and number presets assign ⌃⌥⌘ combinations for chat, center and other apps. You can also bind show/hide mixer, master or selected-app volume and mute. The optional overlay works while the mixer is hidden. Key labels use US physical positions.
 
 ## Record
 

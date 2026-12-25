@@ -22,20 +22,24 @@ priv fn draw_gear(c: u64, m: Model) needs { paint.Native } {
 }
 
 priv fn settings_count(kind: Menu) -> u64 {
-    if kind == .Options { 7 } else if kind == .Playback { 6 } else { 5 }
+    if kind == .Options { 7 } else if kind == .Playback { 6 } else { mixer.ACTIONS + 2 }
 }
 
 priv fn settings_y(kind: Menu, i: u64) -> f32 {
     if kind == .Playback && i == 0 { return 144.0 }
     if kind == .Playback { return 189.0 + i.to_f32() * 50.0 }
-    if kind == .Keys { return 168.0 + i.to_f32() * 52.0 }
+    if kind == .Keys {
+        if i < 2 { return 118.0 + i.to_f32() * 30.0 }
+        return 216.0 + (i - 2).to_f32() * 27.0
+    }
     139.0 + i.to_f32() * 53.0 + (if i >= 4 { 21.0 } else { 0.0 }) + (if i == 6 { 12.0 } else { 0.0 })
 }
 
 priv fn settings_row(p: Popup, x: f32, y: f32) -> Option<u64> {
     for i in 0..settings_count(p.kind) {
         let cy = p.y + settings_y(p.kind, i)
-        if inside(x, y, p.x + 12.0, cy - 25.0, PREF_W - 24.0, 50.0) { return .Some(i) }
+        let half: f32 = if p.kind == .Keys { 13.5 } else { 25.0 }
+        if inside(x, y, p.x + 12.0, cy - half, PREF_W - 24.0, half * 2.0) { return .Some(i) }
     }
     .None
 }
@@ -64,13 +68,7 @@ priv fn setting(m: Model, i: u64) -> Choice {
             _ => Choice { label: if m.enabled { "Bypass Artery" } else { "Enable mixer…" }, symbol: "power", note: if m.enabled { "Stop recording and release all taps." } else { "Allow per-app mixing." } },
         }
     }
-    match i {
-        1 => Choice { label: "⌃⌥⌘  J   K   L", checked: prefs.shortcuts == 1 },
-        2 => Choice { label: "⌃⌥⌘  ←   ↑   →", checked: prefs.shortcuts == 2 },
-        3 => Choice { label: "⌃⌥⌘  1   2   3", checked: prefs.shortcuts == 3 },
-        4 => Choice { label: "Show balance overlay", checked: prefs.shortcut_overlay },
-        _ => Choice { label: "Shortcuts off", checked: prefs.shortcuts == 0 },
-    }
+    Choice { label: "" }
 }
 
 priv fn setting_action(mut m: Model, i: u64, dir: i32) {
@@ -117,8 +115,8 @@ priv fn setting_action(mut m: Model, i: u64, dir: i32) {
         }
         return
     } else if kind == .Keys {
-        if i == 4 { m.mix.prefs.shortcut_overlay = !m.mix.prefs.shortcut_overlay }
-        else { m.mix.prefs.shortcuts = i.to_u32() }
+        shortcut_action(mut m, i)
+        return
     }
     m.changed = true
 }
@@ -138,6 +136,18 @@ priv fn settings_press(mut m: Model, x: f32, y: f32) {
     if inside(dx, dy, 18.0, 59.0, 324.0, 36.0) {
         popup(mut m, settings_tab(((dx - 18.0) / 108.0).to_u64()), 0.0, 0.0)
         return
+    }
+    if p.kind == .Keys {
+        m.menu.listening = .None
+        m.key_problem = ""
+        if inside(dx, dy, 142.0, 166.0, 201.0, 32.0) {
+            choose_preset(mut m, ((dx - 142.0) / 67.0).to_u32() + 1)
+            return
+        }
+        if dx > 306.0 && settings_row(p, x, y) is .Some(idx) && idx >= 2 {
+            capture_binding(mut m, idx - 2, 51, 0)
+            return
+        }
     }
     if p.kind == .Playback && inside(dx, dy, 20.0, 175.0, 320.0, 35.0) {
         m.mix.prefs.volume_step = STEP_SIZES[((dx - 20.0) / 80.0).to_u64()]
@@ -196,7 +206,8 @@ priv fn draw_settings(c: u64, m: Model) needs { paint.Native } {
         let tip = if m.mix.prefs.on_demand { "Audio can play while a new tap starts." } else { "Only Record saves audio to disk." }
         label(c, x + 43.0, y + 500.0, 298.0, tip, 12.0, 0, SUB)
     } else if p.kind == .Keys {
-        label(c, x + 23.0, y + 127.0, 307.0, "GLOBAL BALANCE SHORTCUTS", 11.0, 3, SUB)
+        draw_shortcuts(c, m)
+        return
     } else {
         for sep in [329.0f32, 458.0] { paint.line(c, x + 21.0, y + sep, x + 339.0, y + sep, 0.8, DIM) }
     }
@@ -210,9 +221,7 @@ priv fn draw_settings(c: u64, m: Model) needs { paint.Native } {
         if item.symbol != "" { glyph(c, x + 34.0, cy, 18.0, item.symbol, if item.destructive { HOT } else { SUB }) }
         label(c, x + 56.0, text_y, 234.0, item.label, 13.0, 1, tint)
         if item.note != "" { label(c, x + 56.0, cy + 10.0, 246.0, item.note, 11.5, 0, SUB) }
-        if (p.kind == .Options && i < 4) || (p.kind == .Playback && i == 1) || (p.kind == .Keys && i == 4) { draw_toggle(c, x + 318.0, cy, item.checked) }
-        else if p.kind == .Keys {
-            if item.checked { glyph(c, x + 318.0, cy, 15.0, "checkmark", HOT) }
-        } else if p.kind != .Playback || i != 0 { glyph(c, x + 319.0, cy, 13.5, "chevron.right", SUB) }
+        if (p.kind == .Options && i < 4) || (p.kind == .Playback && i == 1) { draw_toggle(c, x + 318.0, cy, item.checked) }
+        else if p.kind != .Playback || i != 0 { glyph(c, x + 319.0, cy, 13.5, "chevron.right", SUB) }
     }
 }

@@ -52,6 +52,7 @@ priv struct Popup {
     height: f32 = 0.0
     first: u64 = 0
     cursor: u64 = 0
+    listening: Option<u64> = .None
 }
 
 priv struct Model {
@@ -89,6 +90,8 @@ priv struct Model {
     reveal_recordings: bool = false
     dirty: bool = true
     changed: bool = false
+    keys_dirty: bool = true
+    key_problem: str = ""
     rebuild: bool = false
     retry: bool = false
     quit: bool = false

@@ -161,7 +161,7 @@ priv fn make_item(host: u64, target: u64) needs { Native } {
 }
 
 priv fn remove_keys(host: u64) needs { Native } {
-    for i in 0..3u64 {
+    for i in 0..HOTKEY_COUNT {
         let key = get(host, KEYS + i)
         if key != 0 { let _ = Native.key_remove(key); set(host, KEYS + i, 0) }
     }
@@ -169,32 +169,37 @@ priv fn remove_keys(host: u64) needs { Native } {
     if old != 0 { let _ = Native.handler_remove(old); set(host, HANDLER, 0) }
 }
 
-/// Global shortcuts are opt-in. Never leave a partial registration on conflict.
-/// The modifier set is Control-Option-Command, and key positions are physical.
-pub fn shortcuts(host: u64, preset: u32) -> bool needs { Native } {
-    if host == 0 || Native.on_main() == 0 { return false }
+/// Use the focused Artery window's key-down events for shortcut editing.
+/// Editing never requests access to the user's keyboard in other apps.
+pub fn edit_key(host: u64, editing: bool) needs { Native } {
+    if host == 0 || Native.on_main() == 0 { return }
+    set(host, CAPTURE_KEY, if editing { 1 } else { 0 })
+}
+
+/// Returns 0 on success, 1-based index on conflict and count + 1 on a
+/// handler error. No portion of a failed registration is left installed.
+pub fn register_keys(host: u64, keys: [u32]) -> u64 needs { Native } {
+    let failed = HOTKEY_COUNT + 1
+    if host == 0 || Native.on_main() == 0 || keys.len() > HOTKEY_COUNT { return failed }
     remove_keys(host)
-    if preset == 0 { return true }
-    let codes: [u32; 3] = match preset {
-        1 => [38, 40, 37],    // J K L
-        2 => [123, 126, 124], // left up right
-        3 => [18, 19, 20],    // 1 2 3
-        _ => { return false },
-    }
+    if keys.is_empty() { return 0 }
     let target = Native.key_target()
     let spec: [u32; 2] = [0x6b657962, 5]
     let handler: [u64; 1] = [0]
-    if Native.handler_add(target, Native.imp_hotkey().raw(), 1, spec, host, mut handler) != 0 { return false }
+    if Native.handler_add(target, Native.imp_hotkey().raw(), 1, spec, host, mut handler) != 0 { return failed }
     set(host, HANDLER, handler[0])
-    for i in 0..3u64 {
+    for i in 0..keys.len() {
+        let packed = keys[i]
+        if packed == 0 { continue }
         let key: [u64; 1] = [0]
-        if Native.key_add(codes[i], 0x1900, 0x41727472 | (i << 32), target, 0, mut key) != 0 {
+        if (packed & 0x1900) == 0 || Native.key_add(packed & 255, packed & 0x1b00,
+                0x41727472 | (i << 32), target, 0, mut key) != 0 {
             remove_keys(host)
-            return false
+            return i + 1
         }
         set(host, KEYS + i, key[0])
     }
-    true
+    0
 }
 
 priv fn panel_pinned(host: u64) -> bool needs { Native } { get(host, PINS) & 1 != 0 }
@@ -357,6 +362,19 @@ priv fn hide(host: u64) needs { Native } {
 
 priv fn dispatch(host: u64, app: u64, event: u64) needs { Native } {
     let kind = call(event, c"type")
+    // AppKit would normally intercept Command-key equivalents before they
+    // reach keyDown:. Only intercept when the editor's own window is key.
+    if kind == 10 && get(host, CAPTURE_KEY) != 0 && get(host, SHOWN) != 0 {
+        let view = shown_view(host)
+        let window = call(view, c"window")
+        if window != 0 && Native.ask(window, sel(c"isKeyWindow")) && call(event, c"window") == window {
+            if !Native.ask(event, sel(c"isARepeat")) {
+                push(host, Event { kind: KEY, key: Native.code(event, sel(c"keyCode")).to_u32(),
+                                  mods: (call(event, c"modifierFlags") & 0xffff_ffff).to_u32() })
+            }
+            return
+        }
+    }
     // Take a press on the icon here: the button would hold `poll` until the mouse came up.
     // Command-drag still goes through, to move the icon.
     if (kind == 1 || kind == 3) && (call(event, c"modifierFlags") & 0x100000) == 0 {

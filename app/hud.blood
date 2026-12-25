@@ -1,9 +1,29 @@
 namespace artery
 
-priv fn draw_hud(c: u64, m: Model) needs { paint.Native } {
+priv fn draw_hud(c: u64, m: Model, kind: u32) needs { paint.Native } {
     paint.gradient(c, 0.0, 0.0, 324.0, 74.0, 0.0, 0xff331d20, 0xff181213)
     paint.stroke(c, 0.0, 0.0, 324.0, 74.0, 16.0, 0.85, 0x54ffffff)
     let sc = mixer.scene(m.mix)
+    if kind >= desk.MASTER_DOWN {
+        let app = kind >= desk.APP_DOWN
+        let ch = current(m)
+        let title = if !app { "Master" } else if ch.id == "" { "No app selected" } else { m.sources[m.selected].name.clone() }
+        let muted = if app { ch.muted } else { m.mix.quiet }
+        let level = if app { ch.level } else { sc.master }
+        let disabled = !m.enabled || (app && (ch.bypassed || ch.id == ""))
+        let value = if !m.enabled { "Mixer bypassed" } else if disabled { "Direct" }
+            else if muted { "Muted" } else { "${level}%" }
+        label(c, 21.0, 23.0, 162.0, title, 13.0, 1, INK)
+        right(c, 302.0, 23.0, 115.0, value, 12.0, 1, if muted { HOT } else { SUB })
+        let at = 22.0 + 2.8 * level.to_f32()
+        paint.line(c, 22.0, 49.0, 302.0, 49.0, 6.0, 0xff080607)
+        if !disabled {
+            paint.line(c, 22.0, 49.0, at, 49.0, 4.0, if muted { SUB } else { HOT })
+            paint.circle(c, at, 49.0, 6.0, if muted { SUB } else { HOT })
+            paint.circle(c, at - 1.0, 47.0, 2.2, 0xffffd8c3)
+        }
+        return
+    }
     let pos = m.mix.position
     let value = if !m.enabled { "Mixer bypassed" }
         else if !can_balance(m) { "Chat unavailable" }
@@ -19,11 +39,11 @@ priv fn draw_hud(c: u64, m: Model) needs { paint.Native } {
     paint.circle(c, at - 1.0, 47.0, 3.0, 0xffffd8c3)
 }
 
-priv fn hud(host: u64, m: Model) needs { desk.Native, paint.Native } {
+priv fn hud(host: u64, m: Model, kind: u32) needs { desk.Native, paint.Native } {
     let c = paint.create(324, 74, 2.0)
     if c == 0 { return }
     defer paint.destroy(c)
-    draw_hud(c, m)
+    draw_hud(c, m, kind)
     let pixels = Vec.filled<u32>(648 * 148, 0)
     paint.copy_pixels(c, mut pixels)
     desk.overlay(host, pixels, 648, 148)

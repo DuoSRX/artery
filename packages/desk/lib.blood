@@ -15,6 +15,15 @@ pub const TERMINATE: u32 = 9
 pub const BALANCE_LEFT: u32 = 10
 pub const BALANCE_RESET: u32 = 11
 pub const BALANCE_RIGHT: u32 = 12
+pub const TOGGLE_MIXER: u32 = 13
+pub const MASTER_DOWN: u32 = 14
+pub const MASTER_UP: u32 = 15
+pub const MASTER_MUTE: u32 = 16
+pub const APP_DOWN: u32 = 17
+pub const APP_UP: u32 = 18
+pub const APP_MUTE: u32 = 19
+pub const CANCEL_EDIT: u32 = 20
+pub const HOTKEY_COUNT: u64 = 10
 
 /// `x` and `y` are points from the view's top left; a `HOVER` at (-1, -1) means the pointer left.
 /// `delta` is a scroll in points, positive up. `key` is a virtual key code, `mods` NSEvent flags.

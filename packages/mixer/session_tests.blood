@@ -155,3 +155,27 @@ test "output settings migrate and reject ambiguous or invalid destinations" {
     s.prefs.scenes[0].outputs = [OutputLevel { uid: "" }]
     assert !valid(s.prefs)
 }
+
+test "legacy key presets migrate to stable physical key codes and malformed maps are refused" {
+    let s = defaults()
+    assert s.prefs.shortcuts == 0 && valid_bindings(s.prefs)
+    for n in 1..4 {
+        s.prefs.shortcuts = n.to_u32()
+        let keys = keymap(s.prefs)
+        assert keys.len() == ACTIONS && keys[0] != keys[2] && keys[3] == 0
+        for key in keys { assert allowed_key(key) }
+    }
+    s.prefs.shortcuts = CUSTOM
+    assert !valid_bindings(s.prefs)
+    s.prefs.bindings = preset_keys(1)
+    assert valid_bindings(s.prefs)
+    s.prefs.bindings[3] = s.prefs.bindings[0]
+    assert !valid_bindings(s.prefs)
+    for invalid in [0x1234ffffu32, 38, 0x10c, 0x10d, 0x131, 0x261, 0x701] {
+        s.prefs.bindings[3] = invalid
+        assert !valid_bindings(s.prefs)
+    }
+    s.prefs.bindings[3] = 0x1000
+    let .Some(ok) = decode(std.json.encode(s.prefs)) else { assert false; return }
+    assert keymap(ok.prefs)[3] == 0x1000
+}

@@ -110,6 +110,7 @@ priv fn popup(mut m: Model, kind: Menu, left: f32, top: f32) {
     let y = std.f32.clamp(top, 10.0, height(m).to_f32() - h - 10.0)
     m.menu = Popup { kind, x, y, width: w, height: h }
     if settings_page(kind) {
+        m.key_problem = ""
         m.menu.width = PREF_W
         m.menu.height = PREF_H
         m.menu.x = (width(m).to_f32() - PREF_W) * 0.5

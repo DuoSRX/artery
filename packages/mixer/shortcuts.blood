@@ -1,0 +1,70 @@
+namespace mixer
+
+// Low byte is a physical virtual key. Bits 8, 9, 11, 12 are the Carbon
+// command, shift, option and control masks. Zero leaves an action unbound.
+pub const ACTIONS: u64 = 10
+pub const CUSTOM: u32 = 4
+
+pub fn key_name(code: u32) -> str {
+    match code {
+        0 => "A", 1 => "S", 2 => "D", 3 => "F", 4 => "H", 5 => "G",
+        6 => "Z", 7 => "X", 8 => "C", 9 => "V", 10 => "ISO", 11 => "B",
+        12 => "Q", 13 => "W", 14 => "E", 15 => "R", 16 => "Y", 17 => "T",
+        18 => "1", 19 => "2", 20 => "3", 21 => "4", 22 => "6", 23 => "5",
+        24 => "=", 25 => "9", 26 => "7", 27 => "−", 28 => "8", 29 => "0",
+        30 => "]", 31 => "O", 32 => "U", 33 => "[", 34 => "I", 35 => "P",
+        36 => "↩", 37 => "L", 38 => "J", 39 => "'", 40 => "K", 41 => ";",
+        42 => "\\", 43 => ",", 44 => "/", 45 => "N", 46 => "M", 47 => ".",
+        48 => "⇥", 49 => "Space", 50 => "`", 64 => "F17", 65 => "Pad .",
+        67 => "Pad *", 69 => "Pad +", 71 => "Clear", 75 => "Pad /",
+        76 => "Pad ↩", 78 => "Pad −", 79 => "F18", 80 => "F19", 81 => "Pad =",
+        82 => "Pad 0", 83 => "Pad 1", 84 => "Pad 2", 85 => "Pad 3", 86 => "Pad 4",
+        87 => "Pad 5", 88 => "Pad 6", 89 => "Pad 7", 90 => "F20", 91 => "Pad 8",
+        92 => "Pad 9", 96 => "F5", 97 => "F6", 98 => "F7", 99 => "F3",
+        100 => "F8", 101 => "F9", 103 => "F11", 105 => "F13", 106 => "F16",
+        107 => "F14", 109 => "F10", 111 => "F12", 113 => "F15", 114 => "Help",
+        115 => "Home", 116 => "PgUp", 118 => "F4", 119 => "End", 120 => "F2",
+        121 => "PgDn", 122 => "F1", 123 => "←", 124 => "→", 125 => "↓", 126 => "↑",
+        _ => "",
+    }
+}
+
+pub fn allowed_key(key: u32) -> bool {
+    if key == 0 { return true }
+    if (key & 0x1bff) != key || (key & 0x1900) == 0 || key_name(key & 255) == "" { return false }
+    // Keep local window commands and common system navigation available.
+    match key {
+        0x10c | 0x10d | 0x10b | 0x12b | 0x130 | 0x131 | 0x330 => false,
+        _ => true,
+    }
+}
+
+pub fn valid_bindings(p: Settings) -> bool {
+    if p.shortcuts > CUSTOM { return false }
+    if p.bindings.is_empty() { return p.shortcuts != CUSTOM }
+    if p.bindings.len() != ACTIONS { return false }
+    for i in 0..ACTIONS {
+        let key = p.bindings[i]
+        if key == 0 { continue }
+        if !allowed_key(key) { return false }
+        for j in 0..i { if p.bindings[j] == key { return false } }
+    }
+    true
+}
+
+// Presets supply the three balance controls only. Switching presets preserves
+// user-defined volume and mixer commands.
+pub fn preset_keys(n: u32) -> Vec<u32> {
+    let keys: Vec<u32> = match n {
+        2 => [0x197b, 0x197e, 0x197c],
+        3 => [0x1912, 0x1913, 0x1914],
+        _ => [0x1926, 0x1928, 0x1925],
+    }
+    for _ in 3..ACTIONS { keys.push(0) }
+    keys
+}
+
+pub fn keymap(p: Settings) -> Vec<u32> {
+    if p.bindings.len() == ACTIONS && (p.shortcuts == 0 || p.shortcuts == CUSTOM) { return p.bindings.clone() }
+    preset_keys(p.shortcuts)
+}

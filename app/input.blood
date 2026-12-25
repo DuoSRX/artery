@@ -289,6 +289,10 @@ priv fn wheel(mut m: Model, x: f32, y: f32, delta: f32) {
 priv fn key_down(mut m: Model, key: u32, mods: u32) {
     let command = (mods & 0x100000) != 0
     m.dirty = true
+    if m.menu.kind == .Keys && m.menu.listening is .Some(action) {
+        capture_binding(mut m, action, key, mods)
+        return
+    }
     if command && key == 12 { m.quit = true; return } // Cmd-Q
     if command && key == 11 && m.enabled { toggle_enabled(mut m); return } // Cmd-B
     if key == 53 || (command && key == 13) {

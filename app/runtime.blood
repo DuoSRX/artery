@@ -9,6 +9,16 @@ priv fn millis() -> u64 needs { std.sys.Clock } { std.sys.Clock.now() / 1000000 
 
 priv fn handle(mut m: Model, event: desk.Event) {
     if event.kind != desk.NONE && event.kind != desk.HOVER { cancel_hint(mut m) }
+    if event.kind == desk.CANCEL_EDIT {
+        m.menu.listening = .None
+        m.key_problem = ""
+        m.dirty = true
+        return
+    }
+    if event.kind >= desk.BALANCE_LEFT && event.kind <= desk.APP_MUTE {
+        if m.menu.listening.is_some() { return }
+        if !m.enabled && !m.preview && event.kind != desk.TOGGLE_MIXER { return }
+    }
     match event.kind {
         1 => { if m.view_id == 0 { switch_view(mut m, PANEL) } },
         2 => press(mut m, event.x, event.y),
@@ -22,6 +32,12 @@ priv fn handle(mut m: Model, event: desk.Event) {
         10 => adjust_dial(mut m, -5),
         11 => adjust_dial(mut m, 0),
         12 => adjust_dial(mut m, 5),
+        13 => switch_view(mut m, if m.view_id == PANEL { 0 } else { PANEL }),
+        14 => nudge_master(mut m, -1),
+        15 => nudge_master(mut m, 1),
+        16 => { m.mix.quiet = !m.mix.quiet; m.dirty = true },
+        17 | 18 => set_level(mut m, stepped(m, current(m).level, if event.kind == desk.APP_DOWN { -1 } else { 1 })),
+        19 => mute(mut m),
         _ => {},
     }
     // The set of required taps can change even on a fader move, a canceled
@@ -47,19 +63,6 @@ priv fn schedule_audio(mut m: Model, mut r: Audio, jobs: std.sync.Channel<Job>, 
             }
         }
         apply_gains(mut r, m)
-    }
-}
-
-priv fn update_keys(host: u64, mut m: Model, mut loaded: u32) needs { desk.Native } {
-    let wanted = m.mix.prefs.shortcuts
-    if m.preview || wanted == loaded { return }
-    if desk.shortcuts(host, wanted) {
-        loaded = wanted
-    } else {
-        m.mix.prefs.shortcuts = 0
-        loaded = 0
-        notify(mut m, "Global shortcut conflict · keys disabled")
-        m.changed = true
     }
 }
 
@@ -130,7 +133,7 @@ priv fn control_loop(host: u64, preview: bool, jobs: std.sync.Channel<Job>, resu
     }
     let r = Audio {}
     let tape = Tape {}
-    let keys: u32 = 0
+    let keys = KeyState {}
     let shown: u32 = 0
     let status = desk.Indicator.Bypassed
     let started = m.now
@@ -200,9 +203,9 @@ priv fn control_loop(host: u64, preview: bool, jobs: std.sync.Channel<Job>, resu
         let event = desk.poll(host, wait_ms(m, r, next_frame))
         m.now = millis()
         handle(mut m, event)
-        if event.kind >= desk.BALANCE_LEFT && event.kind <= desk.BALANCE_RIGHT
+        if event.kind >= desk.BALANCE_LEFT && event.kind <= desk.APP_MUTE && event.kind != desk.TOGGLE_MIXER
                 && m.view_id == 0 && m.mix.prefs.shortcut_overlay {
-            hud(host, m)
+            hud(host, m, event.kind)
             hud_until = m.now + 1050
         }
     }

@@ -110,3 +110,16 @@ test "a status click toggles the panel and raises an open patchbay" {
     assert icon_action(1) == .Close
     assert icon_action(2) == .Raise
 }
+
+test "every hotkey has an independent slot without overlapping the event queue" {
+    provide { Native } {
+        let host = host_alloc()
+        defer Native.free(host)
+        assert HOTKEY_COUNT == (APP_MUTE - BALANCE_LEFT + 1).to_u64()
+        for i in 0..HOTKEY_COUNT { set(host, KEYS + i, 321 + i) }
+        for i in 0..RING { push(host, Event { kind: APP_UP, key: i.to_u32() }) }
+        for i in 0..HOTKEY_COUNT { assert get(host, KEYS + i) == 321 + i }
+        for i in 0..RING { assert pop(host).key == i.to_u32() }
+        assert get(host, PINS) == 0 && get(host, CAPTURE_KEY) == 0
+    }
+}

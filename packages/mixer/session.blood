@@ -46,6 +46,7 @@ pub struct Settings {
     pub pin_mixer: bool = false
     pub pin_patchbay: bool = false
     pub shortcuts: u32 = 0
+    pub bindings: Vec<u32> = []
     pub shortcut_overlay: bool = true
 }
 
