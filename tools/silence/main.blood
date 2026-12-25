@@ -61,7 +61,7 @@ pub fn main() -> u8 needs { std.sys.Stdio } {
         // cancellation, EOF tears down this client and its buffers.
         if (try std.sys.Stdio.write_out("R")) is .Err(_) { return 4 }
         let input = std.bytes.Bytes.with_capacity(8)
-        let _ = std.sys.Stdio.read_in(mut input) ?? 0
+        while (try std.sys.Stdio.read_in(mut input)) is .Ok(n) && n > 0 { std.bytes.Bytes.clear(mut input) }
         0
     }
 }

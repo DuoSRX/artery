@@ -18,8 +18,9 @@ priv fn exercise_tap(pid: u32, process: u32, uid: str, meters: bool, soak: bool)
     let rebound = transport.rebind(h, [process])
     std.sys.Stdio.eprintln("$mode · in-place tap description update $rebound")
     let frames: u64 = 0
-    let consecutive: u64 = 0
-    let samples = Vec.filled<f32>(8192, 0.0)
+    let streak: u64 = 0
+    let max_streak: u64 = 0
+    let samples = Vec.filled<f32>(32768, 0.0)
     for tick in 0..50 {
         if tick == 10 { transport.set_gain(h, 0.5) }
         if tick == 20 { transport.set_gain(h, 0.0) }
@@ -27,10 +28,19 @@ priv fn exercise_tap(pid: u32, process: u32, uid: str, meters: bool, soak: bool)
         let before = transport.calls(h)
         std.sys.Clock.sleep(std.time.millis(25))
         let n = transport.read(h, mut samples)
+        for sample in samples[..n * 2] {
+            if sample != 0.0 {
+                std.sys.Stdio.eprintln("Unexpected signal in the silent diagnostic. Aborting.")
+                return false
+            }
+        }
         frames += n
-        if transport.calls(h) > before { consecutive += 1 }
+        if transport.calls(h) > before {
+            streak += 1
+            if streak > max_streak { max_streak = streak }
+        } else { streak = 0 }
         if transport.faults(h) > 0 { break }
-        if transport.input_peak(h) > 0.000001 {
+        if !(transport.input_peak(h) <= 0.000001) {
             std.sys.Stdio.eprintln("Unexpected signal in the silent diagnostic. Aborting.")
             return false
         }
@@ -39,7 +49,7 @@ priv fn exercise_tap(pid: u32, process: u32, uid: str, meters: bool, soak: bool)
     let faults = transport.faults(h)
     let lost = transport.dropped(h)
     std.sys.Stdio.eprintln("$mode · $rate Hz · $calls callbacks · $frames frames · $faults faults · $lost dropped · private $hidden")
-    if calls == 0 || frames == 0 || consecutive < 5 || !hidden || faults != 0 || lost != 0 { return false }
+    if calls == 0 || frames == 0 || max_streak < 5 || !hidden || faults != 0 || lost != 0 { return false }
     if meters { return true }
     // Recreate a route while the initial one is still open. Both taps are
     // restricted to the same owned silent helper. Keep the successor at zero.
@@ -51,14 +61,21 @@ priv fn exercise_tap(pid: u32, process: u32, uid: str, meters: bool, soak: bool)
     let successor = fresh.handle
     defer transport.stop(successor)
     let previous = transport.calls(h)
-    std.sys.Clock.sleep(std.time.millis(250))
+    for _ in 0..5 {
+        std.sys.Clock.sleep(std.time.millis(50))
+        transport.discard(h)
+        transport.discard(successor)
+    }
     let during = transport.calls(successor)
     if during == 0 || transport.calls(h) <= previous || transport.faults(successor) > 0 { return false }
     transport.stop(h)
-    std.sys.Clock.sleep(std.time.millis(250))
+    for _ in 0..5 {
+        std.sys.Clock.sleep(std.time.millis(50))
+        transport.discard(successor)
+    }
     let after = transport.calls(successor)
     std.sys.Stdio.eprintln("Replacement · $during callbacks during overlap · ${after - during} after handoff")
-    if after <= during || transport.faults(successor) != 0 || transport.input_peak(successor) >= 0.000001 { return false }
+    if after <= during || transport.faults(successor) != 0 || !(transport.input_peak(successor) < 0.000001) { return false }
     !soak || stress_silent(pid, process, successor)
 }
 
@@ -93,6 +110,7 @@ priv fn stress_silent(pid: u32, process: u32, h: u64) -> bool
     let max_batch: u64 = 0
     transport.discard(h)
     let initial = transport.calls(h)
+    let base_dropped = transport.dropped(h)
     let start = millis()
     let check_pid = start
     let last_data = start
@@ -113,7 +131,7 @@ priv fn stress_silent(pid: u32, process: u32, h: u64) -> bool
         now = millis()
         let n = transport.read(h, mut samples)
         if n > 0 { last_data = now }
-        if now - last_data > 1000 || transport.faults(h) != 0 || transport.dropped(h) != 0 { return false }
+        if now - last_data > 1000 || transport.faults(h) != 0 || transport.dropped(h) != base_dropped { return false }
         for sample in samples[..n * 2] {
             if sample != 0.0 {
                 std.sys.Stdio.eprintln("Unexpected signal in the silent diagnostic. Aborting.")
@@ -130,6 +148,6 @@ priv fn stress_silent(pid: u32, process: u32, h: u64) -> bool
     let error = std.num.max(expected, frames) - std.num.min(expected, frames)
     std.sys.Stdio.eprintln("Sustained · $elapsed ms · $draws offscreen frames · $frames audio frames · $calls callbacks")
     std.sys.Stdio.eprintln("Sustained · $rate Hz · ${frames / calls} frames/callback (mean) · largest read $max_batch frames")
-    std.sys.Stdio.eprintln("Sustained · ${transport.faults(h)} faults · ${transport.dropped(h)} dropped · all samples silent")
+    std.sys.Stdio.eprintln("Sustained · ${transport.faults(h)} faults · ${transport.dropped(h) - base_dropped} dropped · all samples silent")
     error < expected / 100 && draws >= 1200
 }

@@ -21,7 +21,7 @@ priv fn verify_source(tap: bool, soak: bool) -> bool
     if dir == "" { return false }
     let cmd = std.sys.command(std.path.join(dir, "ArteryProbe"))
     cmd.stderr = .Inherit
-    cmd.timeout_ns = 120_000_000_000
+    cmd.timeout_ns = if soak { 240_000_000_000 } else { 120_000_000_000 }
     let .Ok(child) = try std.sys.spawn_stdin(cmd) else {
         std.sys.Stdio.eprintln("Build the bundled ArteryProbe helper first.")
         return false
@@ -35,6 +35,7 @@ priv fn verify_source(tap: bool, soak: bool) -> bool
         false
     }
     let status = std.sys.PipeChild.close_exit(move child) ?? std.sys.Exit.Unknown
+    if status != .Code(0) { std.sys.Stdio.eprintln("ArteryProbe exited unexpectedly.") }
     let passed = ok && status == .Code(0)
     if passed { std.sys.Stdio.eprintln("Artery diagnostic passed") }
     passed
