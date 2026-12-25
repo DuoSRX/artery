@@ -125,6 +125,7 @@ priv fn toggle_source(mut m: Model) {
     let bypassed = ch.bypassed
     if bypassed {
         m.sources[m.selected].peak = 0.0
+        m.sources[m.selected].input_peak = 0.0
         m.sources[m.selected].error = ""
         m.sources[m.selected].health = .Idle
     }

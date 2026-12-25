@@ -40,6 +40,7 @@ priv fn add_sources(mut m: Model, apps: [catalog.App], playing: bool) {
             if restarted {
                 m.sources[i].participated = false
                 m.sources[i].peak = 0.0
+                m.sources[i].input_peak = 0.0
                 m.sources[i].health = .Idle
                 m.sources[i].error = ""
                 if !m.recording && ((m.menu.kind == .Record && m.record_choices.contains(a.id)) || (m.request_record && m.record_plan.contains(a.id))) {

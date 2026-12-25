@@ -67,14 +67,15 @@ priv fn schedule_audio(mut m: Model, mut r: Audio, jobs: std.sync.Channel<Job>, 
 }
 
 priv fn preview_peaks(mut m: Model, elapsed: f32) {
-    if m.mix.prefs.reduce_motion { return }
+    let clock: f32 = if m.mix.prefs.reduce_motion { 0.0 } else { elapsed }
     for i in 0..m.sources.len() {
-        let t = elapsed + i.to_f32() * 1.31
+        let t = clock + i.to_f32() * 1.31
         let level = unit(0.42 + 0.22 * std.f32.sin(t * 4.2) + 0.13 * std.f32.cos(9.1 * t))
         let ch = mixer.channel(m.mix, m.sources[i].id)
+        m.sources[i].input_peak = level
         m.sources[i].peak = level * listen_gain(m, ch)
     }
-    m.dirty = true
+    if !m.mix.prefs.reduce_motion { m.dirty = true }
 }
 
 priv fn wait_ms(m: Model, r: Audio, next_frame: u64) -> u32 {

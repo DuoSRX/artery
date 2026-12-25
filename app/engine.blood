@@ -135,7 +135,7 @@ priv fn reflect(mut m: Model, r: Audio) {
         if m.sources[i].health != state || m.sources[i].error != message {
             m.sources[i].health = state
             m.sources[i].error = message
-            if state != .Live { m.sources[i].peak = 0.0 }
+            if state != .Live { m.sources[i].peak = 0.0; m.sources[i].input_peak = 0.0 }
             m.dirty = true
         }
     }
@@ -328,6 +328,7 @@ priv fn observe(mut r: Audio, mut m: Model) needs { transport.Engine } {
         if !m.recording { transport.discard(h) }
         if meters && index_of(m.sources, link.target.id) is .Some(i) {
             let peak = unit(transport.peak(h))
+            m.sources[i].input_peak = unit(transport.input_peak(h))
             if std.f32.abs(peak - m.sources[i].peak) > 0.001 || (m.sources[i].peak > 0.0 && peak == 0.0) {
                 m.sources[i].peak = peak
                 m.dirty = true

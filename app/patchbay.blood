@@ -18,10 +18,11 @@ priv fn wire_list(m: Model) -> Vec<liquid.Cable> {
             let idx = if port == ports { m.outputs.len() } else { m.out_first + port }
             if !routed(m, idx, ch) { continue }
             let gain = wire_strength(m, ch, idx)
+            let signal = if idx == m.outputs.len() { a.input_peak * gain } else { a.peak }
             // Preserve a thin cable for a connected but muted route.
             cables.push(liquid.Cable {
                 ax: FROM_X, ay: y, bx: TO_X, by: out_y(m, port),
-                amount: std.f32.max(0.07, gain), level: if gain > 0.0 { a.peak } else { 0.0 },
+                amount: std.f32.max(0.07, gain), level: if gain > 0.0 { signal } else { 0.0 },
                 seed: (i * 257 + idx).to_u32(), selected: i == m.selected
             })
         }
@@ -106,12 +107,14 @@ priv fn rack_output(c: u64, m: Model, row: u64, idx: u64) needs { paint.Native }
     socket(c, TO_X, y, linked, selected)
 }
 
-// What the recorder hears. A preview has no recorder, so take its sources.
+// During a take, show the stereo sum. When armed, show the strongest
+// contribution, before the listening faders, master and device levels.
 priv fn recorded_peak(m: Model) -> f32 {
-    if !m.preview { return m.record_peak }
+    if m.recording { return m.record_peak }
     let peak: f32 = 0.0
     for a in m.sources {
-        if routed(m, m.outputs.len(), mixer.channel(m.mix, a.id)) { peak = std.f32.max(peak, a.peak) }
+        let ch = mixer.channel(m.mix, a.id)
+        if routed(m, m.outputs.len(), ch) { peak = std.f32.max(peak, a.input_peak * mixer.recording(ch)) }
     }
     peak
 }

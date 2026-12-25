@@ -604,3 +604,27 @@ test "chat balance and solo can engage with direct apps while a new tap is openi
         assert m.mix.solo == "game" && r.links.len() == 1 && r.links[0].target.id == "com.hnc.Discord"
     }
 }
+
+test "recording vials and cables follow the input and send independently of listening" {
+    provide { TestAudio } {
+        let m = playing()
+        let r = Audio {}
+        m.view_id = PATCH
+        reconcile(mut r, mut m)
+        r.links[0].handle = 11
+        r.links[0].meter = false
+        reflect(mut m, r)
+        observe(mut r, mut m)
+        assert m.sources[0].peak == 0.25 && recorded_peak(m) == 0.5
+        m.mix.quiet = true
+        mixer.set(mut m.mix, mixer.Channel { id: "game", level: 0, send: 50, record: true })
+        assert recorded_peak(m) == 0.25
+        let cables = wire_list(m)
+        assert cables.len() == 2 && cables[0].level == 0.0 && cables[1].level == 0.25
+        mute(mut m)
+        assert recorded_peak(m) == 0.0
+        m.record_peak = 0.89
+        m.recording = true
+        assert recorded_peak(m) == 0.89
+    }
+}
