@@ -1,0 +1,112 @@
+namespace rehearsal
+
+// Simulate two independently clocked outputs reading a second, read-only
+// mapping of the real plug-in's buffer. No HAL device is involved.
+priv const QUANTUM: u64 = 128
+priv const PULL: u64 = 256
+priv const SECOND: u64 = 48000
+
+priv struct Consumer {
+    clock: Follower = Follower {}
+    speed: u64
+    route: u32
+    credit: u64 = 0
+    frames: u64 = 0
+    shortest: u64 = driver.HISTORY_FRAMES
+    longest: u64 = 0
+}
+
+priv fn triangle(at: u64) -> f32 {
+    let phase = at % 512
+    let n = if phase < 256 { phase } else { 512 - phase }
+    0.5 + n.to_f32() / 1024.0
+}
+
+priv fn consume(mut sink: Consumer, board: u64, at: u64, stalled: bool, mut work: [f32], mut out: [f32]) -> bool
+        needs { std.Unsafe, driver.System } {
+    // Parts per million as integer credits, so long runs cannot lose a block
+    // through a rounding error. Sometimes two callbacks are due at once.
+    sink.credit += QUANTUM * sink.speed
+    if stalled { return true }
+    while sink.credit >= PULL * 1_000_000 {
+        sink.credit -= PULL * 1_000_000
+        let origin = if sink.clock.cursor == 0 { at - sink.clock.reserve } else { sink.clock.cursor }
+        let lag = at - origin
+        sink.shortest = std.num.min(sink.shortest, lag)
+        sink.longest = std.num.max(sink.longest, lag)
+        let phase = sink.clock.fraction
+        if !follow_route(mut sink.clock, board, sink.route, mut work, mut out) { return false }
+        if sink.clock.cursor + 1 < origin + PULL || sink.clock.cursor > origin + PULL + 1 ||
+                sink.clock.fraction < 0.0 || sink.clock.fraction >= 1.0 { return false }
+        let step = 1.0 + sink.clock.ppm * 0.000001
+        // Compare against the continuous triangle at the same phase, not
+        // another copy of the cubic. Allow for rounding at the two corners.
+        for i in 0..PULL {
+            let p = phase + i.to_f64() * step
+            let frame = origin + p.to_u64()
+            let part = (p - p.to_u64().to_f64()).to_f32()
+            let x = triangle(frame) * (1.0 - part) + triangle(frame + 1) * part
+            let fade = std.num.min(sink.frames + i + 1, START_FADE).to_f32() / START_FADE.to_f32()
+            let expected = x * fade * (if sink.route == 1 { 0.5 } else { -1.0 })
+            let left = out[i * 2]
+            let right = out[i * 2 + 1]
+            if !std.f32.is_finite(left) || !std.f32.is_finite(right) ||
+                std.f32.abs(left - expected) > 0.00025 || right != -0.5 * left { return false }
+        }
+        sink.frames += PULL
+    }
+    true
+}
+
+priv fn report_clock(s: Consumer, seconds: u64) -> bool needs { std.sys.Stdio } {
+    let ppm = s.speed.to_i64() - 1_000_000
+    let miss = seconds.to_i64() * SECOND.to_i64() * ppm / 1_000_000
+    say("Target ${s.clock.reserve} frames · route ${s.route} · clock offset ${ppm} ppm · unchecked drift ${miss} frames · observed reserve ${s.shortest}–${s.longest} frames")
+    // These offsets and this jitter should stay within 12.5 ms of target.
+    s.shortest > PULL + 4 && s.shortest + 600 >= s.clock.reserve && s.longest <= s.clock.reserve + 600 &&
+        s.frames == seconds * SECOND * s.speed / (PULL * 1_000_000) * PULL
+}
+
+priv fn drift_trial(host: FakeHost, shared: u64) -> bool needs { std.Unsafe, driver.System, Table, Mach, std.sys.Stdio } {
+    let board = map_read_only(shared)
+    if board == 0 { return false }
+    defer unmap(board)
+    let music = Vec.filled<f32>(QUANTUM * 2, 0.0)
+    let call = music.clone()
+    let game = music.clone()
+    let work = Vec.filled<f32>(WORK_SAMPLES, 0.0)
+    let out = Vec.filled<f32>(PULL * 2, 0.0)
+    let fast = Consumer { speed: 1_000_180, route: 1 }
+    let slow = Consumer { speed: 999_760, route: 2 }
+    let quick_a = Consumer { clock: Follower { reserve: 512 }, speed: 1_000_180, route: 1 }
+    let quick_b = Consumer { clock: Follower { reserve: 512 }, speed: 999_760, route: 2 }
+    let seconds = 300u64
+    let at = driver.newest(board)
+    let prime = RESERVE / QUANTUM + 4
+    let blocks = seconds * SECOND / QUANTUM
+    for n in 0..(blocks + prime) {
+        for i in 0..QUANTUM {
+            let x = triangle(at + i)
+            music[2 * i] = x
+            music[2 * i + 1] = -0.5 * x
+            call[2 * i] = -x
+            call[2 * i + 1] = 0.5 * x
+            game[2 * i] = 0.9
+            game[2 * i + 1] = 0.2
+        }
+        if host.play(11, at.to_f64(), mut music) != driver.OK ||
+            host.play(12, at.to_f64(), mut call) != driver.OK ||
+            host.play(13, at.to_f64(), mut game) != driver.OK { return false }
+        at += QUANTUM
+        if n < prime { continue }
+        // Short, deterministic output scheduling delays. Keep the final
+        // quantum punctual so accounting includes every complete pull.
+        let last = n + 1 == blocks + prime
+        if !consume(mut fast, board, at, !last && n % 83 < 2, mut work, mut out) ||
+            !consume(mut slow, board, at, !last && n % 109 < 3, mut work, mut out) ||
+            !consume(mut quick_a, board, at, !last && n % 83 < 2, mut work, mut out) ||
+            !consume(mut quick_b, board, at, !last && n % 109 < 3, mut work, mut out) { return false }
+    }
+    say("$seconds simulated seconds · 48 kHz · 128-frame writes · 256-frame reads · all stereo samples checked")
+    report_clock(fast, seconds) && report_clock(slow, seconds) && report_clock(quick_a, seconds) && report_clock(quick_b, seconds)
+}

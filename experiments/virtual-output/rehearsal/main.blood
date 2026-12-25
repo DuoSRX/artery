@@ -21,11 +21,12 @@ priv struct App { client: u32, name: str, hertz: f64, gain: f64, muted: f64, rou
 pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Clock } {
     let args = std.os.args()
     let benchmark = args.len() == 2 && args[1] == "--bench"
-    if !benchmark && args.len() != 1 {
-        say("usage: rehearsal PATH.driver [--bench]")
+    let drift = args.len() == 2 && args[1] == "--drift"
+    if !benchmark && !drift && args.len() != 1 {
+        say("usage: rehearsal PATH.driver [--bench | --drift]")
         return 2
     }
-    provide { std.Unsafe } { provide { driver.System, Table, Lab, Loader } { rehearse(args[0], benchmark) } }
+    provide { std.Unsafe } { provide { driver.System, Table, Lab, Loader, Mach } { rehearse(args[0], benchmark, drift) } }
 }
 
 priv fn say(line: str) needs { std.sys.Stdio } { std.sys.Stdio.eprintln(line) }
@@ -35,7 +36,7 @@ priv fn refuse(why: str) -> u8 needs { std.sys.Stdio } {
     1
 }
 
-priv fn rehearse(path: str, benchmark: bool) -> u8 needs { std.sys.Stdio, std.sys.Clock, std.Unsafe, driver.System, Table, Lab, Loader } {
+priv fn rehearse(path: str, benchmark: bool, drift: bool) -> u8 needs { std.sys.Stdio, std.sys.Clock, std.Unsafe, driver.System, Table, Lab, Loader, Mach } {
     let url = Loader.url(0, path, path.len().to_i64(), 1)
     if url == 0 { return refuse("invalid plug-in URL") }
     defer Lab.release(url)
@@ -62,15 +63,15 @@ priv fn rehearse(path: str, benchmark: bool) -> u8 needs { std.sys.Stdio, std.sy
     let function = text("ArteryVirtualOutputBoard")
     if function == 0 { let _ = host.close(); return refuse("no board symbol name") }
     defer Lab.release(function)
-    let outcome = exercise(host, Loader.function(Loader.bundle(plugin), function), benchmark)
+    let outcome = exercise(host, Loader.function(Loader.bundle(plugin), function), benchmark, drift)
     if host.close() != 0 { return refuse("references were left over") }
     if outcome != 0 { return outcome }
     say("device hidden and driver released, rehearsal passed")
     0
 }
 
-priv fn exercise(host: FakeHost, accessor: u64, benchmark: bool) -> u8
-        needs { std.sys.Stdio, std.sys.Clock, std.Unsafe, driver.System, Table, Lab } {
+priv fn exercise(host: FakeHost, accessor: u64, benchmark: bool, drift: bool) -> u8
+        needs { std.sys.Stdio, std.sys.Clock, std.Unsafe, driver.System, Table, Lab, Mach } {
     if accessor == 0 { return refuse("the bundle does not export its board") }
     let board = Table.board(accessor, host.this)
 
@@ -118,6 +119,7 @@ priv fn exercise(host: FakeHost, accessor: u64, benchmark: bool) -> u8
     say("  route 2, call at full: peak ${percent(peaks[2])}%")
     if percent(peaks[0]) != 0 || percent(peaks[1]) != 40 || percent(peaks[2]) != 80 { return refuse("a route carried the wrong mix") }
 
+    if drift && !drift_trial(host, board) { return refuse("a simulated output lost sync or received wrong samples") }
     if benchmark && !measure(host, board) { return refuse("wrong samples during measurement") }
 
     for app in apps { if host.disconnect(app.client) != driver.OK { return refuse("${app.name} could not leave") } }

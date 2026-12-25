@@ -13,6 +13,7 @@ cd experiments/virtual-output
 make test       # blood check, then blood test in dev and release
 make rehearse   # build the .driver bundle in .build and exercise it
 make bench      # measure callbacks and mixing in this process
+make drift      # simulate five minutes on two independent output clocks
 make clean
 ```
 
@@ -35,6 +36,21 @@ device hidden and driver released, rehearsal passed
 `make bench` loads the same plug-in in the rehearsal process. For each block size from 64 to 4,096 stereo frames, it warms up for 32 blocks, then times 2,000 passes through three clients and two destination mixes. The two rightmost values are the median and 99th percentile of the combined time in nanoseconds. Each pass checks every resulting sample outside the timed interval.
 
 This isolates compute cost. Device buffering, scheduling, interprocess transport, clock correction and actual speaker output are outside this test. It cannot establish end-to-end latency or whether a live device would meet its deadlines.
+
+### Follow two output clocks
+
+`make drift` sends three clients through the loaded plug-in. The [simulated companion](rehearsal/drift.blood) reads a second, read-only mapping. The producer writes 128 frames at a time. Two outputs request 256 frames each, one 180 parts per million fast and one 240 parts per million slow. The simulation delays some output requests by up to 384 frames and checks every stereo sample against the expected waveform. Nothing is sent to hardware.
+
+Over five simulated minutes at 48 kHz, those rates would differ by 6,048 frames (126 ms) with no correction. These were the smallest and largest numbers of queued source frames seen just before each output read.
+
+| Target reserve | Faster output | Slower output |
+| --- | --- | --- |
+| 512 frames (10.7 ms) | 378–768 | 506–1,022 |
+| 1,536 frames (32 ms) | 1,402–1,792 | 1,530–2,046 |
+
+The [reader](rehearsal/follower.blood) steers each cursor separately. It smooths changes to playback speed, limits correction to ±0.15%, and uses four-point cubic interpolation with the same fractional position on both channels. Only the simulated output clips at full scale. A clock generation distinguishes a restart even if the new clock reaches the same frame number. If the reader runs out of data, falls behind the retained history or sees the driver invalidate the board, it outputs silence. The caller must keep the read-only mapping alive until the reader has stopped. It fades back in over 128 frames after fresh data arrives.
+
+The reserve is a buffering target. Real output latency also includes the system, transport and hardware. The shorter reserve can run dry when the next 256 frames are late. A [separate test](rehearsal/follower_tests.blood) forces this failure and checks recovery. This experiment only covers small differences between nominal 48 kHz clocks. It does not establish converter quality, synchronization between speakers or suitability for gaming.
 
 ## What works
 
@@ -64,7 +80,7 @@ echo '#include <CoreAudio/AudioServerPlugIn.h>' |
 ## What is missing
 
 - **The link to a companion.** An export hands the board to the rehearsal. The host process is sandboxed, so a real driver would reach its companion through a Mach service listed under `AudioServerPlugIn_MachServices`, according to `AudioServerPlugIn.h` in the macOS SDK.
-- **Playback.** A companion still has to read each route, play it on a real device and correct for drift between the two clocks. Until it does, audio sent to this device is silent.
+- **Playback.** A companion still has to play each route on a real device and validate clock correction against actual callback timing. Until it does, audio sent to this device is silent.
 - **Crash recovery.** If the companion dies, the device stays visible and silent. The driver should notice the lost connection and hide the device by itself.
 - **Access control.** Any process that can set a device property can change the mix.
 - **Range.** The format is fixed at 48 kHz stereo, with room for 16 clients and 32 remembered apps. When the table fills up, new clients can reuse disconnected entries with default settings. If all 32 are still connected or customized, new identities are refused until a setting is cleared or the driver reloads. A route change is a hard switch without a crossfade.
