@@ -4,7 +4,7 @@ APP := dist/Artery.app
 BIN := $(APP)/Contents/MacOS
 SOURCES := $(shell find app packages -name '*.blood') workspace.blood package.lock
 
-.PHONY: all build package run demo test check cover media clean verify-source verify-tap verify-sustained devices shots showcase smoke
+.PHONY: FORCE all build package run demo test check cover media clean verify-source verify-tap verify-sustained devices shots showcase smoke
 all: build
 build: $(APP)/Contents/_CodeSignature/CodeResources
 
@@ -29,20 +29,59 @@ build: $(APP)/Contents/_CodeSignature/CodeResources
 	done
 	iconutil -c icns .build/Artery.iconset -o $@
 
-$(APP)/Contents/_CodeSignature/CodeResources: .build/Artery .build/ArteryProbe .build/Artery.icns resources/Info.plist Makefile
-	mkdir -p $(BIN) $(APP)/Contents/Resources
-	plutil -lint resources/Info.plist
-	cp resources/Info.plist $(APP)/Contents/Info.plist
-	cp .build/Artery.icns $(APP)/Contents/Resources/Artery.icns
-	install -m 755 .build/ArteryProbe $(BIN)/ArteryProbe
-	install -m 755 .build/Artery $(BIN)/Artery
-	codesign --force --sign "$(SIGN_IDENTITY)" --identifier com.duosrx.artery.probe $(BIN)/ArteryProbe
-	codesign --force --sign "$(SIGN_IDENTITY)" $(APP)
-	codesign --verify --strict --deep $(APP)
+# Build from a fresh bundle so an obsolete helper, stray resource or private
+# experiment can never be signed and packaged by mistake.
+.build/sign-identity: FORCE
+	@mkdir -p .build
+	@printf '%s\n' "$(SIGN_IDENTITY)" > "$@.tmp"; \
+	if cmp -s "$@.tmp" "$@"; then rm "$@.tmp"; else mv "$@.tmp" "$@"; fi
 
+$(APP)/Contents/_CodeSignature/CodeResources: .build/Artery .build/ArteryProbe .build/Artery.icns resources/Info.plist Makefile .build/sign-identity
+	@set -eu; mkdir -p "$(dir $(APP))"; stage=$$(mktemp -d "$(dir $(APP)).artery.XXXXXX"); \
+	trap 'rm -rf "$$stage"' EXIT; \
+	app="$$stage/Artery.app"; bin="$$app/Contents/MacOS"; \
+	mkdir -p "$$bin" "$$app/Contents/Resources"; \
+	plutil -lint resources/Info.plist; \
+	cp resources/Info.plist "$$app/Contents/Info.plist"; \
+	cp .build/Artery.icns "$$app/Contents/Resources/Artery.icns"; \
+	install -m 755 .build/ArteryProbe "$$bin/ArteryProbe"; \
+	install -m 755 .build/Artery "$$bin/Artery"; \
+	codesign --force --sign "$(SIGN_IDENTITY)" --identifier com.duosrx.artery.probe "$$bin/ArteryProbe"; \
+	codesign --force --sign "$(SIGN_IDENTITY)" "$$app"; \
+	codesign --verify --strict --deep "$$app"; \
+	if test -e "$(APP)"; then mv "$(APP)" "$$stage/previous.app"; fi; \
+	if ! mv "$$app" "$(APP)"; then \
+		trap - EXIT; test ! -d "$$stage/previous.app" || mv "$$stage/previous.app" "$(APP)"; exit 1; \
+	fi
+	@echo "Built $(APP)"
+
+# Verify an expanded copy of the ZIP and use that exact bundle for the DMG.
+# Neither step mounts a volume, opens Finder or installs anything.
 package: build
-	codesign --verify --deep --strict $(APP)
-	ditto -c -k --keepParent $(APP) dist/Artery-macOS-arm64.zip
+	@set -eu; mkdir -p dist; tmp=$$(mktemp -d dist/.pack.XXXXXX); \
+	trap 'rm -rf "$$tmp"' EXIT; base=Artery-macOS-arm64; \
+	ditto -c -k --norsrc --noextattr --noacl --keepParent "$(APP)" "$$tmp/$$base.zip"; \
+	ditto -x -k "$$tmp/$$base.zip" "$$tmp/image"; \
+	app="$$tmp/image/Artery.app"; bin="$$app/Contents/MacOS"; \
+	plutil -lint "$$app/Contents/Info.plist"; \
+	codesign --verify --deep --strict "$$app"; \
+	for name in Artery ArteryProbe; do \
+		test "$$(lipo -archs "$$bin/$$name")" = arm64; \
+		cmp "$(BIN)/$$name" "$$bin/$$name"; \
+	done; \
+	"$$bin/Artery" --smoke; \
+	ln -s /Applications "$$tmp/image/Applications"; \
+	if diskutil image create from --help >/dev/null 2>&1; then \
+		diskutil image create from --format UDZO --volumeName Artery "$$tmp/image" "$$tmp/$$base.dmg"; \
+	else \
+		hdiutil create -quiet -srcfolder "$$tmp/image" -volname Artery -format UDZO "$$tmp/$$base.dmg"; \
+	fi; \
+	codesign --force --sign "$(SIGN_IDENTITY)" --identifier com.duosrx.artery.disk "$$tmp/$$base.dmg"; \
+	codesign --verify --strict "$$tmp/$$base.dmg"; \
+	hdiutil verify -quiet "$$tmp/$$base.dmg"; \
+	(cd "$$tmp"; shasum -a 256 "$$base.zip" "$$base.dmg" > SHA256SUMS); \
+	mv "$$tmp/$$base.zip" "$$tmp/$$base.dmg" "$$tmp/SHA256SUMS" dist/; \
+	cd dist; shasum -a 256 -c SHA256SUMS
 
 run: build
 	open $(APP)
@@ -108,4 +147,4 @@ verify-tap verify-sustained: build
 	grep -q "^Artery diagnostic passed$$" .build/tap-check.log
 
 clean:
-	rm -rf .build dist/Artery.app dist/Artery-demo.mp4 dist/Artery-macOS-arm64.zip
+	rm -rf .build dist/Artery.app dist/Artery-demo.mp4 dist/Artery-macOS-arm64.zip dist/Artery-macOS-arm64.dmg dist/SHA256SUMS
