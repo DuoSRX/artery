@@ -377,11 +377,11 @@ priv fn start_io(instance: u64, device: u32, client: u32) -> i32 {
         let lane = find_lane(board, client)
         if lane == 0 { return ILLEGAL }
         if System.load32(instance + STARTED, RELAXED) == 0 {
-            empty_lanes(board)
+            if !empty_lanes(board) { return ILLEGAL }
             System.store64(instance + ANCHOR, System.now(), RELAXED)
             let _ = System.add64(instance + SEED, 1, RELEASE)
         }
-        let _ = System.add32(lane + IO, 1, RELAXED)
+        let _ = System.add32(lane + IO, 1, RELEASE)
         let _ = System.add32(instance + STARTED, 1, RELEASE)
         OK
     }
@@ -395,7 +395,7 @@ priv fn stop_io(instance: u64, device: u32, client: u32) -> i32 {
         defer System.unlock(instance + LOCK)
         let lane = find_lane(peek<u64>(instance + BOARD), client)
         if lane == 0 || System.load32(lane + IO, RELAXED) == 0 { return ILLEGAL }
-        let _ = System.sub32(lane + IO, 1, RELAXED)
+        let _ = System.sub32(lane + IO, 1, RELEASE)
         let _ = System.sub32(instance + STARTED, 1, RELEASE)
         OK
     }

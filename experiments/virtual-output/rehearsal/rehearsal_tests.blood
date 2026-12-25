@@ -511,3 +511,18 @@ test "audio replaced while it is being copied is left out" {
         assert driver.mix(board, 0, last, mut heard) == 1 && all_near(heard, jump_level(JUMPS - 1), jump_level(JUMPS - 1))
     } }
 }
+
+test "a stopped client cannot write while another client keeps the clock running" {
+    provide { std.Unsafe } { provide { driver.System, driver.Exports, Table, Lab } {
+        let h = build()
+        defer h.close()
+        let board = Table.board(driver.Exports.board().raw(), h.this)
+        assert (h.connect(5, 100, MUSIC) | h.connect(6, 101, CALL)) == driver.OK
+        assert Table.transport(h.table.stop_io, h.this, driver.DEVICE, 5) == driver.OK
+        let samples = constant(512, 0.5, 0.5)
+        assert h.play(5, 0.0, mut samples) == driver.ILLEGAL && all_near(samples, 0.5, 0.5)
+        assert h.play(6, 0.0, mut samples) == driver.OK && driver.newest(board) == 512
+        assert driver.mix(board, 0, 0xffffffffffffffff, mut samples) == 0 && all_near(samples, 0.0, 0.0)
+        assert driver.mix(board, 0, 0, mut samples) == 1
+    } }
+}

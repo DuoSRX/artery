@@ -42,6 +42,8 @@ priv const CLIENT: u64 = 0
 priv const PID: u64 = 4
 priv const STRIP: u64 = 8
 priv const IO: u64 = 12 // StartIO calls that StopIO has not matched yet
+priv const WRITERS: u64 = 16
+priv const EPOCH: u64 = 24 // changes when an app or timeline replaces another
 // Written by the IO thread, and emptied while no IO runs.
 priv const RAMP: u64 = 128
 priv const START: u64 = 144
@@ -122,40 +124,69 @@ priv fn claim_strip(board: u64, name: str) -> Option<u32> needs { std.Unsafe, Sy
     .Some(index)
 }
 
+// An IO operation owns its lane until it finishes the non-atomic gain ramp.
+// Never wait on another thread. A competing callback backs off and a new
+// client can use a different free lane while the old callback drains.
+priv fn release_writer(lane: u64) needs { System } {
+    let _ = System.sub32(lane + WRITERS, 1, RELEASE)
+}
+
+priv fn claim_writer(lane: u64) -> bool needs { System } {
+    if System.add32(lane + WRITERS, 1, ACQUIRE) == 0 { return true }
+    release_writer(lane)
+    false
+}
+
+priv fn clear_audio(lane: u64) needs { std.Unsafe, System } {
+    poke<Ramp>(lane + RAMP, Ramp {})
+    System.store64(lane + END, 0, RELEASE)
+    System.store64(lane + START, 0, RELEASE)
+    let _ = System.add64(lane + EPOCH, 1, RELEASE)
+}
+
 /// Give `client` a lane. The caller holds the driver's lock.
 priv fn open_lane(board: u64, client: u32, pid: i32, strip: u32) -> bool needs { std.Unsafe, System } {
     if client == 0 || find_lane(board, client) != 0 { return false }
     for i in 0..LANES {
         let lane = lane_at(board, i)
-        if System.load32(lane + CLIENT, ACQUIRE) != 0 { continue }
+        if System.load32(lane + CLIENT, ACQUIRE) != 0 || !claim_writer(lane) { continue }
         poke<i32>(lane + PID, pid)
         System.store32(lane + STRIP, strip, RELAXED)
         System.store32(lane + IO, 0, RELAXED)
-        poke<Ramp>(lane + RAMP, Ramp {})
-        System.store64(lane + START, 0, RELAXED)
-        System.store64(lane + END, 0, RELAXED)
+        clear_audio(lane)
         System.store32(lane + CLIENT, client, RELEASE)
+        release_writer(lane)
         return true
     }
     false
 }
 
-/// Free a lane. Its memory stays mapped, so an operation that arrives late finds no lane and does nothing.
+/// Remove visibility now. The storage can be reused after the last writer leaves.
 priv fn close_lane(board: u64, client: u32) -> bool needs { System } {
     let lane = find_lane(board, client)
     if lane == 0 { return false }
     System.store32(lane + CLIENT, 0, RELEASE)
+    System.store32(lane + IO, 0, RELEASE)
     true
 }
 
 /// Forget what every lane holds. A new timeline counts from zero again, and an app that sits it out
 /// must not be heard with audio from the last one. The caller holds the driver's lock and no IO runs.
-priv fn empty_lanes(board: u64) needs { System } {
+priv fn empty_lanes(board: u64) -> bool needs { std.Unsafe, System } {
+    // A late callback must not publish its tail over the start of a new
+    // clock. Either reset every lane or let the host retry the whole start.
+    for i in 0..LANES {
+        if !claim_writer(lane_at(board, i)) {
+            for j in 0..i { release_writer(lane_at(board, j)) }
+            return false
+        }
+    }
     for i in 0..LANES {
         let lane = lane_at(board, i)
-        System.store64(lane + END, 0, RELEASE)
-        System.store64(lane + START, 0, RELEASE)
+        clear_audio(lane)
+        release_writer(lane)
     }
+    true
 }
 
 priv fn find_lane(board: u64, client: u32) -> u64 needs { System } {
@@ -163,6 +194,22 @@ priv fn find_lane(board: u64, client: u32) -> u64 needs { System } {
     for i in 0..LANES {
         let lane = lane_at(board, i)
         if System.load32(lane + CLIENT, ACQUIRE) == client { return lane }
+    }
+    0
+}
+
+// Pin a specific generation. A removal and reconnect may recycle even
+// the same numeric client ID while an old callback is looking it up.
+priv fn writer_for(board: u64, client: u32) -> u64 needs { System } {
+    for i in 0..LANES {
+        let lane = lane_at(board, i)
+        let epoch = System.load64(lane + EPOCH, ACQUIRE)
+        if System.load32(lane + CLIENT, ACQUIRE) != client { continue }
+        if !claim_writer(lane) { return 0 }
+        if System.load64(lane + EPOCH, ACQUIRE) == epoch && System.load32(lane + CLIENT, ACQUIRE) == client
+            && System.load32(lane + IO, ACQUIRE) != 0 { return lane }
+        release_writer(lane)
+        return 0
     }
     0
 }
@@ -177,8 +224,10 @@ priv fn scaled(x: f32, gain: f32) -> f32 { if std.f32.is_finite(x) { x * gain } 
 /// Apply a strip to one client's interleaved stereo `samples` in place and copy the result to its
 /// lane at frame `at`. Runs on the IO thread: no allocation, no lock and no waiting.
 priv fn process(board: u64, client: u32, at: u64, frames: u64, samples: u64) -> bool needs { std.Unsafe, System } {
-    let lane = find_lane(board, client)
-    if lane == 0 || samples == 0 || frames > MAX_FRAMES { return false }
+    if client == 0 || samples == 0 || frames == 0 || frames > MAX_FRAMES || at >= 9007199254740992 { return false }
+    let lane = writer_for(board, client)
+    if lane == 0 { return false }
+    defer release_writer(lane)
     let strip = strip_at(board, System.load32(lane + STRIP, RELAXED))
     let goal = std.f32.from_bits(System.load32(strip + GAIN, RELAXED))
     if System.load32(strip + MUTED, RELAXED) != 0 { goal = 0.0 }
@@ -193,6 +242,7 @@ priv fn process(board: u64, client: u32, at: u64, frames: u64, samples: u64) -> 
         // first, so that a reader in the middle of a copy notices before its slots are used again.
         System.store64(lane + END, 0, RELEASE)
         System.store64(lane + START, at, RELEASE)
+        let _ = System.add64(lane + EPOCH, 1, RELEASE)
         from = at
     }
     // Slots are released and acquired one by one. Whoever sees a new sample also sees every END before it.
@@ -234,10 +284,11 @@ pub fn newest(board: u64) -> u64 needs { std.Unsafe, System } {
 pub fn mix(board: u64, route: u32, from: u64, mut out: [f32]) -> u32 needs { std.Unsafe, System } {
     for x in mut out { x = 0.0 }
     let frames = std.num.min(out.len() / 2, HISTORY_FRAMES)
-    if board == 0 || System.load64(board, ACQUIRE) != MAGIC { return 0 }
+    if board == 0 || from >= 9007199254740992 || System.load64(board, ACQUIRE) != MAGIC { return 0 }
     let heard: u32 = 0
     for index in 0..LANES {
         let lane = lane_at(board, index)
+        let epoch = System.load64(lane + EPOCH, ACQUIRE)
         let client = System.load32(lane + CLIENT, ACQUIRE)
         if client == 0 { continue }
         let strip = System.load32(lane + STRIP, RELAXED)
@@ -257,7 +308,8 @@ pub fn mix(board: u64, route: u32, from: u64, mut out: [f32]) -> u32 needs { std
             for i in 0..count { copy[i] = System.load64(slot(lane, next + i), ACQUIRE) }
             // Checked after the copy: still the same client and timeline, and not lapped.
             let now = System.load64(lane + END, ACQUIRE)
-            if now < end || now > next + HISTORY_FRAMES || System.load64(lane + START, ACQUIRE) != start || System.load32(lane + CLIENT, ACQUIRE) != client { break }
+            if now < end || now > next + HISTORY_FRAMES || System.load64(lane + START, ACQUIRE) != start
+                || System.load32(lane + CLIENT, ACQUIRE) != client || System.load64(lane + EPOCH, ACQUIRE) != epoch { break }
             for i in 0..count {
                 let at = (next + i - from) * 2
                 out[at] += std.f32.from_bits((copy[i] & 0xffffffff).to_u32())

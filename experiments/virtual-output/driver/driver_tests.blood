@@ -68,3 +68,47 @@ test "a board has room for its tables and is laid out without overlap" {
     assert BOARD_BYTES - lane_at(0, LANES) < 16384
     assert NAME + MAX_NAME < STRIP_BYTES && END + 8 <= LANE_HEADER
 }
+
+test "a removed client keeps ownership of its in-flight buffer until it leaves" {
+    provide { std.Unsafe, System } {
+        let board = new_board()
+        assert board != 0
+        defer { let _ = System.unmap(board, BOARD_BYTES) }
+        let .Some(music) = claim_strip(board, "Music") else { assert false; return }
+        let .Some(call) = claim_strip(board, "Call") else { assert false; return }
+        assert open_lane(board, 5, 100, music)
+        let lane = find_lane(board, 5)
+        assert lane != 0 && writer_for(board, 5) == 0
+        System.store32(lane + IO, 1, RELEASE)
+        let epoch = System.load64(lane + EPOCH, ACQUIRE)
+        assert writer_for(board, 5) == lane && writer_for(board, 5) == 0
+        // Pause this writer at a known point instead of relying on timing.
+        assert close_lane(board, 5) && open_lane(board, 5, 200, call)
+        let other = find_lane(board, 5)
+        assert other != 0 && other != lane
+        System.store64(lane + END, 1024, RELEASE)
+        assert newest(board) == 0 && System.load64(other + END, ACQUIRE) == 0
+        release_writer(lane)
+        assert close_lane(board, 5) && open_lane(board, 9, 300, call)
+        assert find_lane(board, 9) == lane && System.load64(lane + END, ACQUIRE) == 0
+        assert System.load64(lane + EPOCH, ACQUIRE) > epoch
+    }
+}
+
+test "a pending writer prevents a partial clock reset with no leaked claims" {
+    provide { std.Unsafe, System } {
+        let board = new_board()
+        assert board != 0
+        defer { let _ = System.unmap(board, BOARD_BYTES) }
+        let first = lane_at(board, 0)
+        let last = lane_at(board, LANES - 1)
+        System.store64(first + END, 1000, RELEASE)
+        assert claim_writer(last) && !empty_lanes(board)
+        assert System.load64(first + END, ACQUIRE) == 1000
+        assert claim_writer(first)
+        release_writer(first)
+        release_writer(last)
+        assert empty_lanes(board) && System.load64(first + END, ACQUIRE) == 0
+        for i in 0..LANES { assert System.load32(lane_at(board, i) + WRITERS, ACQUIRE) == 0 }
+    }
+}

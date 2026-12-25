@@ -35,6 +35,7 @@ device hidden and driver released, rehearsal passed
 - **Per-client audio.** The driver asks for the `ProcessOutput` operation, which carries a client ID, and handles each client before any mixing. Gain changes and mutes glide over 10 ms, and new clients fade in.
 - **Settings per app.** Custom properties take a bundle ID and a number. They can be set before the app connects and survive a reconnect. Tools without a bundle ID are known by process ID.
 - **A board for a companion app.** Each client has a lane in one block of memory without pointers, addressed by device time. A reader sums the lanes of one route. The tests read it through a second mapping that is read-only and sits at another address.
+- **Safe handoffs between clients.** A late writer holds its lane until it finishes. New clients skip busy slots. A clock restart clears the old timeline only when every writer has left. The reader checks the client and timeline again after copying each block of up to 128 frames and drops overwritten samples.
 - **A device that comes and goes.** The device list is empty until a companion asks for the device, and the host is notified of both changes.
 
 The tests also cover struct layouts, 47 properties, clock restarts, gaps, ring wraps, refused input and a reader racing an IO thread. They pass with the address and undefined behavior sanitizers, for example `blood test --release --asan`. The thread sanitizer reports nothing either, but it cannot see the atomics here, which are library calls. The lock-free reader rests on its ordering rules and two threaded tests. One test caps Blood heap allocations in the IO path at zero.
@@ -51,7 +52,7 @@ echo '#include <CoreAudio/AudioServerPlugIn.h>' |
 - **Whether Core Audio accepts it.** `coreaudiod` has never loaded this driver. The fake host follows the header, and the real one may ask for more or call in another order.
 - **The recording indicator and latency.** Both need a live installation and measurements.
 - **Real-time safety.** The IO path takes no lock and does no blocking work of its own. Blood wraps every C entry point in a trap handler, and the first call on a new thread may set up thread storage. That needs measuring on a real IO thread.
-- **Behavior after a bug.** The header that Blood 0.0.19 generates says a trapped call returns zero, which Core Audio reads as success. A trap also skips `defer`, so it can leave the settings lock held. No test triggers a trap, but a real driver needs an answer to this.
+- **Behavior after a bug.** The header that Blood 0.0.19 generates says a trapped call returns zero, which Core Audio reads as success. A trap also skips `defer`, so it can leave the settings lock or an audio lane held. No test triggers a trap, but a real driver needs an answer to this.
 
 ## What is missing
 
