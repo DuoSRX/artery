@@ -432,7 +432,7 @@ priv fn zero_time_stamp(instance: u64, device: u32, _client: u32, out_sample: u6
         if device != DEVICE { return BAD_OBJECT }
         let seed: u64 = 0
         let anchor: u64 = 0
-        loop {
+        let stable = for _ in 0..64 {
             let s1 = System.load64(instance + SEED, ACQUIRE)
             if s1 == 0 {
                 poke<f64>(out_sample, 0.0)
@@ -445,9 +445,10 @@ priv fn zero_time_stamp(instance: u64, device: u32, _client: u32, out_sample: u6
             if System.load64(instance + SEED, ACQUIRE) == s1 {
                 seed = s1 / 2
                 anchor = a
-                break
+                break true
             }
-        }
+        } else { false }
+        if !stable { return ILLEGAL }
         let (sample, host) = clock_at(anchor, System.now(), peek<f64>(instance + TICKS))
         poke<f64>(out_sample, sample)
         poke<u64>(out_host, host)
