@@ -1,0 +1,111 @@
+namespace mixer
+
+priv fn example() -> Session {
+    let s = defaults()
+    chat(mut s, "chat", "Discord")
+    set(mut s, Channel { id: "chat", level: 80, record: true })
+    set(mut s, Channel { id: "game", level: 60, record: true, send: 35 })
+    set(mut s, Channel { id: "music", level: 40 })
+    s
+}
+
+test "one control balances only what I hear" {
+    let s = example()
+    tilt(mut s, -50)
+    assert monitor(s, channel(s, "chat")) == 0.8
+    assert monitor(s, channel(s, "game")) == 0.3
+    assert monitor(s, channel(s, "music")) == 0.2
+    assert monitor(s, channel(s, "new")) == 0.5
+    assert recording(channel(s, "game")) == 0.35
+    tilt(mut s, 50)
+    assert monitor(s, channel(s, "chat")) == 0.4
+    assert monitor(s, channel(s, "game")) == 0.6
+    assert monitor(s, channel(s, "music")) == 0.4
+    set(mut s, Channel { id: "chat", level: 50 })
+    assert monitor(s, channel(s, "chat")) == 0.25
+    tilt(mut s, 0)
+    assert monitor(s, channel(s, "chat")) == 0.5
+}
+
+test "a scene change resets temporary controls and retains per-app routing" {
+    let s = example()
+    device(mut s, "headphones")
+    set(mut s, Channel { id: "desk", level: 40, output: "speakers", exempt: true })
+    master(mut s, 75)
+    tilt(mut s, -90)
+    assert monitor(s, channel(s, "desk")) == 0.3
+    isolate(mut s, "game")
+    s.quiet = true
+    select(mut s, 2)
+    assert s.position == 0 && s.solo == "" && !s.quiet
+    assert channel(s, "game").level == 100 && scene(s).output == ""
+    select(mut s, 0)
+    assert channel(s, "game").level == 60 && scene(s).output == "headphones"
+    assert channel(s, "desk").output == "speakers"
+    select(mut s, 20)
+    assert scene(s).name == "Gaming"
+}
+
+test "source mute blocks every enabled send, monitor solo leaves record alone" {
+    let s = example()
+    isolate(mut s, "chat")
+    tilt(mut s, -80)
+    assert monitor(s, channel(s, "game")) == 0.0
+    assert recording(channel(s, "game")) == 0.35
+    s.quiet = true
+    assert monitor(s, channel(s, "chat")) == 0.0
+    assert recording(channel(s, "chat")) == 1.0
+    s.quiet = false
+    let ch = channel(s, "chat")
+    ch.muted = true
+    set(mut s, move ch)
+    assert monitor(s, channel(s, "chat")) == 0.0
+    assert recording(channel(s, "chat")) == 0.0
+}
+
+test "lift and chat selection deliberately center the wheel" {
+    let s = example()
+    adjust(mut s, -35)
+    lift(mut s, true)
+    assert s.position == 0
+    adjust(mut s, 100)
+    assert monitor(s, channel(s, "game")) == 1.0
+    assert monitor(s, channel(s, "chat")) == 0.8
+    chat(mut s, "music", "Music")
+    assert s.position == 0 && scene(s).chat == "music"
+    tilt(mut s, -50)
+    assert monitor(s, channel(s, "music")) > 0.4
+    assert monitor(s, channel(s, "chat")) == 0.8
+}
+
+test "JSON preserves choices but never live state" {
+    let s = example()
+    adjust(mut s, 70)
+    isolate(mut s, "game")
+    s.quiet = true
+    lift(mut s, true)
+    adjust(mut s, -35)
+    let data = std.json.encode(s.prefs)
+    let .Some(t) = decode(data) else { assert false; return }
+    assert t.position == 0 && t.solo == "" && !t.quiet
+    assert channel(t, "game").send == 35 && scene(t).lift
+    assert scene(t).chat_name == "Discord"
+    assert decode("{").is_none()
+    s.prefs.active = 90
+    assert decode(std.json.encode(s.prefs)).is_none()
+    s.prefs.active = 1
+    s.prefs.version = 2
+    assert decode(std.json.encode(s.prefs)).is_none()
+}
+
+test "atomic save and reload preserve the last good file on invalid edits" {
+    provide { std.sys.MemFs } {
+        let folder = "Library/Application Support/Artery"
+        let s = example()
+        assert save(folder, s)
+        s.prefs.scenes[0].master = 999
+        assert !save(folder, s)
+        let .Some(t) = load(folder) else { assert false; return }
+        assert scene(t).master == 100 && channel(t, "game").level == 60
+    }
+}

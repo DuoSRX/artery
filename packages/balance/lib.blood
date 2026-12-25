@@ -1,0 +1,175 @@
+namespace balance
+
+// Reference for Artery's game/chat wheel. No platform calls and no audio device.
+@derive(Copy, Eq)
+pub enum Group { Chat, Other, Exempt }
+
+@derive(Copy, Eq)
+pub enum Mode { Headset, Lift }
+
+@derive(Copy, Eq)
+pub enum Bus { Listen, Record, Stream }
+
+// Negative favors the chat group. A single wheel gesture stops at the
+// center detent even if a large delta would otherwise jump past it.
+pub fn nudge(position: i32, delta: i32) -> i32 {
+    let p = std.num.clamp(position, -100, 100)
+    let q = std.num.clamp(p + std.num.clamp(delta, -200, 200), -100, 100)
+    if (p < 0 && q > 0) || (p > 0 && q < 0) { return 0 }
+    q
+}
+
+// Absolute controls use a small snap zone. Nudges operate on the result.
+pub fn snap(raw: i32) -> i32 {
+    let p = std.num.clamp(raw, -100, 100)
+    if p >= -3 && p <= 3 { 0 } else { p }
+}
+
+// Run on the control thread. The supplied base is a linear fader in [0, 1].
+// Resolve routing and mute first. Apply the output master once, after summing.
+@budget(max_heap_allocs: 0)
+pub fn target(base: f32, group: Group, bus: Bus, mode: Mode, position: i32) -> f32 {
+    if !std.f32.is_finite(base) { return 0.0 }
+    let g = std.f32.clamp(base, 0.0, 1.0)
+    if bus != Bus.Listen || group == Group.Exempt || position == 0 || g == 0.0 {
+        return g
+    }
+    let x = std.num.clamp(position, -100, 100).to_f32() / 100.0
+    let toward = if group == Group.Chat { 0.0 - x } else { x }
+    match mode {
+        Mode.Headset => g * (1.0 + std.f32.min(toward, 0.0)),
+        Mode.Lift => std.f32.min(1.0, g * std.f32.pow(10.0, 0.3 * std.f32.max(toward, 0.0))),
+    }
+}
+
+// One ramp per independently controlled gain. Each stereo frame advances it
+// once, regardless of the buffer size. Identical snapshots do not restart it.
+@derive(Copy)
+pub struct Ramp {
+    pub current: f32
+    pub goal: f32
+    pub remaining: u32 = 0
+    priv step: f32 = 0.0
+}
+
+pub fn at_gain(value: f32) -> Ramp {
+    Ramp { current: value, goal: value }
+}
+
+@budget(max_heap_allocs: 0)
+pub fn retarget(mut r: Ramp, value: f32, frames: u32) {
+    if r.goal == value && frames != 0 { return }
+    r.goal = value
+    r.remaining = frames
+    if frames == 0 { r.current = value } else { r.step = (value - r.current) / frames.to_f32() }
+}
+
+@budget(max_heap_allocs: 0)
+pub fn next_gain(mut r: Ramp) -> f32 {
+    if r.remaining == 0 { return r.current }
+    if r.remaining == 1 {
+        r.current = r.goal
+    } else {
+        r.current = r.goal - r.step * (r.remaining - 1).to_f32()
+    }
+    r.remaining -= 1
+    r.current
+}
+
+test "a turn through zero lands on the center detent" {
+    assert nudge(-2, 5) == 0 && nudge(2, -5) == 0
+    assert nudge(0, 5) == 5 && nudge(95, 10) == 100
+    assert snap(-3) == 0 && snap(3) == 0 && snap(4) == 4
+    assert snap(-170) == -100 && snap(131) == 100
+}
+
+test "headset center restores the two different base faders exactly" {
+    assert target(0.8, .Chat, .Listen, .Headset, 0) == 0.8
+    assert target(0.6, .Other, .Listen, .Headset, 0) == 0.6
+    assert target(0.8, .Chat, .Listen, .Headset, -50) == 0.8
+    assert target(0.6, .Other, .Listen, .Headset, -50) == 0.3
+    assert target(0.8, .Chat, .Listen, .Headset, 50) == 0.4
+    assert target(0.6, .Other, .Listen, .Headset, 50) == 0.6
+    assert target(0.8, .Chat, .Listen, .Headset, 100) == 0.0
+    assert target(0.6, .Other, .Listen, .Headset, -100) == 0.0
+}
+
+test "lift raises just the chosen side with a unity ceiling" {
+    let loud = target(0.4, .Chat, .Listen, .Lift, -100)
+    assert std.f32.abs(loud - 0.798105) < 0.00001
+    assert target(0.9, .Chat, .Listen, .Lift, -100) == 1.0
+    assert target(0.6, .Other, .Listen, .Lift, -100) == 0.6
+    assert target(0.9, .Other, .Listen, .Lift, 60) == 1.0
+    assert target(0.6, .Chat, .Listen, .Lift, 60) == 0.6
+    assert target(0.5, .Other, .Listen, .Lift, 0) == 0.5
+}
+
+test "an entire sweep leaves recordings streams mutes and exemptions alone" {
+    let positions: u32 = 0
+    for mode in [Mode.Headset, Mode.Lift] {
+        let p: i32 = -100
+        while p <= 100 {
+            for group in [Group.Chat, Group.Other] {
+                assert target(0.67, group, .Record, mode, p) == 0.67
+                assert target(0.41, group, .Stream, mode, p) == 0.41
+                assert target(0.0, group, .Listen, mode, p) == 0.0
+            }
+            assert target(0.75, .Exempt, .Listen, mode, p) == 0.75
+            positions += 1
+            p += 1
+        }
+    }
+    assert positions == 402
+}
+
+test "left and right are symmetric and monotonic for all positions" {
+    let positions: u32 = 0
+    for mode in [Mode.Headset, Mode.Lift] {
+        let previous: f32 = 1.0
+        let p: i32 = -100
+        while p <= 100 {
+            let g = target(0.6, .Chat, .Listen, mode, p)
+            assert g >= 0.0 && g <= previous
+            assert g == target(0.6, .Other, .Listen, mode, 0 - p)
+            previous = g
+            positions += 1
+            p += 1
+        }
+    }
+    assert positions == 402
+}
+
+test "a 10 ms ramp at 48 kHz spans buffer boundaries and can reverse" {
+    let r = at_gain(1.0)
+    retarget(mut r, 0.0, 480)
+    for _ in 0..128 { let _ = next_gain(mut r) }
+    retarget(mut r, 0.0, 480)
+    assert r.remaining == 352
+    for _ in 0..112 { let _ = next_gain(mut r) }
+    assert std.f32.abs(r.current - 0.5) < 0.0001
+    let before = r.current
+    retarget(mut r, 1.0, 480)
+    let first = next_gain(mut r)
+    assert first > before && first - before < 0.002
+    for _ in 0..479 { let _ = next_gain(mut r) }
+    assert r.remaining == 0 && r.current == 1.0
+}
+
+test "changing a fader while tilted preserves the edit at center" {
+    let levels: [f32; 3] = [0.6, 0.4, 0.0]
+    for base in levels {
+        let tilted = target(base, .Other, .Listen, .Headset, -50)
+        assert tilted == base * 0.5
+        assert target(base, .Other, .Listen, .Headset, 0) == base
+    }
+}
+
+test "zero-frame changes and a full fade land exactly on their targets" {
+    let r = at_gain(0.0)
+    retarget(mut r, 0.7, 0)
+    assert next_gain(mut r) == 0.7
+    retarget(mut r, 0.0, 441)
+    for _ in 0..441 { let _ = next_gain(mut r) }
+    assert r.current == 0.0 && r.remaining == 0
+}
+

@@ -1,0 +1,7 @@
+.blood/
+.build/
+.DS_Store
+dist/
+*.dSYM/
+*.trace/
+*.profraw

@@ -1,0 +1,141 @@
+namespace mixer
+
+// Persist only deliberate choices. Core Audio object IDs and live controls
+// are valid during a single run, and stay outside the JSON schema.
+@derive(std.Json)
+pub struct Channel {
+    pub id: str
+    pub level: u32 = 100
+    pub muted: bool = false
+    pub exempt: bool = false
+    pub listen: bool = true
+    pub output: str = ""
+    pub record: bool = false
+    pub send: u32 = 100
+}
+
+@derive(std.Json)
+pub struct Scene {
+    pub name: str
+    pub chat: str = "com.hnc.Discord"
+    pub chat_name: str = "Discord"
+    pub lift: bool = false
+    pub master: u32 = 100
+    pub output: str = ""
+    pub channels: Vec<Channel> = []
+}
+
+@derive(std.Json)
+pub struct Settings {
+    pub version: u32 = 1
+    pub active: u64 = 0
+    pub scenes: Vec<Scene>
+    pub reduce_motion: bool = false
+}
+
+pub struct Session {
+    pub prefs: Settings
+    pub position: i32 = 0
+    pub solo: str = ""
+    pub quiet: bool = false
+}
+
+pub fn defaults() -> Session {
+    Session { prefs: Settings { scenes: [
+        Scene { name: "Gaming" },
+        Scene { name: "Everyday" },
+        Scene { name: "Focus" },
+        Scene { name: "Studio" }
+    ] } }
+}
+
+pub fn scene(s: Session) -> view Scene from { s } {
+    s.prefs.scenes[s.prefs.active]
+}
+
+pub fn select(mut s: Session, index: u64) {
+    if index >= s.prefs.scenes.len() || s.prefs.active == index { return }
+    s.prefs.active = index
+    s.position = 0
+    s.solo = ""
+    s.quiet = false
+}
+
+pub fn chat(mut s: Session, id: str, name: str) {
+    let i = s.prefs.active
+    s.prefs.scenes[i].chat = id.clone()
+    s.prefs.scenes[i].chat_name = name.clone()
+    s.position = 0
+}
+
+pub fn lift(mut s: Session, on: bool) {
+    let i = s.prefs.active
+    if s.prefs.scenes[i].lift != on {
+        s.prefs.scenes[i].lift = on
+        s.position = 0
+    }
+}
+
+pub fn master(mut s: Session, level: u32) {
+    let i = s.prefs.active
+    s.prefs.scenes[i].master = std.num.min(level, 100)
+}
+
+pub fn device(mut s: Session, uid: str) {
+    let i = s.prefs.active
+    s.prefs.scenes[i].output = uid.clone()
+}
+
+pub fn channel(s: Session, id: str) -> Channel {
+    for ch in scene(s).channels {
+        if ch.id == id { return ch.clone() }
+    }
+    Channel { id: id.clone() }
+}
+
+pub fn set(mut s: Session, move ch: Channel) {
+    let i = s.prefs.active
+    if ch.id.len() == 0 || ch.level > 100 || ch.send > 100 { return }
+    for item in mut s.prefs.scenes[i].channels {
+        if item.id == ch.id {
+            item = ch
+            return
+        }
+    }
+    s.prefs.scenes[i].channels.push(ch)
+}
+
+pub fn group(s: Session, ch: Channel) -> balance.Group {
+    if ch.id == scene(s).chat { .Chat }
+    else if ch.exempt { .Exempt }
+    else { .Other }
+}
+
+pub fn adjust(mut s: Session, delta: i32) {
+    s.position = balance.nudge(s.position, delta)
+}
+
+pub fn tilt(mut s: Session, position: i32) {
+    s.position = balance.snap(position)
+}
+
+pub fn isolate(mut s: Session, id: str) {
+    if s.solo == id { s.solo = "" } else { s.solo = id.clone() }
+}
+
+pub fn effective(s: Session, ch: Channel) -> f32 {
+    if ch.muted || !ch.listen || (s.solo != "" && s.solo != ch.id) { return 0.0 }
+    let mode = if scene(s).lift { balance.Mode.Lift } else { balance.Mode.Headset }
+    balance.target(ch.level.to_f32() / 100.0, group(s, ch), .Listen, mode, s.position)
+}
+
+pub fn monitor(s: Session, ch: Channel) -> f32 {
+    if s.quiet { return 0.0 }
+    effective(s, ch) * (scene(s).master.to_f32() / 100.0)
+}
+
+// Recording is explicitly opted in per source, independently of listening.
+pub fn recording(ch: Channel) -> f32 {
+    if ch.muted || !ch.record { return 0.0 }
+    ch.send.to_f32() / 100.0
+}
