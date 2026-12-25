@@ -184,7 +184,9 @@ priv fn overlay(mut s: Surface, m: Model) needs { paint.Native } {
 priv fn draw(mut s: Surface, m: Model, seconds: f32) needs { paint.Native } {
     if sync_vials(mut s.vials, m) { s.tides = FaderTides {} }
     turn_faders(mut s.tides, seconds, m.mix.prefs.reduce_motion)
+    let before = s.vials.clock
     if m.view_id == PATCH { board(mut s, m, seconds) }
     else { panel(mut s, m, seconds) }
+    if s.vials.clock == before && seconds != before { s.vials.clock = -1.0 }
     overlay(mut s, m)
 }

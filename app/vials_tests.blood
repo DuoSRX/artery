@@ -220,3 +220,20 @@ test "changing apps never carries another app’s peak into the same slot" {
     m.selected = 0
     assert sync_vials(mut v, m) && !sync_vials(mut v, m)
 }
+
+test "a panel frame with no visible vials stops reporting restlessness immediately" {
+    provide { paint.Native } {
+        let s = create_surface(false)
+        defer paint.destroy(s.canvas)
+        let m = demo()
+        draw(mut s, m, 1.0)
+        assert restless(s.vials, 1.03)
+        for a in m.sources {
+            let ch = mixer.channel(m.mix, a.id)
+            ch.bypassed = true
+            mixer.set(mut m.mix, move ch)
+        }
+        draw(mut s, m, 1.033)
+        assert !restless(s.vials, 1.033)
+    }
+}
