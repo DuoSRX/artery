@@ -1,0 +1,173 @@
+namespace rehearsal
+
+test "an empty or malformed pull clears the entire destination and never touches a device" {
+    provide { std.Unsafe } { provide { driver.System } {
+        let f = Follower {}
+        let scratch = constant(MAX_PULL + 8, 0.25, 0.25)
+        let block = constant(MAX_PULL + 1, 2.0, 2.0)
+        assert driver.timeline(0) == 0
+        assert !follow_route(mut f, 0, 0, mut scratch, mut block) && all_near(block, 0.0, 0.0)
+        for size in [0u64, 1, 2, 5, 128, 2048] {
+            for i in 0..size { block[i] = 9.0 }
+            assert !follow_route(mut f, 0, 0, mut scratch, mut block[..size])
+            for i in 0..size { assert near(block[i], 0.0) }
+        }
+        assert !follow_route(mut f, 0, 0, mut scratch[..100], mut block[..512])
+        assert !follow_route(mut f, 0, 256, mut scratch, mut block[..512])
+    } }
+}
+
+test "a stopped producer cannot replay its last block and resuming needs fresh frames" {
+    provide { std.Unsafe } { provide { driver.System, driver.Exports, Table, Lab } {
+        let h = build()
+        defer h.close()
+        let board = Table.board(driver.Exports.board().raw(), h.this)
+        let f = Follower {}
+        let scratch = constant(MAX_PULL + 8, 0.0, 0.0)
+        let heard = constant(256, 7.0, 7.0)
+        assert h.connect(5, 100, MUSIC) == driver.OK
+        let music = constant(2048, 0.5, -0.25)
+        assert h.play(5, 0.0, mut music) == driver.OK
+        for i in 0..5 {
+            assert follow_route(mut f, board, 0, mut scratch, mut heard)
+            if i == 0 {
+                assert near(heard[0], 0.5 / 128.0) && near(heard[1], -0.25 / 128.0)
+                assert all_near(heard[256..], 0.5, -0.25)
+            } else { assert all_near(heard, 0.5, -0.25) }
+        }
+        for _ in 0..100 {
+            assert !follow_route(mut f, board, 0, mut scratch, mut heard)
+            assert all_near(heard, 0.0, 0.0)
+        }
+        let fresh = constant(512, -0.4, 0.2)
+        for i in 0..4u64 {
+            assert h.play(5, (2048 + i * 512).to_f64(), mut fresh) == driver.OK
+            let ok = follow_route(mut f, board, 0, mut scratch, mut heard)
+            if i < 3 { assert !ok && all_near(heard, 0.0, 0.0) }
+            else { assert ok && all_near(heard[256..], -0.4, 0.2) }
+        }
+    } }
+}
+
+test "a clock restart reaching the same frame count resets position, playback speed and fade" {
+    provide { std.Unsafe } { provide { driver.System, driver.Exports, Table, Lab, Mach } {
+        let h = build()
+        let board = map_read_only(Table.board(driver.Exports.board().raw(), h.this))
+        assert board != 0
+        defer unmap(board)
+        let f = Follower {}
+        let scratch = constant(MAX_PULL + 8, 0.0, 0.0)
+        let heard = constant(256, 0.0, 0.0)
+        assert h.connect(5, 100, MUSIC) == driver.OK
+        let first = driver.timeline(board)
+        assert first != 0
+        let music = constant(2048, 0.5, -0.25)
+        assert h.play(5, 0.0, mut music) == driver.OK
+        assert follow_route(mut f, board, 0, mut scratch, mut heard)
+        assert follow_route(mut f, board, 0, mut scratch, mut heard)
+        assert f.ppm < 0.0 && f.cursor > 768
+        assert Table.transport(h.table.stop_io, h.this, driver.DEVICE, 5) == driver.OK
+        assert Table.transport(h.table.start_io, h.this, driver.DEVICE, 5) == driver.OK
+        let next = driver.timeline(board)
+        assert next != first && next != 0
+        let replacement = constant(2048, -0.2, 0.1)
+        assert h.play(5, 0.0, mut replacement) == driver.OK
+        assert driver.newest(board) == 2048
+        assert follow_route(mut f, board, 0, mut scratch, mut heard)
+        assert f.ppm == 0.0 && f.fraction == 0.0 && f.cursor == 768
+        assert near(heard[0], -0.2 / 128.0) && all_near(heard[256..], -0.2, 0.1)
+        assert h.close() == 0 && driver.timeline(board) == 0
+        assert !follow_route(mut f, board, 0, mut scratch, mut heard)
+        assert all_near(heard, 0.0, 0.0) && f.cursor == 0
+    } }
+}
+
+test "an output held up past readable history goes silent and recovers on new data" {
+    provide { std.Unsafe } { provide { driver.System, driver.Exports, Table, Lab } {
+        let h = build()
+        defer h.close()
+        let board = Table.board(driver.Exports.board().raw(), h.this)
+        let f = Follower {}
+        let scratch = constant(MAX_PULL + 8, 0.0, 0.0)
+        let heard = constant(MAX_PULL, 5.0, 5.0)
+        assert h.connect(5, 100, MUSIC) == driver.OK
+        let samples = constant(2048, 0.3, -0.3)
+        assert h.play(5, 0.0, mut samples) == driver.OK
+        assert follow_route(mut f, board, 0, mut scratch, mut heard)
+        for i in 1..12u64 { assert h.play(5, (i * 2048).to_f64(), mut samples) == driver.OK }
+        assert !follow_route(mut f, board, 0, mut scratch, mut heard) && all_near(heard, 0.0, 0.0)
+        let fresh = constant(2048, 0.125, -0.25)
+        assert h.play(5, 24576.0, mut fresh) == driver.OK
+        assert follow_route(mut f, board, 0, mut scratch, mut heard)
+        assert all_near(heard[256..], 0.125, -0.25)
+    } }
+}
+
+test "the drift controller stays bounded and converges in the correcting direction" {
+    for block in [1u64, 64, 128, 257, 512, 1024] {
+        let f = Follower {}
+        for _ in 0..5000 {
+            let slow = rate_step(mut f, 800, block)
+            assert slow >= 0.9985 && slow < 1.0
+        }
+        for _ in 0..5000 {
+            let fast = rate_step(mut f, 2500, block)
+            assert fast >= 0.9985 && fast <= 1.0015
+        }
+        assert f.ppm > 0.0
+    }
+}
+
+test "the simulated output clips the final sum without changing the shared samples" {
+    provide { std.Unsafe } { provide { driver.System, driver.Exports, Table, Lab } {
+        let h = build()
+        defer h.close()
+        let board = Table.board(driver.Exports.board().raw(), h.this)
+        let f = Follower {}
+        let scratch = constant(MAX_PULL + 8, 0.0, 0.0)
+        let heard = constant(256, 0.0, 0.0)
+        assert h.connect(5, 100, MUSIC) == driver.OK && h.connect(6, 101, CALL) == driver.OK
+        for client in [5u32, 6] {
+            let signal = constant(2048, 0.9, -0.75)
+            assert h.play(client, 0.0, mut signal) == driver.OK
+        }
+        assert follow_route(mut f, board, 0, mut scratch, mut heard)
+        assert all_near(heard[256..], 1.0, -1.0)
+        assert driver.mix(board, 0, 512, mut heard) == 2 && all_near(heard, 1.8, -1.5)
+        for client in [5u32, 6] {
+            let signal = constant(2048, 3.0e38, -3.0e38)
+            assert h.play(client, 2048.0, mut signal) == driver.OK
+        }
+        f = Follower {}
+        assert follow_route(mut f, board, 0, mut scratch, mut heard)
+        for x in heard { assert std.f32.is_finite(x) && std.f32.abs(x) <= 1.0 }
+    } }
+}
+
+test "one missing producer callback exhausts the short reserve and only that reader has to restart" {
+    provide { std.Unsafe } { provide { driver.System, driver.Exports, Table, Lab } {
+        let h = build()
+        defer h.close()
+        let board = Table.board(driver.Exports.board().raw(), h.this)
+        let quick = Follower { reserve: 512 }
+        let normal = Follower {}
+        let scratch = constant(MAX_PULL + 8, 0.0, 0.0)
+        let out = constant(256, 9.0, 9.0)
+        assert h.connect(5, 100, MUSIC) == driver.OK
+        let earlier = constant(2048, 0.25, 0.125)
+        assert h.play(5, 0.0, mut earlier) == driver.OK
+        assert follow_route(mut quick, board, 0, mut scratch, mut out)
+        assert follow_route(mut normal, board, 0, mut scratch, mut out)
+        // No new audio at the next deadline. The cubic needs a lookahead.
+        assert !follow_route(mut quick, board, 0, mut scratch, mut out)
+        assert all_near(out, 0.0, 0.0) && quick.reserve == 512
+        assert follow_route(mut normal, board, 0, mut scratch, mut out)
+        assert all_near(out, 0.25, 0.125)
+        let fresh = constant(768, -0.5, -0.25)
+        assert h.play(5, 2048.0, mut fresh) == driver.OK
+        assert follow_route(mut quick, board, 0, mut scratch, mut out)
+        assert quick.cursor == 2560 && all_near(out[256..], -0.5, -0.25)
+        let invalid = Follower { reserve: 256 }
+        assert !follow_route(mut invalid, board, 0, mut scratch, mut out) && all_near(out, 0.0, 0.0)
+    } }
+}

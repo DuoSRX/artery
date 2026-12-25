@@ -6,7 +6,7 @@
 /// keeps clients aligned with each other and lets each output read at its own pace.
 namespace driver
 
-// Header, 128 bytes      MAGIC, then the sample rate
+// Header, 128 bytes      MAGIC, sample rate, clock generation
 // STRIPS x STRIP_BYTES   settings, written under the driver's lock
 // LANES x LANE_BYTES     identity, writer state and samples
 pub const STRIPS: u32 = 32
@@ -22,6 +22,7 @@ pub const RAMP_FRAMES: u32 = 480
 pub const MAX_ROUTE: u32 = 255
 
 priv const MAGIC: u64 = 0x3130544f56545241
+priv const TIMELINE: u64 = 16
 priv const HEADER_BYTES: u64 = 128
 priv const STRIP_BYTES: u64 = 256
 priv const LANE_HEADER: u64 = 256
@@ -88,6 +89,7 @@ priv fn new_board() -> u64 needs { System } {
     // Touch every page now, so that the IO thread never meets a fresh one.
     let _ = System.fill(board, 0, BOARD_BYTES)
     System.store32(board + 8, RATE, RELAXED)
+    System.store64(board + TIMELINE, 2, RELAXED)
     System.store64(board, MAGIC, RELEASE)
     board
 }
@@ -208,12 +210,24 @@ priv fn empty_lanes(board: u64) -> bool needs { std.Unsafe, System } {
             return false
         }
     }
+    // An even generation identifies a complete timeline. Mark the whole
+    // table unavailable while individual lanes are on different clocks.
+    let _ = System.add64(board + TIMELINE, 1, RELEASE)
     for i in 0..LANES {
         let lane = lane_at(board, i)
         clear_audio(lane)
         release_writer(lane)
     }
+    let _ = System.add64(board + TIMELINE, 1, RELEASE)
     true
+}
+
+/// A companion reads this before and after a block. Zero signals that the
+/// board is unavailable. Frame numbers only have meaning within one clock.
+pub fn timeline(board: u64) -> u64 needs { System } {
+    if board == 0 || System.load64(board, ACQUIRE) != MAGIC { return 0 }
+    let generation = System.load64(board + TIMELINE, ACQUIRE)
+    if generation % 2 == 0 { generation } else { 0 }
 }
 
 priv fn find_lane(board: u64, client: u32) -> u64 needs { System } {
