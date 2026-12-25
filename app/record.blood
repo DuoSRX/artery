@@ -118,7 +118,10 @@ priv fn write_tape(mut t: Tape, mut m: Model, r: Audio) -> bool needs { archive.
         t.last_progress = m.now
         if shared < BLOCK_SAMPLES { break }
     }
-    m.record_peak = std.f32.max(unit(loud), m.record_peak * 0.86)
+    let peak = std.f32.max(unit(loud), m.record_peak * 0.86)
+    if peak < 0.00001 { peak = 0.0 }
+    if m.view_id == PATCH && peak_changed(m.record_peak, peak) { m.dirty = true }
+    m.record_peak = peak
     m.now <= t.last_progress + 1300
 }
 

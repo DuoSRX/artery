@@ -1,7 +1,7 @@
 namespace artery
 
 priv fn clock_label(m: Model) -> str {
-    let time = if m.now > m.rec_start { (m.now - m.rec_start) / 1000 } else { 0 }
+    let time = take_seconds(m)
     let a = time / 60
     let b = time % 60
     "${a / 10}${a % 10}:${b / 10}${b % 10}"

@@ -1,0 +1,78 @@
+namespace artery
+
+test "a silent board redraws on input and rests when the movement ends" {
+    let m = Model { mix: mixer.defaults(), view_id: PATCH, now: 1000 }
+    let f = Frames {}
+    let r = Audio {}
+    assert wants_frame(m, f) && wait_ms(m, r, f) == 0
+    let first = frame_time(mut f, m.now)
+    assert first == 0.0
+    m.dirty = false
+    for _ in 0..1000 {
+        m.now += 33
+        assert !wants_frame(m, f) && wait_ms(m, r, f) >= 100
+    }
+    hover(mut m, 90.0, 150.0)
+    assert wants_frame(m, f) && wait_ms(m, r, f) == 0
+    let resumed = frame_time(mut f, m.now)
+    assert resumed > 0.03 && resumed < 0.04
+    m.dirty = false
+    f.moving = true
+    f.next = m.now + 33
+    assert wants_frame(m, f) && wait_ms(m, r, f) == 33
+    m.mix.prefs.reduce_motion = true
+    assert !wants_frame(m, f)
+    m.dirty = true
+    m.view_id = 0
+    assert !wants_frame(m, f)
+}
+
+test "recording drains frequently while an idle timer only redraws when its label changes" {
+    let m = Model { mix: mixer.defaults(), now: 1999, rec_start: 1000, recording: true, dirty: false }
+    let f = Frames {}
+    let r = Audio {}
+    assert !wants_frame(m, f) && wait_ms(m, r, f) <= 10 && clock_label(m) == "00:00"
+    m.now = 2000
+    assert wants_frame(m, f) && clock_label(m) == "00:01"
+    f.timer = 1
+    assert !wants_frame(m, f)
+    m.now += 59000
+    assert wants_frame(m, f) && clock_label(m) == "01:00"
+    m.view_id = 0
+    assert !wants_frame(m, f) && wait_ms(m, r, f) == 10
+}
+
+test "a recording-only channel wakes a resting board without a post-fader signal" {
+    let m = playing()
+    switch_view(mut m, PATCH)
+    m.mix.prefs.reduce_motion = true
+    m.mix.quiet = true
+    m.sources[0].peak = 0.0
+    m.sources[0].input_peak = 0.0
+    m.dirty = false
+    meter_source(mut m, 0, 0.0, 0.8)
+    assert m.dirty && recorded_peak(m) == 0.8
+    m.dirty = false
+    meter_source(mut m, 0, 0.0, 0.8)
+    assert !m.dirty
+    meter_source(mut m, 0, 0.0, 0.0)
+    assert m.dirty && recorded_peak(m) == 0.0
+    m.dirty = false
+    meter_source(mut m, 0, 0.0, 0.0005)
+    assert m.dirty
+    switch_view(mut m, PANEL)
+    m.dirty = false
+    meter_source(mut m, 0, 0.0, 0.6)
+    assert !m.dirty
+}
+
+test "off-page listening activity updates its meter without repainting the current page" {
+    let m = demo()
+    m.dirty = false
+    meter_source(mut m, 4, 0.9, 0.9)
+    assert !m.dirty && m.sources[4].peak == 0.9
+    m.preview = false
+    m.first = 1
+    meter_source(mut m, 4, 0.0, 0.0)
+    assert m.dirty && m.sources[4].peak == 0.0
+}

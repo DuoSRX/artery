@@ -45,6 +45,17 @@ pub fn create() -> Renderer {
     Renderer { light: light_table() }
 }
 
+// A silent, settled cable can keep its last image. Finish the growth,
+// recoil, peak decay and droplets even after audio has stopped.
+pub fn moving(r: Renderer) -> bool {
+    if !r.specks.is_empty() { return true }
+    for s in r.strands {
+        if !s.seen || (s.cable.amount == 0.0 && s.open > 0.0) { return true }
+        if s.cable.amount > 0.0 && (s.open < 1.0 || s.level >= 0.001) { return true }
+    }
+    false
+}
+
 // Draws the cables and their glow over `pixels`, a row-major 0xAARRGGBB image
 // of `width` by `height` physical pixels at `scale` pixels per point. Drawn
 // pixels become opaque. Everything else keeps its value.

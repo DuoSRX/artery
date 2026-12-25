@@ -281,3 +281,24 @@ test "selection is readable on a silent board and follows the new source without
         else { assert bottom > top * 2 }
     }
 }
+
+test "a quiet patchbay can rest after its levels, cables and droplets settle" {
+    let r = create()
+    let c = wire(0, 1)
+    assert !moving(r)
+    advance(mut r, [c], 0.0)
+    assert moving(r)
+    c.level = 0.0
+    advance(mut r, [c], 0.03)
+    assert moving(r)
+    for i in 2..62 { advance(mut r, [c], i.to_f32() * 0.03) }
+    assert !moving(r)
+    advance(mut r, [], 1.86)
+    assert moving(r)
+    for i in 63..110 { advance(mut r, [], i.to_f32() * 0.03) }
+    assert !moving(r)
+    advance(mut r, [c], 3.30)
+    assert moving(r)
+    for i in 111..165 { advance(mut r, [c], i.to_f32() * 0.03) }
+    assert !moving(r)
+}

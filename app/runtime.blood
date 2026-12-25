@@ -78,21 +78,10 @@ priv fn preview_peaks(mut m: Model, elapsed: f32) {
     if !m.mix.prefs.reduce_motion { m.dirty = true }
 }
 
-priv fn wait_ms(m: Model, r: Audio, next_frame: u64) -> u32 {
-    if m.view_id != 0 && m.dirty && next_frame <= m.now { return 0 }
-    if r.busy || m.recording { return 10 }
-    if m.view_id == 0 { return if m.enabled { 95 } else { 700 } }
-    if m.drag != .None { return 6 }
-    if m.dirty || m.enabled || m.preview || m.view_id == PATCH {
-        if next_frame > m.now { return std.num.min(33u64, next_frame - m.now).to_u32() }
-        return 25
-    }
-    130
-}
-
-priv fn present(host: u64, mut s: Surface, m: Model, seconds: f32) needs { desk.Native, paint.Native } {
+priv fn present(host: u64, mut s: Surface, m: Model, mut frames: Frames, seconds: f32) needs { desk.Native, paint.Native } {
     draw(mut s, m, seconds)
     desk.present(host, s.frame, s.base.w, s.base.h)
+    frame_finished(mut frames, m, s, seconds)
 }
 
 priv fn start_model(preview: bool, folder: str, mut writable: bool) -> Model needs { std.sys.Fs, catalog.Native, std.sys.Clock } {
@@ -137,10 +126,8 @@ priv fn control_loop(host: u64, preview: bool, jobs: std.sync.Channel<Job>, resu
     let keys = KeyState {}
     let shown: u32 = 0
     let status = desk.Indicator.Bypassed
-    let started = m.now
-    let view_at = started
+    let frames = Frames {}
     let next_scan = m.now + 1500
-    let next_frame: u64 = 0
     let save_at: u64 = 0
     let hud_until: u64 = 0
     while !m.quit {
@@ -153,8 +140,7 @@ priv fn control_loop(host: u64, preview: bool, jobs: std.sync.Channel<Job>, resu
         if m.view_id != shown {
             shown = m.view_id
             desk.show(host, shown, width(m), height(m))
-            view_at = m.now
-            next_frame = 0
+            frames = Frames {}
             if m.view_id != 0 { next_scan = std.num.min(next_scan, m.now + 150) }
         }
         if !m.preview && (m.retry || (m.now >= next_scan && (m.view_id != 0 || m.enabled))) && m.drag == .None {
@@ -190,19 +176,14 @@ priv fn control_loop(host: u64, preview: bool, jobs: std.sync.Channel<Job>, resu
             m.banner_until = 0
             m.dirty = true
         }
-        if m.view_id != 0 && m.now >= next_frame {
-            let elapsed = (m.now - view_at).to_f32() * 0.001
+        if m.now >= frames.next && wants_frame(m, frames) {
+            let elapsed = frame_time(mut frames, m.now)
             if m.preview { preview_peaks(mut m, elapsed) }
-            let animate = !m.mix.prefs.reduce_motion && (m.view_id == PATCH || restless(small.vials, elapsed))
-            if m.dirty || animate || m.recording {
-                if m.view_id == PANEL { present(host, mut small, m, elapsed) }
-                else { present(host, mut large, m, elapsed) }
-                // Stirred faders ask for frames until they come to rest.
-                m.dirty = if m.view_id == PANEL { small.tides.restless } else { large.tides.restless }
-            }
-            next_frame = m.now + (if m.drag != .None || m.dirty { 16 } else if m.mix.prefs.reduce_motion { 100 } else { 33 })
+            if m.view_id == PANEL { present(host, mut small, m, mut frames, elapsed) }
+            else { present(host, mut large, m, mut frames, elapsed) }
+            m.dirty = false
         }
-        let event = desk.poll(host, wait_ms(m, r, next_frame))
+        let event = desk.poll(host, wait_ms(m, r, frames))
         m.now = millis()
         handle(mut m, event)
         if event.kind >= desk.BALANCE_LEFT && event.kind <= desk.APP_MUTE && event.kind != desk.TOGGLE_MIXER

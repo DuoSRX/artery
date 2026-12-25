@@ -43,7 +43,7 @@ All contributing sessions must have the same nominal sample rate. There is no dr
 
 ## Drawing and interaction
 
-[Paint](../packages/paint/) draws labels, app icons, SF Symbols and shapes into Core Graphics bitmaps. The dial, [glass vials](../app/vials.blood), [faders](../app/faders.blood), [liquid cables](../packages/liquid/) and [project banner](../app/cover.blood) are procedural. The mixer keeps drawing while a vial drains or a fader settles, then waits for changes. A hidden view does no frame rendering. Reduce motion freezes decorative animation and lowers the meter refresh rate.
+[Paint](../packages/paint/) draws labels, app icons, SF Symbols and shapes into Core Graphics bitmaps. The dial, [glass vials](../app/vials.blood), [faders](../app/faders.blood), [liquid cables](../packages/liquid/) and [project banner](../app/cover.blood) are procedural. Both views stop drawing when liquid, meters and faders settle. A cable change, a new peak or an input event wakes them. A silent recording only needs to redraw its timer once per second. Reading and writing audio runs independently of this drawing schedule. A hidden view does no frame rendering. Reduce motion freezes decorative animation and lowers the meter refresh rate.
 
 The mixer anchors to the menu bar button’s screen rectangle once AppKit has placed it. The two windows have independent pin preferences. [Shortcut editing](../app/shortcuts.blood) temporarily releases Artery’s registered combinations while it listens for a key in the focused window. A registration conflict restores the last working map or disables global shortcuts. The app keeps its bindings and scene faders in [versioned settings](../packages/mixer/).
 

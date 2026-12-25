@@ -53,6 +53,43 @@ priv fn smoke_views() -> bool needs { paint.Native, std.sys.Clock, std.sys.Stdio
     let panel_time = (mark2 - marker) / 36000
     let patch_time = (mark3 - mark2) / 60000
     std.sys.Stdio.eprintln("Offscreen · mixer $panel_time μs/frame · patchbay $patch_time μs/frame")
+    smoke_idle(mut large)
+}
+
+// Drive the scheduler with simulated wall time. A real cable must finish
+// recoiling, a new recording send must wake the board and all motion must
+// eventually settle again. No actual sleep or audio sessions are involved.
+priv fn smoke_idle(mut s: Surface) -> bool needs { paint.Native, std.sys.Stdio } {
+    let m = demo()
+    switch_view(mut m, PATCH)
+    m.preview = false
+    m.enabled = true
+    for a in mut m.sources { a.peak = 0.0; a.input_peak = 0.0; a.health = .Live }
+    let f = Frames {}
+    let draws: u64 = 0
+    for i in 0..370 {
+        m.now = 1000 + i * 34
+        if i == 100 {
+            if wants_frame(m, f) { return false }
+            connect(mut m, 0)
+        }
+        if i == 160 {
+            if wants_frame(m, f) || draws < 8 { return false }
+            meter_source(mut m, 0, 0.0, 0.9)
+        }
+        if i == 176 {
+            if !wants_frame(m, f) { return false }
+            meter_source(mut m, 0, 0.0, 0.0)
+        }
+        if m.now < f.next || !wants_frame(m, f) { continue }
+        let t = frame_time(mut f, m.now)
+        draw(mut s, m, t)
+        frame_finished(mut f, m, s, t)
+        m.dirty = false
+        draws += 1
+    }
+    if wants_frame(m, f) || draws < 40 || draws > 180 { return false }
+    std.sys.Stdio.eprintln("Idle board · $draws of 370 simulated frames rendered · settled after both changes")
     true
 }
 

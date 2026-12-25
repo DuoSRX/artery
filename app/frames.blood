@@ -1,0 +1,55 @@
+namespace artery
+
+// Wall time drives the recording timer and meter polling. Visual time only
+// advances on a draw so the first gesture after idling still has a smooth
+// first frame, even on a patchbay that has been quiet for hours.
+@derive(Copy)
+priv struct Frames {
+    next: u64 = 0
+    drawn: u64 = 0
+    elapsed: u64 = 0
+    timer: u64 = 0
+    moving: bool = false
+}
+
+priv fn take_seconds(m: Model) -> u64 {
+    if m.now > m.rec_start { (m.now - m.rec_start) / 1000 } else { 0 }
+}
+
+priv fn wants_frame(m: Model, f: Frames) -> bool {
+    if m.view_id == 0 { return false }
+    if m.dirty || (m.recording && f.timer != take_seconds(m)) { return true }
+    !m.mix.prefs.reduce_motion && (m.preview || f.moving)
+}
+
+priv fn frame_time(mut f: Frames, now: u64) -> f32 {
+    if f.drawn != 0 && now > f.drawn {
+        let step = now - f.drawn
+        f.elapsed += if step > 200 && !f.moving { 33 } else { step }
+    }
+    f.drawn = now
+    f.elapsed.to_f32() * 0.001
+}
+
+priv fn frame_finished(mut f: Frames, m: Model, s: Surface, seconds: f32) {
+    f.timer = take_seconds(m)
+    f.moving = !m.mix.prefs.reduce_motion && (s.tides.restless || restless(s.vials, seconds) ||
+        (m.view_id == PATCH && liquid.moving(s.vessels)))
+    let fast = m.drag != .None || s.tides.restless
+    f.next = m.now + (if fast { 16 } else if m.mix.prefs.reduce_motion { 100 } else { 33 })
+}
+
+priv fn wait_ms(m: Model, r: Audio, f: Frames) -> u32 {
+    // desk.poll wakes immediately for user input. Only wake on a timer for
+    // a pending frame, a tooltip, audio work or the next inventory scan.
+    if m.rebuild { return 0 }
+    let delay: u64 = if r.busy || m.recording { 10 }
+        else if m.view_id == 0 { if m.enabled { 95 } else { 700 } }
+        else if m.drag != .None { 6 }
+        else if !r.links.is_empty() { if m.mix.prefs.reduce_motion { 75 } else { 33 } }
+        else { 130 }
+    if wants_frame(m, f) { delay = std.num.min(delay, f.next - std.num.min(f.next, m.now)) }
+    if m.hint_at > m.now { delay = std.num.min(delay, m.hint_at - m.now) }
+    if m.banner_until > m.now { delay = std.num.min(delay, m.banner_until - m.now) }
+    delay.to_u32()
+}
