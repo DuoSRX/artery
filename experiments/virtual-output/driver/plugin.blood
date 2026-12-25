@@ -1,0 +1,455 @@
+/// The CFPlugIn factory and the functions behind `AudioServerPlugInDriverInterface`.
+namespace driver
+
+// An instance is one block of C memory. Its address is the driver reference that every call brings
+// back, so the driver needs no global state.
+//
+//   0    INTERFACE   address of the table below, as COM requires
+//   8    REFS etc.   see the constants
+//   128  Interface   the function table
+priv const INTERFACE: u64 = 0
+priv const REFS: u64 = 8
+priv const LOCK: u64 = 12
+priv const HOST: u64 = 16
+priv const BOARD: u64 = 24
+priv const IS_SHOWN: u64 = 32
+priv const STARTED: u64 = 36
+priv const ANCHOR: u64 = 40
+priv const SEED: u64 = 48
+priv const TICKS: u64 = 56
+priv const TABLE: u64 = 128
+priv const INSTANCE_BYTES: u64 = 512
+
+priv extern service Table {
+    @c_symbol("artery_vo_query_interface") priv fn query_interface() -> std.ffi.CFn<fn(u64, u64, u64, u64) -> i32>
+    @c_symbol("artery_vo_add_ref") priv fn add_ref() -> std.ffi.CFn<fn(u64) -> u32>
+    @c_symbol("artery_vo_release") priv fn release() -> std.ffi.CFn<fn(u64) -> u32>
+    @c_symbol("artery_vo_initialize") priv fn initialize() -> std.ffi.CFn<fn(u64, u64) -> i32>
+    @c_symbol("artery_vo_create_device") priv fn create_device() -> std.ffi.CFn<fn(u64, u64, u64, u64) -> i32>
+    @c_symbol("artery_vo_destroy_device") priv fn destroy_device() -> std.ffi.CFn<fn(u64, u32) -> i32>
+    @c_symbol("artery_vo_add_client") priv fn add_client() -> std.ffi.CFn<fn(u64, u32, u64) -> i32>
+    @c_symbol("artery_vo_remove_client") priv fn remove_client() -> std.ffi.CFn<fn(u64, u32, u64) -> i32>
+    @c_symbol("artery_vo_change") priv fn change() -> std.ffi.CFn<fn(u64, u32, u64, u64) -> i32>
+    @c_symbol("artery_vo_has_property") priv fn has_property() -> std.ffi.CFn<fn(u64, u32, i32, u64) -> u8>
+    @c_symbol("artery_vo_is_settable") priv fn is_settable() -> std.ffi.CFn<fn(u64, u32, i32, u64, u64) -> i32>
+    @c_symbol("artery_vo_property_size") priv fn property_size() -> std.ffi.CFn<fn(u64, u32, i32, u64, u32, u64, u64) -> i32>
+    @c_symbol("artery_vo_get_property") priv fn get_property() -> std.ffi.CFn<fn(u64, u32, i32, u64, u32, u64, u32, u64, u64) -> i32>
+    @c_symbol("artery_vo_set_property") priv fn set_property() -> std.ffi.CFn<fn(u64, u32, i32, u64, u32, u64, u32, u64) -> i32>
+    @c_symbol("artery_vo_start") priv fn start_io() -> std.ffi.CFn<fn(u64, u32, u32) -> i32>
+    @c_symbol("artery_vo_stop") priv fn stop_io() -> std.ffi.CFn<fn(u64, u32, u32) -> i32>
+    @c_symbol("artery_vo_time") priv fn zero_time_stamp() -> std.ffi.CFn<fn(u64, u32, u32, u64, u64, u64) -> i32>
+    @c_symbol("artery_vo_will_do") priv fn will_do() -> std.ffi.CFn<fn(u64, u32, u32, u32, u64, u64) -> i32>
+    @c_symbol("artery_vo_bracket") priv fn bracket() -> std.ffi.CFn<fn(u64, u32, u32, u32, u32, u64) -> i32>
+    @c_symbol("artery_vo_do") priv fn do_operation() -> std.ffi.CFn<fn(u64, u32, u32, u32, u32, u32, u64, u64, u64) -> i32>
+}
+
+priv extern service HostCalls {
+    @indirect priv fn properties_changed(function: u64, host: u64, object: u32, count: u32, @ptr addresses: [Address]) -> i32
+}
+
+/// The addresses of the two exports below, for a host linked into the same program. Blood code cannot
+/// call an `@export` directly, so such a host goes through C like any other.
+pub extern service Exports {
+    @c_symbol("ArteryVirtualOutputFactory") pub fn factory() -> std.ffi.CFn<fn(u64, u64) -> u64>
+    @c_symbol("ArteryVirtualOutputBoard") pub fn board() -> std.ffi.CFn<fn(u64) -> u64>
+}
+
+/// The factory named in Info.plist. CFPlugIn passes an allocator and the plug-in type it wants.
+@export("ArteryVirtualOutputFactory")
+pub fn factory(_allocator: u64, wanted: u64) -> u64 {
+    provide { std.Unsafe, System, CoreFoundation, Table } {
+        if wanted == 0 || CoreFoundation.uuid_bytes(wanted) != PLUGIN_TYPE { return 0 }
+        new_instance()
+    }
+}
+
+/// Where an instance keeps its shared board. This stands in for a Mach service handing a companion
+/// a read-only mapping, which the experiment leaves out.
+@export("ArteryVirtualOutputBoard")
+pub fn board_of(instance: u64) -> u64 {
+    provide { std.Unsafe } { if instance == 0 { 0 } else { peek<u64>(instance + BOARD) } }
+}
+
+priv fn new_instance() -> u64 needs { std.Unsafe, System, Table } {
+    let instance = System.aligned(128, INSTANCE_BYTES)
+    if instance == 0 { return 0 }
+    let _ = System.fill(instance, 0, INSTANCE_BYTES)
+    let board = new_board()
+    if board == 0 {
+        System.free(instance)
+        return 0
+    }
+    poke<Interface>(instance + TABLE, Interface {
+        query_interface: Table.query_interface().raw()
+        add_ref: Table.add_ref().raw()
+        release: Table.release().raw()
+        initialize: Table.initialize().raw()
+        create_device: Table.create_device().raw()
+        destroy_device: Table.destroy_device().raw()
+        add_client: Table.add_client().raw()
+        remove_client: Table.remove_client().raw()
+        perform_change: Table.change().raw()
+        abort_change: Table.change().raw()
+        has_property: Table.has_property().raw()
+        is_settable: Table.is_settable().raw()
+        property_size: Table.property_size().raw()
+        get_property: Table.get_property().raw()
+        set_property: Table.set_property().raw()
+        start_io: Table.start_io().raw()
+        stop_io: Table.stop_io().raw()
+        zero_time_stamp: Table.zero_time_stamp().raw()
+        will_do: Table.will_do().raw()
+        begin_operation: Table.bracket().raw()
+        do_operation: Table.do_operation().raw()
+        end_operation: Table.bracket().raw()
+    })
+    // mach_timebase_info gives nanoseconds per tick as a fraction.
+    let ratio: [u32; 2] = [1, 1]
+    let _ = System.timebase(mut ratio)
+    poke<f64>(instance + TICKS, 1000000000.0 * ratio[1].to_f64() / ratio[0].to_f64() / RATE.to_f64())
+    poke<u64>(instance + BOARD, board)
+    poke<u64>(instance + INTERFACE, instance + TABLE)
+    System.store32(instance + REFS, 1, RELEASE)
+    instance
+}
+
+@c_fn("artery_vo_query_interface")
+priv fn query_interface(instance: u64, low: u64, high: u64, out: u64) -> i32 {
+    provide { std.Unsafe, System } {
+        if instance == 0 || out == 0 { return ILLEGAL }
+        let wanted = Uuid { low, high }
+        if wanted != DRIVER_INTERFACE && wanted != UNKNOWN_INTERFACE {
+            poke<u64>(out, 0)
+            return NO_INTERFACE
+        }
+        let _ = System.add32(instance + REFS, 1, RELAXED)
+        poke<u64>(out, instance)
+        OK
+    }
+}
+
+@c_fn("artery_vo_add_ref")
+priv fn add_ref(instance: u64) -> u32 {
+    provide { System } { System.add32(instance + REFS, 1, RELAXED) + 1 }
+}
+
+@c_fn("artery_vo_release")
+priv fn release(instance: u64) -> u32 {
+    provide { std.Unsafe, System } {
+        let left = System.sub32(instance + REFS, 1, 4) - 1 // acquire and release
+        if left == 0 {
+            let board = peek<u64>(instance + BOARD)
+            // A companion's mapping outlives this one, so it is told that the board is over.
+            System.store64(board, 0, RELEASE)
+            let _ = System.unmap(board, BOARD_BYTES)
+            System.free(instance)
+        }
+        left
+    }
+}
+
+@c_fn("artery_vo_initialize")
+priv fn initialize(instance: u64, host: u64) -> i32 {
+    provide { std.Unsafe, System } {
+        if instance == 0 || host == 0 { return ILLEGAL }
+        System.store64(instance + HOST, host, RELEASE)
+        OK
+    }
+}
+
+// The device is part of the driver. Only aggregates and similar devices are made on request.
+@c_fn("artery_vo_create_device")
+priv fn create_device(_instance: u64, _description: u64, _client: u64, _out: u64) -> i32 { UNSUPPORTED }
+@c_fn("artery_vo_destroy_device")
+priv fn destroy_device(_instance: u64, _device: u32) -> i32 { UNSUPPORTED }
+
+/// `PerformDeviceConfigurationChange` and `AbortDeviceConfigurationChange`. This driver never asks for one.
+@c_fn("artery_vo_change")
+priv fn change(_instance: u64, device: u32, _action: u64, _info: u64) -> i32 { if device == DEVICE { OK } else { BAD_OBJECT } }
+
+/// Command-line tools have no bundle ID, so those are known by process.
+@c_fn("artery_vo_add_client")
+priv fn add_client(instance: u64, device: u32, info: u64) -> i32 {
+    provide { std.Unsafe, System, CoreFoundation } {
+        if device != DEVICE { return BAD_OBJECT }
+        if info == 0 { return ILLEGAL }
+        let client = peek<ClientInfo>(info)
+        let name = read_text(client.bundle) ?? "pid:${client.pid}"
+        let board = peek<u64>(instance + BOARD)
+        System.lock(instance + LOCK)
+        defer System.unlock(instance + LOCK)
+        let .Some(strip) = claim_strip(board, name) else { return ILLEGAL }
+        if open_lane(board, client.client, client.pid, strip) { OK } else { ILLEGAL }
+    }
+}
+
+@c_fn("artery_vo_remove_client")
+priv fn remove_client(instance: u64, device: u32, info: u64) -> i32 {
+    provide { std.Unsafe, System } {
+        if device != DEVICE { return BAD_OBJECT }
+        if info == 0 { return ILLEGAL }
+        System.lock(instance + LOCK)
+        defer System.unlock(instance + LOCK)
+        let board = peek<u64>(instance + BOARD)
+        let client = peek<ClientInfo>(info).client
+        let lane = find_lane(board, client)
+        if lane == 0 { return ILLEGAL }
+        // A client that leaves without StopIO must not keep the clock running.
+        let _ = System.sub32(instance + STARTED, System.load32(lane + IO, RELAXED), RELEASE)
+        let _ = close_lane(board, client)
+        OK
+    }
+}
+
+priv fn lookup(instance: u64, object: u32, address: u64) -> Value needs { std.Unsafe, System } {
+    if address == 0 { return .Missing }
+    let shown = System.load32(instance + IS_SHOWN, ACQUIRE) != 0
+    let running = System.load32(instance + STARTED, ACQUIRE) != 0
+    describe(object, peek<Address>(address), shown, running)
+}
+
+@c_fn("artery_vo_has_property")
+priv fn has_property(instance: u64, object: u32, _pid: i32, address: u64) -> u8 {
+    provide { std.Unsafe, System } {
+        if address == 0 { return 0 }
+        let selector = peek<Address>(address).selector
+        if is_custom(object, selector) || (object == PLUGIN && selector == UID_TO_DEVICE) { return 1 }
+        if lookup(instance, object, address) is .Missing { 0 } else { 1 }
+    }
+}
+
+@c_fn("artery_vo_is_settable")
+priv fn is_settable(instance: u64, object: u32, pid: i32, address: u64, out: u64) -> i32 {
+    provide { std.Unsafe, System } {
+        if out == 0 { return ILLEGAL }
+        if has_property(instance, object, pid, address) == 0 { return UNKNOWN_PROPERTY }
+        poke<u8>(out, if settable(object, peek<Address>(address).selector) { 1 } else { 0 })
+        OK
+    }
+}
+
+/// Formats and the rate count as settable because hosts write back the one value on offer.
+priv fn settable(object: u32, selector: u32) -> bool {
+    is_custom(object, selector) || (object == DEVICE && selector == NOMINAL_RATE) || (object == STREAM && (selector == VIRTUAL_FORMAT || selector == PHYSICAL_FORMAT))
+}
+
+@c_fn("artery_vo_property_size")
+priv fn property_size(instance: u64, object: u32, pid: i32, address: u64, _qualifier_size: u32, _qualifier: u64, out: u64) -> i32 {
+    provide { std.Unsafe, System } {
+        if out == 0 { return ILLEGAL }
+        if has_property(instance, object, pid, address) == 0 { return UNKNOWN_PROPERTY }
+        let selector = peek<Address>(address).selector
+        let size = if is_custom(object, selector) { 8 } else if selector == UID_TO_DEVICE { 4 } else { size_of(lookup(instance, object, address)) }
+        poke<u32>(out, size)
+        OK
+    }
+}
+
+@c_fn("artery_vo_get_property")
+priv fn get_property(instance: u64, object: u32, _pid: i32, address: u64, qualifier_size: u32, qualifier: u64, room: u32, out_size: u64, out: u64) -> i32 {
+    provide { std.Unsafe, System, CoreFoundation } {
+        if address == 0 || out_size == 0 || out == 0 { return ILLEGAL }
+        let selector = peek<Address>(address).selector
+        if object == PLUGIN && selector == UID_TO_DEVICE {
+            if room < 4 || qualifier_size != 8 || qualifier == 0 { return BAD_SIZE }
+            let shown = System.load32(instance + IS_SHOWN, ACQUIRE) != 0
+            let found = shown && (read_text(peek<u64>(qualifier)) ?? "") == DEVICE_UID
+            poke<u32>(out, if found { DEVICE } else { 0 })
+            poke<u32>(out_size, 4)
+            return OK
+        }
+        if is_custom(object, selector) {
+            if room < 8 { return BAD_SIZE }
+            let value: [f64; 1] = [System.load32(instance + IS_SHOWN, ACQUIRE).to_f64()]
+            if object == DEVICE {
+                let .Some(name) = qualified_name(qualifier_size, qualifier) else { return BAD_SIZE }
+                System.lock(instance + LOCK)
+                let setting = read_setting(peek<u64>(instance + BOARD), name, selector)
+                System.unlock(instance + LOCK)
+                let .Some(found) = setting else { return ILLEGAL }
+                value[0] = found
+            }
+            let number = CoreFoundation.number(0, FLOAT64, value)
+            if number == 0 { return ILLEGAL }
+            poke<u64>(out, number)
+            poke<u32>(out_size, 8)
+            return OK
+        }
+        let used: u32 = 0
+        let status = write_value(lookup(instance, object, address), out, room, mut used)
+        poke<u32>(out_size, used)
+        status
+    }
+}
+
+/// The app a per-client property is about. The qualifier is a pointer to a CFStringRef.
+priv fn qualified_name(size: u32, qualifier: u64) -> Option<str> needs { std.Unsafe, CoreFoundation } {
+    if size != 8 || qualifier == 0 { .None } else { read_text(peek<u64>(qualifier)) }
+}
+
+priv fn read_setting(board: u64, name: str, selector: u32) -> Option<f64> needs { std.Unsafe, System } {
+    for i in 0..STRIPS {
+        let strip = strip_at(board, i)
+        if named(strip, name) {
+            return .Some(match selector {
+                CLIENT_GAIN => std.f32.from_bits(System.load32(strip + GAIN, RELAXED)).to_f64()
+                CLIENT_MUTED => System.load32(strip + MUTED, RELAXED).to_f64()
+                _ => System.load32(strip + ROUTE, RELAXED).to_f64()
+            })
+        }
+    }
+    .None
+}
+
+@c_fn("artery_vo_set_property")
+priv fn set_property(instance: u64, object: u32, pid: i32, address: u64, qualifier_size: u32, qualifier: u64, size: u32, data: u64) -> i32 {
+    // An `@indirect` service has to be provided inside a scope that already holds `std.Unsafe`.
+    provide { std.Unsafe } { provide { System, CoreFoundation, HostCalls } {
+        if has_property(instance, object, pid, address) == 0 { return UNKNOWN_PROPERTY }
+        let selector = peek<Address>(address).selector
+        if !settable(object, selector) { return UNSUPPORTED }
+        if data == 0 { return ILLEGAL }
+        if object == STREAM { return if size == 40 && same_format(peek<Format>(data)) { OK } else { BAD_FORMAT } }
+        if size != 8 { return BAD_SIZE }
+        if selector == NOMINAL_RATE { return if peek<f64>(data) == RATE.to_f64() { OK } else { BAD_FORMAT } }
+
+        let .Some(value) = read_number(peek<u64>(data)) else { return ILLEGAL }
+        if object == PLUGIN {
+            if value != 0.0 && value != 1.0 { return ILLEGAL }
+            let next: u32 = if value == 1.0 { 1 } else { 0 }
+            System.lock(instance + LOCK)
+            let before = System.load32(instance + IS_SHOWN, ACQUIRE)
+            System.store32(instance + IS_SHOWN, next, RELEASE)
+            System.unlock(instance + LOCK)
+            // Showing or hiding the device changes the plug-in's lists, so the host has to read them again.
+            if before != next { tell(instance, PLUGIN, [Address { selector: SHOWN }, Address { selector: DEVICE_LIST }, Address { selector: OWNED }]) }
+            return OK
+        }
+        let .Some(name) = qualified_name(qualifier_size, qualifier) else { return BAD_SIZE }
+        if !allowed(selector, value) { return ILLEGAL }
+        let board = peek<u64>(instance + BOARD)
+        System.lock(instance + LOCK)
+        // Settings may arrive before the app does, so that its first sample already obeys them.
+        let claimed = claim_strip(board, name)
+        if claimed is .Some(index) {
+            let strip = strip_at(board, index)
+            match selector {
+                CLIENT_GAIN => System.store32(strip + GAIN, std.f32.to_bits(value.to_f32()), RELAXED)
+                CLIENT_MUTED => System.store32(strip + MUTED, value.to_u32(), RELAXED)
+                _ => System.store32(strip + ROUTE, value.to_u32(), RELAXED)
+            }
+        }
+        System.unlock(instance + LOCK)
+        if claimed is .None { return ILLEGAL }
+        // The host is called without the lock, because it may ask for the property right away.
+        tell(instance, DEVICE, [Address { selector }])
+        OK
+    } }
+}
+
+priv fn allowed(selector: u32, value: f64) -> bool {
+    match selector {
+        CLIENT_GAIN => value >= 0.0 && value <= 1.0
+        CLIENT_MUTED => value == 0.0 || value == 1.0
+        _ => value >= 0.0 && value <= MAX_ROUTE.to_f64() && std.f64.floor(value) == value
+    }
+}
+
+priv fn same_format(asked: Format) -> bool {
+    let only = Format {}
+    asked.rate == only.rate && asked.format_id == only.format_id && asked.flags == only.flags && asked.bytes_per_frame == only.bytes_per_frame && asked.channels == only.channels && asked.bits_per_channel == only.bits_per_channel
+}
+
+priv fn tell(instance: u64, object: u32, changed: [Address]) needs { std.Unsafe, System, HostCalls } {
+    let host = System.load64(instance + HOST, ACQUIRE)
+    if host == 0 { return }
+    let _ = HostCalls.properties_changed(peek<HostInterface>(host).properties_changed, host, object, changed.len().to_u32(), changed)
+}
+
+/// The first client starts the clock, the last one stops it.
+@c_fn("artery_vo_start")
+priv fn start_io(instance: u64, device: u32, client: u32) -> i32 {
+    provide { std.Unsafe, System } {
+        if device != DEVICE { return BAD_OBJECT }
+        System.lock(instance + LOCK)
+        defer System.unlock(instance + LOCK)
+        let board = peek<u64>(instance + BOARD)
+        let lane = find_lane(board, client)
+        if lane == 0 { return ILLEGAL }
+        if System.load32(instance + STARTED, RELAXED) == 0 {
+            empty_lanes(board)
+            System.store64(instance + ANCHOR, System.now(), RELAXED)
+            let _ = System.add64(instance + SEED, 1, RELEASE)
+        }
+        let _ = System.add32(lane + IO, 1, RELAXED)
+        let _ = System.add32(instance + STARTED, 1, RELEASE)
+        OK
+    }
+}
+
+@c_fn("artery_vo_stop")
+priv fn stop_io(instance: u64, device: u32, client: u32) -> i32 {
+    provide { std.Unsafe, System } {
+        if device != DEVICE { return BAD_OBJECT }
+        System.lock(instance + LOCK)
+        defer System.unlock(instance + LOCK)
+        let lane = find_lane(peek<u64>(instance + BOARD), client)
+        if lane == 0 || System.load32(lane + IO, RELAXED) == 0 { return ILLEGAL }
+        let _ = System.sub32(lane + IO, 1, RELAXED)
+        let _ = System.sub32(instance + STARTED, 1, RELEASE)
+        OK
+    }
+}
+
+/// The device has no hardware, so its clock is the host clock counted in whole periods. Measuring
+/// from the anchor every time keeps rounding from adding up.
+@c_fn("artery_vo_time")
+priv fn zero_time_stamp(instance: u64, device: u32, _client: u32, out_sample: u64, out_host: u64, out_seed: u64) -> i32 {
+    provide { std.Unsafe, System } {
+        if device != DEVICE { return BAD_OBJECT }
+        if out_sample == 0 || out_host == 0 || out_seed == 0 { return ILLEGAL }
+        let seed = System.load64(instance + SEED, ACQUIRE)
+        let anchor = System.load64(instance + ANCHOR, RELAXED)
+        let (sample, host) = clock_at(anchor, System.now(), peek<f64>(instance + TICKS))
+        poke<f64>(out_sample, sample)
+        poke<u64>(out_host, host)
+        poke<u64>(out_seed, seed)
+        OK
+    }
+}
+
+priv fn clock_at(anchor: u64, now: u64, ticks: f64) -> (f64, u64) {
+    let period = CLOCK_PERIOD.to_f64() * ticks
+    let elapsed = if now > anchor { now - anchor } else { 0 }
+    let periods = std.f64.floor(elapsed.to_f64() / period)
+    (periods * CLOCK_PERIOD.to_f64(), anchor + (periods * period).to_u64())
+}
+
+/// `ProcessOutput` sees each client alone, before the host mixes. `WriteMix` is required of every
+/// output device and has nowhere to put its data here.
+@c_fn("artery_vo_will_do")
+priv fn will_do(_instance: u64, device: u32, _client: u32, operation: u32, out: u64, out_in_place: u64) -> i32 {
+    provide { std.Unsafe } {
+        if device != DEVICE { return BAD_OBJECT }
+        if out != 0 { poke<u8>(out, if operation == PROCESS_OUTPUT || operation == WRITE_MIX { 1 } else { 0 }) }
+        if out_in_place != 0 { poke<u8>(out_in_place, 1) }
+        OK
+    }
+}
+
+/// `BeginIOOperation` and `EndIOOperation`. There is nothing to prepare.
+@c_fn("artery_vo_bracket")
+priv fn bracket(_instance: u64, device: u32, _client: u32, _operation: u32, _frames: u32, _cycle: u64) -> i32 { if device == DEVICE { OK } else { BAD_OBJECT } }
+
+@c_fn("artery_vo_do")
+priv fn do_operation(instance: u64, device: u32, stream: u32, client: u32, operation: u32, frames: u32, cycle: u64, samples: u64, _secondary: u64) -> i32 {
+    provide { std.Unsafe, System } {
+        if device != DEVICE || stream != STREAM { return BAD_OBJECT }
+        if operation != PROCESS_OUTPUT { return OK }
+        if cycle == 0 { return ILLEGAL }
+        let at = peek<Cycle>(cycle).output.sample
+        // Exact integers end at 2^53. The comparison also turns away NaN.
+        if !(at >= 0.0 && at < 9007199254740992.0) { return ILLEGAL }
+        if process(peek<u64>(instance + BOARD), client, at.to_u64(), frames.to_u64(), samples) { OK } else { ILLEGAL }
+    }
+}

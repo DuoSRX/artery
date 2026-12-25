@@ -1,0 +1,152 @@
+/// A small AudioServerPlugIn host. Every call goes through the function table that the driver
+/// publishes, with the argument types of Apple's header.
+namespace rehearsal
+
+/// One op per C signature. `f` is the address of the function to call.
+priv shareable extern service Table {
+    @indirect priv fn make(f: u64, allocator: u64, kind: u64) -> u64
+    @indirect priv fn board(f: u64, this: u64) -> u64
+    @indirect priv fn query(f: u64, this: u64, low: u64, high: u64, @ptr mut out: [u64]) -> i32
+    @indirect priv fn count(f: u64, this: u64) -> u32
+    @indirect priv fn initialize(f: u64, this: u64, host: u64) -> i32
+    @indirect priv fn client(f: u64, this: u64, device: u32, @ptr info: [driver.ClientInfo]) -> i32
+    @indirect priv fn has(f: u64, this: u64, object: u32, pid: i32, @ptr address: [driver.Address]) -> u8
+    @indirect priv fn settable(f: u64, this: u64, object: u32, pid: i32, @ptr address: [driver.Address], @ptr mut out: [u8]) -> i32
+    @indirect priv fn size(f: u64, this: u64, object: u32, pid: i32, @ptr address: [driver.Address], qualifier_size: u32, @ptr qualifier: [u64], @ptr mut out: [u32]) -> i32
+    @indirect priv fn get(f: u64, this: u64, object: u32, pid: i32, @ptr address: [driver.Address], qualifier_size: u32, @ptr qualifier: [u64], room: u32, @ptr mut used: [u32], @ptr mut out: [u32]) -> i32
+    @indirect priv fn set(f: u64, this: u64, object: u32, pid: i32, @ptr address: [driver.Address], qualifier_size: u32, @ptr qualifier: [u64], size: u32, @ptr data: [u64]) -> i32
+    @indirect priv fn transport(f: u64, this: u64, device: u32, client: u32) -> i32
+    @indirect priv fn time(f: u64, this: u64, device: u32, client: u32, @ptr mut sample: [f64], @ptr mut host: [u64], @ptr mut seed: [u64]) -> i32
+    @indirect priv fn will_do(f: u64, this: u64, device: u32, client: u32, operation: u32, @ptr mut will: [u8], @ptr mut in_place: [u8]) -> i32
+    @indirect priv fn bracket(f: u64, this: u64, device: u32, client: u32, operation: u32, frames: u32, @ptr cycle: [driver.Cycle]) -> i32
+    @indirect priv fn perform(f: u64, this: u64, device: u32, stream: u32, client: u32, operation: u32, frames: u32, @ptr cycle: [driver.Cycle], @ptr mut samples: [f32], secondary: u64) -> i32
+}
+
+priv shareable extern service Lab {
+    @c_symbol("artery_rehearsal_changed") priv fn changed() -> std.ffi.CFn<fn(u64, u32, u32, u64) -> i32>
+    priv fn aligned(alignment: u64, bytes: u64) -> u64 = "aligned_alloc"
+    priv fn fill(address: u64, value: i32, bytes: u64) -> u64 = "memset"
+    priv fn free(address: u64) = "free"
+
+    priv fn release(object: u64) = "CFRelease"
+    priv fn string(allocator: u64, @ptr bytes: [u8], count: i64, encoding: u32, external: u8) -> u64 = "CFStringCreateWithBytes"
+    priv fn length(string: u64) -> i64 = "CFStringGetLength"
+    priv fn number(allocator: u64, kind: i64, @ptr value: [f64]) -> u64 = "CFNumberCreate"
+    priv fn number_value(number: u64, kind: i64, @ptr mut value: [f64]) -> u8 = "CFNumberGetValue"
+    priv fn uuid(allocator: u64, low: u64, high: u64) -> u64 = "CFUUIDCreateFromUUIDBytes"
+}
+
+// The host's memory starts with the table that Initialize receives. Notes about the last
+// notification follow, where the C callback can find them from the host reference alone.
+priv const NOTICES: u64 = 40
+priv const NOTICE_OBJECT: u64 = 44
+priv const NOTICE_FIRST: u64 = 48
+priv const NOTICE_COUNT: u64 = 52
+priv const SHOWN_THEN: u64 = 56
+priv const DRIVER: u64 = 64
+priv const HOST_BYTES: u64 = 128
+
+priv fn poke<T: std.Copy>(address: u64, move value: T) needs { std.Unsafe } { std.ffi.MutPtr.from_raw<T>(address).write(value) }
+priv fn peek<T: std.Copy>(address: u64) -> T needs { std.Unsafe } { std.ffi.MutPtr.from_raw<T>(address).read() }
+
+/// `PropertiesChanged`. It asks for the device list before returning, as a real host might, which
+/// would deadlock if the driver still held its lock.
+@c_fn("artery_rehearsal_changed")
+priv fn properties_changed(host: u64, object: u32, count: u32, addresses: u64) -> i32 {
+    provide { std.Unsafe } { provide { Table } {
+        poke<u32>(host + NOTICES, peek<u32>(host + NOTICES) + 1)
+        poke<u32>(host + NOTICE_OBJECT, object)
+        poke<u32>(host + NOTICE_FIRST, peek<driver.Address>(addresses).selector)
+        poke<u32>(host + NOTICE_COUNT, count)
+        let this = peek<u64>(host + DRIVER)
+        let list: [u32; 1] = [0]
+        let used: [u32; 1] = [0]
+        let _ = Table.get(table_of(this).get_property, this, driver.PLUGIN, 0, [driver.Address { selector: driver.DEVICE_LIST }], 0, [0], 4, mut used, mut list)
+        poke<u32>(host + SHOWN_THEN, list[0])
+        driver.OK
+    } }
+}
+
+priv fn table_of(this: u64) -> driver.Interface needs { std.Unsafe } { peek<driver.Interface>(peek<u64>(this)) }
+
+@derive(Copy)
+struct FakeHost { this: u64, table: driver.Interface, memory: u64 }
+
+/// Adopt a driver reference and introduce this host to it.
+priv fn adopt(this: u64) -> FakeHost needs { std.Unsafe, Table, Lab } {
+    let memory = Lab.aligned(128, HOST_BYTES)
+    let _ = Lab.fill(memory, 0, HOST_BYTES)
+    poke<driver.HostInterface>(memory, driver.HostInterface { properties_changed: Lab.changed().raw() })
+    poke<u64>(memory + DRIVER, this)
+    let host = FakeHost { this, table: table_of(this), memory }
+    let _ = Table.initialize(host.table.initialize, this, memory)
+    host
+}
+
+/// Give back the reference and return how many are left.
+fn FakeHost.close(h: FakeHost) -> u32 needs { Table, Lab } {
+    let left = Table.count(h.table.release, h.this)
+    Lab.free(h.memory)
+    left
+}
+
+priv fn text(s: str) -> u64 needs { Lab } { Lab.string(0, s, s.len().to_i64(), 0x08000100, 0) }
+
+/// Connect a client. An empty bundle stands for a command-line tool, which has none.
+fn FakeHost.connect(h: FakeHost, client: u32, pid: i32, bundle: str) -> i32 needs { Table, Lab } {
+    let name = if bundle.len() == 0 { 0 } else { text(bundle) }
+    let status = Table.client(h.table.add_client, h.this, driver.DEVICE, [driver.ClientInfo { client, pid, bundle: name }])
+    if name != 0 { Lab.release(name) }
+    if status != driver.OK { return status }
+    Table.transport(h.table.start_io, h.this, driver.DEVICE, client)
+}
+
+fn FakeHost.disconnect(h: FakeHost, client: u32) -> i32 needs { Table } {
+    let status = Table.transport(h.table.stop_io, h.this, driver.DEVICE, client)
+    let removed = Table.client(h.table.remove_client, h.this, driver.DEVICE, [driver.ClientInfo { client, pid: 0, bundle: 0 }])
+    if status != driver.OK { status } else { removed }
+}
+
+/// Set one of the driver's own properties. `bundle` is the qualifier, empty for the plug-in's.
+fn FakeHost.set(h: FakeHost, object: u32, selector: u32, bundle: str, value: f64) -> i32 needs { Table, Lab } {
+    let number = Lab.number(0, 6, [value])
+    defer Lab.release(number)
+    let name = text(bundle)
+    defer Lab.release(name)
+    let qualifier: u32 = if bundle.len() == 0 { 0 } else { 8 }
+    Table.set(h.table.set_property, h.this, object, 0, [driver.Address { selector }], qualifier, [name], 8, [number])
+}
+
+/// Read one of the driver's own properties, or -1.
+fn FakeHost.read(h: FakeHost, object: u32, selector: u32, bundle: str) -> f64 needs { Table, Lab } {
+    let name = text(bundle)
+    defer Lab.release(name)
+    let qualifier: u32 = if bundle.len() == 0 { 0 } else { 8 }
+    let used: [u32; 1] = [0]
+    let out: [u32; 2] = [0, 0]
+    if Table.get(h.table.get_property, h.this, object, 0, [driver.Address { selector }], qualifier, [name], 8, mut used, mut out) != driver.OK { return -1.0 }
+    let number = out[0].to_u64() | (out[1].to_u64() << 32)
+    let value: [f64; 1] = [0.0]
+    let _ = Lab.number_value(number, 6, mut value)
+    Lab.release(number)
+    value[0]
+}
+
+/// The first word of an ordinary property.
+fn FakeHost.word(h: FakeHost, object: u32, selector: u32) -> u32 needs { Table } {
+    let used: [u32; 1] = [0]
+    let out: [u32; 16] = [0; 16]
+    let _ = Table.get(h.table.get_property, h.this, object, 0, [driver.Address { selector }], 0, [0], 64, mut used, mut out)
+    out[0]
+}
+
+/// One client's share of an IO cycle: begin, process in place and end.
+fn FakeHost.play(h: FakeHost, client: u32, at: f64, mut samples: [f32]) -> i32 needs { Table } {
+    let frames = (samples.len() / 2).to_u32()
+    let stamp = driver.TimeStamp {}
+    let cycle: [driver.Cycle; 1] = [driver.Cycle { counter: 1, frames, now: stamp, input: stamp, output: driver.TimeStamp { sample: at, ..stamp }, main_ticks: 500.0, device_ticks: 500.0 }]
+    let _ = Table.bracket(h.table.begin_operation, h.this, driver.DEVICE, client, driver.PROCESS_OUTPUT, frames, cycle)
+    let status = Table.perform(h.table.do_operation, h.this, driver.DEVICE, driver.STREAM, client, driver.PROCESS_OUTPUT, frames, cycle, mut samples, 0)
+    let _ = Table.bracket(h.table.end_operation, h.this, driver.DEVICE, client, driver.PROCESS_OUTPUT, frames, cycle)
+    status
+}

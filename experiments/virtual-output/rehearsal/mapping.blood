@@ -1,0 +1,28 @@
+/// A second mapping of the shared board, read-only and at another address. A memory entry is a Mach
+/// port, so a real driver could send the same handle to its companion through a Mach service.
+namespace rehearsal
+
+priv shareable extern service Mach {
+    @c_symbol("mach_task_self_") priv fn task() -> std.ffi.Ptr<u32>
+    priv fn make_entry(task: u32, @ptr mut size: [u64], offset: u64, permission: i32, @ptr mut entry: [u32], parent: u32) -> i32 = "mach_make_memory_entry_64"
+    priv fn map(task: u32, @ptr mut address: [u64], size: u64, mask: u64, flags: i32, entry: u32, offset: u64, copy: i32, current: i32, maximum: i32, inheritance: u32) -> i32 = "mach_vm_map"
+    priv fn unmap(task: u32, address: u64, size: u64) -> i32 = "mach_vm_deallocate"
+    priv fn drop_port(task: u32, port: u32) -> i32 = "mach_port_deallocate"
+}
+
+/// Map `board` again, or return 0. Neither the entry nor the mapping can ever become writable.
+priv fn map_read_only(board: u64) -> u64 needs { std.Unsafe, Mach } {
+    let task = Mach.task().read()
+    let size: [u64; 1] = [driver.BOARD_BYTES]
+    let entry: [u32; 1] = [0]
+    // VM_PROT_READ is 1, VM_FLAGS_ANYWHERE is 1 and VM_INHERIT_NONE is 2.
+    if Mach.make_entry(task, mut size, board, 1, mut entry, 0) != 0 { return 0 }
+    let address: [u64; 1] = [0]
+    let status = if size[0] < driver.BOARD_BYTES { 1 } else { Mach.map(task, mut address, driver.BOARD_BYTES, 0, 1, entry[0], 0, 0, 1, 1, 2) }
+    let _ = Mach.drop_port(task, entry[0])
+    if status == 0 { address[0] } else { 0 }
+}
+
+priv fn unmap(address: u64) needs { std.Unsafe, Mach } {
+    if address != 0 { let _ = Mach.unmap(Mach.task().read(), address, driver.BOARD_BYTES) }
+}

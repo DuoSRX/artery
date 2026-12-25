@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CFBundleDevelopmentRegion</key>
+	<string>en</string>
+	<key>CFBundleExecutable</key>
+	<string>ArteryVirtualOutput</string>
+	<key>CFBundleIdentifier</key>
+	<string>com.duosrx.artery.virtual-output.experiment</string>
+	<key>CFBundleInfoDictionaryVersion</key>
+	<string>6.0</string>
+	<key>CFBundleName</key>
+	<string>Artery Virtual Output Experiment</string>
+	<key>CFBundlePackageType</key>
+	<string>BNDL</string>
+	<key>CFBundleShortVersionString</key>
+	<string>0.1.0</string>
+	<key>CFBundleVersion</key>
+	<string>1</string>
+	<!-- Factory UUID to exported function. The UUID was generated for this experiment. -->
+	<key>CFPlugInFactories</key>
+	<dict>
+		<key>F0E954A5-F01E-4C24-9448-7FA8392C3BDC</key>
+		<string>ArteryVirtualOutputFactory</string>
+	</dict>
+	<!-- kAudioServerPlugInTypeUUID from AudioServerPlugIn.h, and the factory that makes it. -->
+	<key>CFPlugInTypes</key>
+	<dict>
+		<key>443ABAB8-E7B3-491A-B985-BEB9187030DB</key>
+		<array>
+			<string>F0E954A5-F01E-4C24-9448-7FA8392C3BDC</string>
+		</array>
+	</dict>
+</dict>
+</plist>

@@ -1,0 +1,513 @@
+/// Everything a host does to the driver, offline and with made-up samples.
+namespace rehearsal
+
+priv extern service Threads {
+    @c_symbol("artery_rehearsal_player") fn player() -> std.ffi.CFn<fn(u64) -> u64>
+    @c_symbol("artery_rehearsal_jumper") fn jumper() -> std.ffi.CFn<fn(u64) -> u64>
+    fn spawn(@ptr mut thread: [u64], attributes: u64, body: std.ffi.CFn<fn(u64) -> u64>, argument: u64) -> i32 = "pthread_create"
+    fn join(thread: u64, @ptr mut result: [u64]) -> i32 = "pthread_join"
+    fn nap(microseconds: u32) -> i32 = "usleep"
+}
+
+priv const MUSIC: str = "com.example.music"
+priv const CALL: str = "com.example.call"
+priv const GAME: str = "com.example.game"
+
+priv fn build() -> FakeHost needs { std.Unsafe, driver.Exports, Table, Lab } {
+    let kind = Lab.uuid(0, driver.PLUGIN_TYPE.low, driver.PLUGIN_TYPE.high)
+    let this = Table.make(driver.Exports.factory().raw(), 0, kind)
+    Lab.release(kind)
+    adopt(this)
+}
+
+priv fn constant(frames: u64, left: f32, right: f32) -> Vec<f32> {
+    let samples: Vec<f32> = []
+    for _ in 0..frames {
+        samples.push(left)
+        samples.push(right)
+    }
+    samples
+}
+
+priv fn near(a: f32, b: f32) -> bool { std.f32.abs(a - b) < 0.0001 }
+priv fn all_near(samples: [f32], left: f32, right: f32) -> bool {
+    for i in 0..samples.len() / 2 { if !near(samples[i * 2], left) || !near(samples[i * 2 + 1], right) { return false } }
+    true
+}
+
+/// Play a constant until the 10 ms fade-in is over and return the next free frame.
+priv fn settle(h: FakeHost, client: u32) -> u64 needs { Table } {
+    let samples = constant(512, 0.0, 0.0)
+    let _ = h.play(client, 0.0, mut samples)
+    512
+}
+
+test "the factory and QueryInterface follow COM" {
+    provide { std.Unsafe } { provide { driver.Exports, Table, Lab } {
+        let wrong = Lab.uuid(0, 1, 2)
+        assert Table.make(driver.Exports.factory().raw(), 0, wrong) == 0 && Table.make(driver.Exports.factory().raw(), 0, 0) == 0
+        Lab.release(wrong)
+
+        let h = build()
+        let out: [u64; 1] = [99]
+        assert Table.query(h.table.query_interface, h.this, 1, 2, mut out) == driver.NO_INTERFACE && out[0] == 0
+        for id in [driver.UNKNOWN_INTERFACE, driver.DRIVER_INTERFACE] {
+            assert Table.query(h.table.query_interface, h.this, id.low, id.high, mut out) == driver.OK && out[0] == h.this
+        }
+        assert Table.count(h.table.add_ref, h.this) == 4
+        for left in [3u32, 2, 1] { assert Table.count(h.table.release, h.this) == left }
+        assert h.close() == 0
+    } }
+}
+
+test "the device appears and disappears on request, and the host hears about it" {
+    provide { std.Unsafe } { provide { driver.Exports, Table, Lab } {
+        let h = build()
+        defer h.close()
+        let uid: [u64; 1] = [text(driver.DEVICE_UID)]
+        let used: [u32; 1] = [0]
+        let found: [u32; 1] = [7]
+        let translate = [driver.Address { selector: driver.UID_TO_DEVICE }]
+        assert h.word(driver.PLUGIN, driver.DEVICE_LIST) == 0
+        assert Table.get(h.table.get_property, h.this, driver.PLUGIN, 0, translate, 8, uid, 4, mut used, mut found) == driver.OK && found[0] == 0
+
+        assert h.set(driver.PLUGIN, driver.SHOWN, "", 1.0) == driver.OK
+        assert h.word(driver.PLUGIN, driver.DEVICE_LIST) == driver.DEVICE && h.read(driver.PLUGIN, driver.SHOWN, "") == 1.0
+        assert Table.get(h.table.get_property, h.this, driver.PLUGIN, 0, translate, 8, uid, 4, mut used, mut found) == driver.OK && found[0] == driver.DEVICE
+        // One notice about three properties. The callback already saw the new list.
+        assert peek<u32>(h.memory + NOTICES) == 1 && peek<u32>(h.memory + NOTICE_OBJECT) == driver.PLUGIN
+        assert peek<u32>(h.memory + NOTICE_COUNT) == 3 && peek<u32>(h.memory + SHOWN_THEN) == driver.DEVICE
+
+        assert h.set(driver.PLUGIN, driver.SHOWN, "", 1.0) == driver.OK
+        assert peek<u32>(h.memory + NOTICES) == 1
+        assert h.set(driver.PLUGIN, driver.SHOWN, "", 0.0) == driver.OK
+        assert h.word(driver.PLUGIN, driver.DEVICE_LIST) == 0 && peek<u32>(h.memory + SHOWN_THEN) == 0
+        Lab.release(uid[0])
+    } }
+}
+
+test "every property has a size, fills exactly that size and respects a short buffer" {
+    provide { std.Unsafe } { provide { driver.Exports, Table, Lab } {
+        let h = build()
+        defer h.close()
+        let _ = h.set(driver.PLUGIN, driver.SHOWN, "", 1.0)
+        let strings: Vec<u32> = [0x6c6e616d, 0x6c6d616b, 0x75696420, 0x6d756964, 0x72737263]
+        let selectors: Vec<u32> = [
+            0x62636c73, 0x636c6173, 0x73746476, 0x6c6e616d, 0x6c6d616b, 0x6f776e64, 0x64657623, 0x72737263, 0x63757374
+            0x75696420, 0x6d756964, 0x7472616e, 0x616b696e, 0x636c6b64, 0x6c69766e, 0x676f696e, 0x64666c74, 0x73666c74
+            0x6c746e63, 0x73746d23, 0x6374726c, 0x73616674, 0x6e737274, 0x6e737223, 0x6869646e, 0x64636832, 0x73726e64
+            0x72696e67, 0x73616374, 0x73646972, 0x7465726d, 0x7363686e, 0x73666d74, 0x73666d61, 0x70667420, 0x70667461
+        ]
+        let answered: u32 = 0
+        for object in 1..4u32 {
+            for selector in selectors {
+                let address = [driver.Address { selector }]
+                let size: [u32; 1] = [0]
+                let used: [u32; 1] = [0]
+                let out: [u32; 32] = [0xdeadbeef; 32]
+                if Table.has(h.table.has_property, h.this, object, 0, address) == 0 {
+                    assert Table.size(h.table.property_size, h.this, object, 0, address, 0, [0], mut size) == driver.UNKNOWN_PROPERTY
+                    assert Table.get(h.table.get_property, h.this, object, 0, address, 0, [0], 128, mut used, mut out) == driver.UNKNOWN_PROPERTY
+                    continue
+                }
+                answered += 1
+                let settable: [u8; 1] = [9]
+                assert Table.settable(h.table.is_settable, h.this, object, 0, address, mut settable) == driver.OK && settable[0] <= 1
+                assert Table.size(h.table.property_size, h.this, object, 0, address, 0, [0], mut size) == driver.OK
+                assert Table.get(h.table.get_property, h.this, object, 0, address, 0, [0], 128, mut used, mut out) == driver.OK
+                assert used[0] == size[0] && out[(used[0] / 4).to_u64()] == 0xdeadbeef
+                if strings.contains(selector) {
+                    let string = out[0].to_u64() | (out[1].to_u64() << 32)
+                    assert Lab.length(string) >= 0
+                    Lab.release(string)
+                }
+                if size[0] > 0 {
+                    let small: [u32; 32] = [0xdeadbeef; 32]
+                    let _ = Table.get(h.table.get_property, h.this, object, 0, address, 0, [0], size[0] - 1, mut used, mut small)
+                    assert used[0] < size[0] && small[((size[0] - 1) / 4).to_u64()] == 0xdeadbeef
+                }
+            }
+        }
+        // 8 on the plug-in, 26 on the device and 13 on the stream.
+        assert answered == 47
+    } }
+}
+
+test "clients keep their own gain, mute and route" {
+    provide { std.Unsafe } { provide { driver.System, driver.Exports, Table, Lab } {
+        let h = build()
+        defer h.close()
+        let board = Table.board(driver.Exports.board().raw(), h.this)
+        for (client, name) in [(5u32, MUSIC), (6u32, CALL), (7u32, GAME)] { assert h.connect(client, 100, name) == driver.OK }
+        assert h.word(driver.DEVICE, driver.RUNNING) == 1
+        assert h.set(driver.DEVICE, driver.CLIENT_GAIN, MUSIC, 0.5) == driver.OK
+        assert h.set(driver.DEVICE, driver.CLIENT_ROUTE, MUSIC, 1.0) == driver.OK
+        assert h.set(driver.DEVICE, driver.CLIENT_ROUTE, CALL, 2.0) == driver.OK
+        assert h.set(driver.DEVICE, driver.CLIENT_ROUTE, GAME, 1.0) == driver.OK
+        assert h.read(driver.DEVICE, driver.CLIENT_GAIN, MUSIC) == 0.5 && h.read(driver.DEVICE, driver.CLIENT_ROUTE, CALL) == 2.0
+        let at = settle(h, 5)
+        let _ = settle(h, 6)
+        let _ = settle(h, 7)
+
+        let music = constant(256, 0.8, -0.4)
+        let call = constant(256, 0.1, 0.2)
+        let game = constant(256, 0.25, 0.25)
+        assert (h.play(5, at.to_f64(), mut music) | h.play(6, at.to_f64(), mut call) | h.play(7, at.to_f64(), mut game)) == driver.OK
+        // The host's own buffer holds the processed samples as well.
+        assert all_near(music, 0.4, -0.2) && all_near(call, 0.1, 0.2)
+        let heard = constant(256, 9.0, 9.0)
+        assert driver.mix(board, 1, at, mut heard) == 2 && all_near(heard, 0.65, 0.05)
+        assert driver.mix(board, 2, at, mut heard) == 1 && all_near(heard, 0.1, 0.2)
+        assert driver.mix(board, 0, at, mut heard) == 0 && all_near(heard, 0.0, 0.0)
+
+        // Mute one app and move it. The other one on its old route is untouched.
+        assert h.set(driver.DEVICE, driver.CLIENT_MUTED, GAME, 1.0) == driver.OK
+        let fade = constant(512, 0.25, 0.25)
+        let steady = constant(512, 0.8, -0.4)
+        assert (h.play(7, 768.0, mut fade) | h.play(5, 768.0, mut steady)) == driver.OK
+        let quiet = constant(32, 0.0, 0.0)
+        assert driver.mix(board, 1, 768 + 480, mut quiet) == 2 && all_near(quiet, 0.4, -0.2)
+        assert h.set(driver.DEVICE, driver.CLIENT_ROUTE, MUSIC, 3.0) == driver.OK
+        assert driver.mix(board, 3, 768 + 480, mut quiet) == 1 && all_near(quiet, 0.4, -0.2)
+
+        for client in [5u32, 6, 7] { assert h.disconnect(client) == driver.OK }
+        assert h.word(driver.DEVICE, driver.RUNNING) == 0
+    } }
+}
+
+test "a new client fades in and a mute fades out over 480 frames" {
+    provide { std.Unsafe } { provide { driver.Exports, Table, Lab } {
+        let h = build()
+        defer h.close()
+        assert h.connect(5, 100, MUSIC) == driver.OK
+        let last: f32 = 0.0
+        let step: f32 = 1.0 / 480.0
+        for block in 0..4u64 {
+            // Two blocks up, then two blocks down.
+            if block == 2 { let _ = h.set(driver.DEVICE, driver.CLIENT_MUTED, MUSIC, 1.0) }
+            let samples = constant(240, 1.0, 1.0)
+            assert h.play(5, (block * 240).to_f64(), mut samples) == driver.OK
+            for i in 0..240u64 {
+                assert near(samples[i * 2] - last, if block < 2 { step } else { 0.0 - step })
+                assert near(samples[i * 2], samples[i * 2 + 1])
+                last = samples[i * 2]
+            }
+            if block == 1 { assert near(last, 1.0) }
+        }
+        assert near(last, 0.0)
+    } }
+}
+
+test "settings can come first and survive a reconnect, and tools without a bundle work" {
+    provide { std.Unsafe } { provide { driver.Exports, Table, Lab } {
+        let h = build()
+        defer h.close()
+        assert h.set(driver.DEVICE, driver.CLIENT_GAIN, MUSIC, 0.25) == driver.OK
+        for client in [5u32, 9] {
+            assert h.connect(client, 100, MUSIC) == driver.OK
+            let at = settle(h, client)
+            let samples = constant(64, 0.8, 0.8)
+            assert h.play(client, at.to_f64(), mut samples) == driver.OK && all_near(samples, 0.2, 0.2)
+            assert h.disconnect(client) == driver.OK
+        }
+        assert h.connect(3, 4321, "") == driver.OK
+        assert h.set(driver.DEVICE, driver.CLIENT_MUTED, "pid:4321", 1.0) == driver.OK
+        let samples = constant(512, 0.8, 0.8)
+        assert h.play(3, 0.0, mut samples) == driver.OK && all_near(samples[960..1024], 0.0, 0.0)
+    } }
+}
+
+test "clients line up on one timeline through gaps, wraps and restarts" {
+    provide { std.Unsafe } { provide { driver.System, driver.Exports, Table, Lab } {
+        let h = build()
+        defer h.close()
+        let board = Table.board(driver.Exports.board().raw(), h.this)
+        assert (h.connect(5, 100, MUSIC) | h.connect(6, 101, CALL)) == driver.OK
+        let _ = settle(h, 5)
+        let _ = settle(h, 6)
+        // The second app resumes 100 frames later than the first.
+        let a = constant(400, 0.5, 0.5)
+        let b = constant(300, 0.25, 0.25)
+        assert (h.play(5, 512.0, mut a) | h.play(6, 612.0, mut b)) == driver.OK
+        let heard = constant(400, 0.0, 0.0)
+        assert driver.mix(board, 0, 512, mut heard) == 2
+        assert all_near(heard[0..200], 0.5, 0.5) && all_near(heard[200..800], 0.75, 0.75)
+        assert driver.newest(board) == 912
+
+        // Several times around the ring, each frame can still be found where it was put.
+        for block in 0..200u64 {
+            let level = ((block % 10) + 1).to_f32() / 20.0
+            let samples = constant(512, level, level)
+            let at = 912 + block * 512
+            assert h.play(5, at.to_f64(), mut samples) == driver.OK
+            let echo = constant(512, 0.0, 0.0)
+            assert driver.mix(board, 0, at, mut echo) == 1 && all_near(echo, level, level)
+        }
+        // Beyond the promised history there is silence, never newer audio under an old number.
+        let old = constant(512, 9.0, 9.0)
+        assert driver.mix(board, 0, 912, mut old) == 0 && all_near(old, 0.0, 0.0)
+
+        // The clock starts over at zero. Nothing from the old timeline leaks into the new one.
+        let restart = constant(64, 0.3, 0.3)
+        assert h.play(5, 0.0, mut restart) == driver.OK
+        let fresh = constant(128, 9.0, 9.0)
+        assert driver.mix(board, 0, 0, mut fresh) >= 1
+        assert near(fresh[0], 0.3) && near(fresh[128], 0.0)
+    } }
+}
+
+test "an app that sits out a restart is not heard with its old audio" {
+    provide { std.Unsafe } { provide { driver.System, driver.Exports, Table, Lab } {
+        let h = build()
+        defer h.close()
+        let board = Table.board(driver.Exports.board().raw(), h.this)
+        assert (h.connect(5, 100, MUSIC) | h.connect(6, 101, CALL)) == driver.OK
+        for block in 0..20u64 {
+            let old = constant(512, 0.9, 0.9)
+            assert h.play(5, (block * 512).to_f64(), mut old) == driver.OK
+        }
+        for client in [5u32, 6] { assert Table.transport(h.table.stop_io, h.this, driver.DEVICE, client) == driver.OK }
+        // Both apps stay connected, and only the second one starts the new clock.
+        assert Table.transport(h.table.start_io, h.this, driver.DEVICE, 6) == driver.OK
+        assert driver.newest(board) == 0
+        let heard = constant(512, 9.0, 9.0)
+        for block in 0..20u64 {
+            let quiet = constant(512, 0.1, 0.1)
+            assert h.play(6, (block * 512).to_f64(), mut quiet) == driver.OK
+            assert driver.newest(board) == (block + 1) * 512
+            assert driver.mix(board, 0, block * 512, mut heard) == 1 && (block == 0 || all_near(heard, 0.1, 0.1))
+        }
+    } }
+}
+
+test "IO is counted per client, and leaving ends it" {
+    provide { std.Unsafe } { provide { driver.Exports, Table, Lab } {
+        let h = build()
+        defer h.close()
+        let stop = h.table.stop_io
+        assert (h.connect(5, 100, MUSIC) | h.connect(6, 101, CALL)) == driver.OK
+        assert Table.transport(stop, h.this, driver.DEVICE, 77) == driver.ILLEGAL
+        assert Table.transport(stop, h.this, driver.DEVICE, 5) == driver.OK && Table.transport(stop, h.this, driver.DEVICE, 5) == driver.ILLEGAL
+        assert h.word(driver.DEVICE, driver.RUNNING) == 1
+        // Client 6 goes away without StopIO.
+        assert Table.client(h.table.remove_client, h.this, driver.DEVICE, [driver.ClientInfo { client: 6, pid: 0, bundle: 0 }]) == driver.OK
+        assert h.word(driver.DEVICE, driver.RUNNING) == 0
+    } }
+}
+
+test "names are remembered for good, so the 33rd is refused" {
+    provide { std.Unsafe } { provide { driver.Exports, Table, Lab } {
+        let h = build()
+        defer h.close()
+        for pid in 0..driver.STRIPS.to_i32() { assert h.connect(5, 1000 + pid, "") == driver.OK && h.disconnect(5) == driver.OK }
+        assert h.connect(5, 2000, "") == driver.ILLEGAL
+        assert h.set(driver.DEVICE, driver.CLIENT_GAIN, MUSIC, 0.5) == driver.ILLEGAL
+        assert h.connect(5, 1000, "") == driver.OK
+    } }
+}
+
+test "bad requests are refused and bad samples become silence" {
+    provide { std.Unsafe } { provide { driver.Exports, Table, Lab } {
+        let h = build()
+        defer h.close()
+        assert h.connect(0, 100, MUSIC) == driver.ILLEGAL
+        assert h.connect(5, 100, MUSIC) == driver.OK
+        assert h.connect(5, 100, MUSIC) == driver.ILLEGAL
+        let infinity: f64 = 1.0e308 * 10.0
+        for value in [-0.1f64, 1.1, infinity, infinity - infinity] { assert h.set(driver.DEVICE, driver.CLIENT_GAIN, MUSIC, value) == driver.ILLEGAL }
+        for value in [-1.0f64, 0.5, 256.0] { assert h.set(driver.DEVICE, driver.CLIENT_ROUTE, MUSIC, value) == driver.ILLEGAL }
+        assert h.set(driver.DEVICE, driver.CLIENT_MUTED, MUSIC, 2.0) == driver.ILLEGAL
+        assert h.set(driver.DEVICE, driver.CLIENT_GAIN, "", 0.5) == driver.BAD_SIZE
+        assert h.set(driver.DEVICE, driver.RUNNING, "", 1.0) == driver.UNSUPPORTED
+        // A string where a number belongs.
+        let words = text("loud")
+        let name = text(MUSIC)
+        assert Table.set(h.table.set_property, h.this, driver.DEVICE, 0, [driver.Address { selector: driver.CLIENT_GAIN }], 8, [name], 8, [words]) == driver.ILLEGAL
+        Lab.release(words)
+        Lab.release(name)
+        assert h.read(driver.DEVICE, driver.CLIENT_GAIN, MUSIC) == 1.0
+
+        let samples = constant(64, 0.5, 0.5)
+        for at in [-1.0f64, infinity, infinity - infinity] { assert h.play(5, at, mut samples) == driver.ILLEGAL }
+        assert h.play(6, 0.0, mut samples) == driver.ILLEGAL
+        let huge = constant(driver.MAX_FRAMES + 1, 0.5, 0.5)
+        assert h.play(5, 0.0, mut huge) == driver.ILLEGAL
+        let at = settle(h, 5)
+        let broken = constant(4, 0.5, (infinity - infinity).to_f32())
+        assert h.play(5, at.to_f64(), mut broken) == driver.OK && all_near(broken, 0.5, 0.0)
+
+        for client in 10..25u32 { assert h.connect(client, client.to_i32(), CALL) == driver.OK }
+        assert h.connect(25, 25, CALL) == driver.ILLEGAL
+        assert h.disconnect(24) == driver.OK && h.connect(25, 25, CALL) == driver.OK
+    } }
+}
+
+test "the host learns which operations to send and gets a running clock" {
+    provide { std.Unsafe } { provide { driver.Exports, Table, Lab } {
+        let h = build()
+        defer h.close()
+        assert h.connect(5, 100, MUSIC) == driver.OK
+        for (operation, expected) in [(driver.PROCESS_OUTPUT, 1u8), (driver.WRITE_MIX, 1u8), (0x6d69786fu32, 0u8), (0x72656164u32, 0u8)] {
+            let will: [u8; 1] = [9]
+            let in_place: [u8; 1] = [9]
+            assert Table.will_do(h.table.will_do, h.this, driver.DEVICE, 5, operation, mut will, mut in_place) == driver.OK
+            assert will[0] == expected && in_place[0] == 1
+        }
+        let sample: [f64; 1] = [-1.0]
+        let host: [u64; 1] = [0]
+        let seed: [u64; 1] = [0]
+        assert Table.time(h.table.zero_time_stamp, h.this, driver.DEVICE, 5, mut sample, mut host, mut seed) == driver.OK
+        assert sample[0] >= 0.0 && host[0] > 0 && seed[0] == 1
+        // Another client joins the same timeline. A full stop starts a new one.
+        assert h.connect(6, 100, CALL) == driver.OK
+        let _ = Table.time(h.table.zero_time_stamp, h.this, driver.DEVICE, 6, mut sample, mut host, mut seed)
+        assert seed[0] == 1
+        assert h.disconnect(5) == driver.OK && h.disconnect(6) == driver.OK && h.connect(5, 100, MUSIC) == driver.OK
+        let _ = Table.time(h.table.zero_time_stamp, h.this, driver.DEVICE, 5, mut sample, mut host, mut seed)
+        assert seed[0] == 2
+    } }
+}
+
+test "a companion can read the board through a separate read-only mapping" {
+    provide { std.Unsafe } { provide { driver.System, driver.Exports, Table, Lab, Mach } {
+        let h = build()
+        defer h.close()
+        let board = Table.board(driver.Exports.board().raw(), h.this)
+        let view_of_board = map_read_only(board)
+        defer unmap(view_of_board)
+        assert view_of_board != 0 && view_of_board != board
+        // Connected and played after the mapping was made, so this is shared memory and no snapshot.
+        assert h.connect(5, 100, MUSIC) == driver.OK
+        let at = settle(h, 5)
+        let samples = constant(256, 0.6, -0.6)
+        assert h.play(5, at.to_f64(), mut samples) == driver.OK
+        let heard = constant(256, 0.0, 0.0)
+        assert driver.mix(view_of_board, 0, at, mut heard) == 1 && all_near(heard, 0.6, -0.6)
+    } }
+}
+
+test "a companion's mapping outlives the driver and goes silent" {
+    provide { std.Unsafe } { provide { driver.System, driver.Exports, Table, Lab, Mach } {
+        let h = build()
+        let view_of_board = map_read_only(Table.board(driver.Exports.board().raw(), h.this))
+        defer unmap(view_of_board)
+        assert view_of_board != 0 && h.connect(5, 100, MUSIC) == driver.OK
+        let samples = constant(1024, 0.5, 0.5)
+        assert h.play(5, 0.0, mut samples) == driver.OK
+        let heard = constant(128, 0.0, 0.0)
+        assert driver.mix(view_of_board, 0, 800, mut heard) == 1
+        assert h.close() == 0
+        assert driver.mix(view_of_board, 0, 800, mut heard) == 0 && all_near(heard, 0.0, 0.0) && driver.newest(view_of_board) == 0
+    } }
+}
+
+@budget(max_heap_allocs: 0)
+priv fn steady_cycles(h: FakeHost, mut samples: [f32]) -> i32 needs { Table } {
+    let status: i32 = 0
+    for block in 0..100u64 { status = status | h.play(5, (block * 256).to_f64(), mut samples) }
+    status
+}
+
+test "an IO cycle allocates nothing" {
+    provide { std.Unsafe } { provide { driver.Exports, Table, Lab } {
+        let h = build()
+        defer h.close()
+        assert h.connect(5, 100, MUSIC) == driver.OK
+        let samples = constant(256, 0.5, 0.5)
+        assert steady_cycles(h, mut samples) == driver.OK
+    } }
+}
+
+priv const LAPS: u64 = 2000
+
+/// A C thread that Blood did not start, as Core Audio's IO threads are. Every frame of block `n`
+/// carries `(n % 16) / 16`, so a reader can tell where each sample came from.
+@c_fn("artery_rehearsal_player")
+priv fn player(this: u64) -> u64 {
+    provide { std.Unsafe } { provide { Table, Threads } {
+        let h = FakeHost { this, table: table_of(this), memory: 0 }
+        let samples: [f32; 256] = [0.0; 256]
+        let failures: u64 = 0
+        for block in 0..LAPS {
+            let level = (block % 16).to_f32() / 16.0
+            for i in 0..256u64 { samples[i] = level }
+            if h.play(5, (block * 128).to_f64(), mut samples) != driver.OK { failures += 1 }
+            let _ = Threads.nap(20)
+        }
+        failures
+    } }
+}
+
+test "a reader keeps up with an IO thread and never sees the wrong frame" {
+    provide { std.Unsafe } { provide { driver.System, driver.Exports, Table, Lab, Threads } {
+        let h = build()
+        defer h.close()
+        let board = Table.board(driver.Exports.board().raw(), h.this)
+        assert h.connect(5, 100, MUSIC) == driver.OK
+        let thread: [u64; 1] = [0]
+        assert Threads.spawn(mut thread, 0, Threads.player(), h.this) == 0
+        let heard = constant(128, 0.0, 0.0)
+        let next: u64 = 8 // past the fade-in
+        let checked: u64 = 0
+        while next < LAPS {
+            let newest = driver.newest(board)
+            if newest < (next + 1) * 128 { continue }
+            let lanes = driver.mix(board, 0, next * 128, mut heard)
+            // Judge only what the writer cannot have lapped, however long this thread was held up.
+            if driver.newest(board) - next * 128 <= driver.HISTORY_FRAMES {
+                let level = (next % 16).to_f32() / 16.0
+                assert lanes == 1 && all_near(heard, level, level)
+                checked += 1
+            }
+            next += 1
+        }
+        let failures: [u64; 1] = [1]
+        assert Threads.join(thread[0], mut failures) == 0 && failures[0] == 0
+        assert checked > 0
+    } }
+}
+
+priv const JUMPS: u64 = 40000
+
+/// Pauses of exactly one ring, so that every block lands on the slots of the one before.
+@c_fn("artery_rehearsal_jumper")
+priv fn jumper(this: u64) -> u64 {
+    provide { std.Unsafe } { provide { Table } {
+        let h = FakeHost { this, table: table_of(this), memory: 0 }
+        let samples: [f32; 1024] = [0.0; 1024]
+        let failures: u64 = 0
+        for block in 0..JUMPS {
+            for i in 0..1024u64 { samples[i] = jump_level(block) }
+            if h.play(5, (block * driver.RING_FRAMES).to_f64(), mut samples) != driver.OK { failures += 1 }
+        }
+        failures
+    } }
+}
+
+priv fn jump_level(block: u64) -> f32 { (block % 16 + 1).to_f32() / 32.0 }
+
+test "audio replaced while it is being copied is left out" {
+    provide { std.Unsafe } { provide { driver.System, driver.Exports, Table, Lab, Threads } {
+        let h = build()
+        defer h.close()
+        let board = Table.board(driver.Exports.board().raw(), h.this)
+        assert h.connect(5, 100, MUSIC) == driver.OK
+        let _ = settle(h, 5)
+        let thread: [u64; 1] = [0]
+        assert Threads.spawn(mut thread, 0, Threads.jumper(), h.this) == 0
+        let last = (JUMPS - 1) * driver.RING_FRAMES
+        let heard = constant(512, 0.0, 0.0)
+        let wrong: u64 = 0
+        let end: u64 = 0
+        while end < last + 512 {
+            end = driver.newest(board)
+            if end < driver.RING_FRAMES { continue }
+            let _ = driver.mix(board, 0, end - 512, mut heard)
+            for x in heard { if x != 0.0 && !near(x, jump_level(end / driver.RING_FRAMES)) { wrong += 1 } }
+        }
+        let failures: [u64; 1] = [1]
+        assert Threads.join(thread[0], mut failures) == 0 && failures[0] == 0
+        assert wrong == 0
+        assert driver.mix(board, 0, last, mut heard) == 1 && all_near(heard, jump_level(JUMPS - 1), jump_level(JUMPS - 1))
+    } }
+}

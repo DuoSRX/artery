@@ -1,0 +1,204 @@
+/// The object model: one plug-in, one device and one output stream, with three settings per app.
+namespace driver
+
+pub const RATE: u32 = 48000
+/// Frames between zero time stamps. The header asks for at least 10923.
+pub const CLOCK_PERIOD: u32 = 16384
+pub const DEVICE_UID: str = "ArteryVirtualOutput:experiment"
+
+// Custom properties. SHOWN belongs to the plug-in. The others belong to the device and take the app's
+// bundle ID as a CFString qualifier. Every value is a CFNumber, which is a valid property list.
+pub const SHOWN: u32 = 0x4153686f // 'ASho'
+pub const CLIENT_GAIN: u32 = 0x4147616e // 'AGan'
+pub const CLIENT_MUTED: u32 = 0x414d7574 // 'AMut'
+pub const CLIENT_ROUTE: u32 = 0x41527465 // 'ARte'
+
+pub const DEVICE_LIST: u32 = 0x64657623 // 'dev#'
+pub const OWNED: u32 = 0x6f776e64 // 'ownd'
+pub const UID_TO_DEVICE: u32 = 0x75696464 // 'uidd'
+pub const RUNNING: u32 = 0x676f696e // 'goin'
+pub const VIRTUAL_FORMAT: u32 = 0x73666d74 // 'sfmt'
+pub const PHYSICAL_FORMAT: u32 = 0x70667420 // 'pft '
+pub const NOMINAL_RATE: u32 = 0x6e737274 // 'nsrt'
+pub const CUSTOM_LIST: u32 = 0x63757374 // 'cust'
+
+priv const CF_STRING: u32 = 0x63667374 // 'cfst'
+priv const CF_PLIST: u32 = 0x706c7374 // 'plst'
+
+priv enum Value {
+    Missing
+    Word { value: u32 }
+    Pair { left: u32, right: u32 }
+    /// Zero or one object ID.
+    Objects { only: u32 }
+    Rate
+    Rates
+    Format
+    Formats
+    Stereo
+    Text { text: str }
+    /// How many entries of `custom_property`, starting at `first`.
+    Custom { first: u32, count: u32 }
+}
+
+/// Every fixed property in one place, which `HasProperty`, the size and the data all come from.
+priv fn describe(object: u32, address: Address, shown: bool, running: bool) -> Value {
+    match object {
+        1 => match address.selector {
+            0x62636c73 => .Word(0x616f626a) // 'bcls': 'aobj'
+            0x636c6173 => .Word(0x61706c67) // 'clas': 'aplg'
+            0x73746476 => .Word(0) // 'stdv', no owner
+            0x6c6d616b => .Text("Artery experiment") // 'lmak'
+            0x72737263 => .Text("") // 'rsrc', the plug-in's own bundle
+            OWNED | DEVICE_LIST => .Objects(if shown { DEVICE } else { 0 })
+            CUSTOM_LIST => .Custom { first: 0, count: 1 }
+            _ => .Missing
+        }
+        2 => match address.selector {
+            0x62636c73 => .Word(0x616f626a)
+            0x636c6173 => .Word(0x61646576) // 'adev'
+            0x73746476 => .Word(PLUGIN)
+            0x6c6e616d => .Text("Artery (experiment)") // 'lnam'
+            0x6c6d616b => .Text("Artery experiment")
+            0x75696420 => .Text(DEVICE_UID) // 'uid '
+            0x6d756964 => .Text("ArteryVirtualOutput") // 'muid'
+            0x7472616e => .Word(0x76697274) // 'tran': 'virt'
+            0x616b696e => .Objects(DEVICE) // 'akin'
+            0x636c6b64 => .Word(0) // 'clkd', no shared clock
+            0x6c69766e => .Word(1) // 'livn'
+            RUNNING => .Word(if running { 1 } else { 0 })
+            0x64666c74 => .Word(if address.scope == INPUT { 0 } else { 1 }) // 'dflt'
+            0x73666c74 => .Word(0) // 'sflt', alerts stay elsewhere
+            0x6c746e63 | 0x73616674 => .Word(0) // 'ltnc', 'saft'
+            OWNED | 0x73746d23 => .Objects(if address.scope == INPUT { 0 } else { STREAM }) // 'stm#'
+            0x6374726c => .Objects(0) // 'ctrl'
+            0x6869646e => .Word(0) // 'hidn'
+            0x72696e67 => .Word(CLOCK_PERIOD) // 'ring'
+            NOMINAL_RATE => .Rate
+            0x6e737223 => .Rates // 'nsr#'
+            0x64636832 => .Pair { left: 1, right: 2 } // 'dch2'
+            0x73726e64 => .Stereo // 'srnd'
+            CUSTOM_LIST => .Custom { first: 1, count: 3 }
+            _ => .Missing
+        }
+        3 => match address.selector {
+            0x62636c73 => .Word(0x616f626a)
+            0x636c6173 => .Word(0x61737472) // 'astr'
+            0x73746476 => .Word(DEVICE)
+            OWNED => .Objects(0)
+            0x73616374 => .Word(1) // 'sact'
+            0x73646972 => .Word(0) // 'sdir', output
+            0x7465726d => .Word(0) // 'term', unknown
+            0x7363686e => .Word(1) // 'schn'
+            0x6c746e63 => .Word(0)
+            VIRTUAL_FORMAT | PHYSICAL_FORMAT => .Format
+            0x73666d61 | 0x70667461 => .Formats // 'sfma', 'pfta'
+            _ => .Missing
+        }
+        _ => .Missing
+    }
+}
+
+priv fn custom_property(index: u32) -> CustomProperty {
+    match index {
+        0 => CustomProperty { selector: SHOWN, data: CF_PLIST, qualifier: 0 }
+        1 => CustomProperty { selector: CLIENT_GAIN, data: CF_PLIST, qualifier: CF_STRING }
+        2 => CustomProperty { selector: CLIENT_MUTED, data: CF_PLIST, qualifier: CF_STRING }
+        _ => CustomProperty { selector: CLIENT_ROUTE, data: CF_PLIST, qualifier: CF_STRING }
+    }
+}
+
+priv fn is_custom(object: u32, selector: u32) -> bool {
+    (object == PLUGIN && selector == SHOWN) || (object == DEVICE && (selector == CLIENT_GAIN || selector == CLIENT_MUTED || selector == CLIENT_ROUTE))
+}
+
+priv fn size_of(value: Value) -> u32 {
+    match value {
+        .Missing => 0
+        .Word(_) => 4
+        .Pair { .. } => 8
+        .Objects(only) => if only == 0 { 0 } else { 4 }
+        .Rate => 8
+        .Rates => 16
+        .Format => 40
+        .Formats => 56
+        .Stereo => 32
+        .Text(_) => 8
+        .Custom { count, .. } => count * 12
+    }
+}
+
+/// Write `value` to `out` and return the bytes used. Lists give as many whole entries as fit.
+priv fn write_value(value: Value, out: u64, room: u32, mut used: u32) -> i32 needs { std.Unsafe, CoreFoundation } {
+    used = 0
+    let size = size_of(value)
+    if value is .Custom { first, count } {
+        let fits = std.num.min(count, room / 12)
+        for i in 0..fits { poke<CustomProperty>(out + i.to_u64() * 12, custom_property(first + i)) }
+        used = fits * 12
+        return OK
+    }
+    if room < size { return if value is .Objects(_) | .Rates | .Formats { OK } else { BAD_SIZE } }
+    match value {
+        .Missing => { return UNKNOWN_PROPERTY }
+        .Word(word) => poke<u32>(out, word)
+        .Pair { left, right } => {
+            poke<u32>(out, left)
+            poke<u32>(out + 4, right)
+        }
+        .Objects(only) => { if only != 0 { poke<u32>(out, only) } }
+        .Rate => poke<f64>(out, RATE.to_f64())
+        .Rates => poke<Range>(out, Range { low: RATE.to_f64(), high: RATE.to_f64() })
+        .Format => poke<Format>(out, Format {})
+        .Formats => poke<RangedFormat>(out, RangedFormat { format: Format {}, rates: Range { low: RATE.to_f64(), high: RATE.to_f64() } })
+        .Stereo => {
+            // AudioChannelLayout: the stereo tag says everything, so no descriptions follow.
+            for i in 0..8u64 { poke<u32>(out + i * 4, 0) }
+            poke<u32>(out, 0x650002)
+        }
+        .Text(text) => {
+            let string = CoreFoundation.string(0, text, text.len().to_i64(), UTF8, 0)
+            if string == 0 { return ILLEGAL }
+            // The caller of GetPropertyData releases it.
+            poke<u64>(out, string)
+        }
+        .Custom { .. } => { }
+    }
+    used = size
+    OK
+}
+
+priv const UTF8: u32 = 0x08000100
+priv const FLOAT64: i64 = 6
+
+priv shareable extern service CoreFoundation {
+    priv fn release(object: u64) = "CFRelease"
+    priv fn type_of(object: u64) -> u64 = "CFGetTypeID"
+    priv fn string_type() -> u64 = "CFStringGetTypeID"
+    priv fn number_type() -> u64 = "CFNumberGetTypeID"
+    priv fn copy_text(string: u64, @ptr mut buffer: [u8], bytes: i64, encoding: u32) -> u8 = "CFStringGetCString"
+    priv fn string(allocator: u64, @ptr bytes: [u8], count: i64, encoding: u32, external: u8) -> u64 = "CFStringCreateWithBytes"
+    priv fn number_value(number: u64, kind: i64, @ptr mut value: [f64]) -> u8 = "CFNumberGetValue"
+    priv fn number(allocator: u64, kind: i64, @ptr value: [f64]) -> u64 = "CFNumberCreate"
+    priv fn uuid_bytes(uuid: u64) -> Uuid = "CFUUIDGetUUIDBytes"
+}
+
+/// A CFString as text, or `None` when it is something else, empty or longer than a strip can hold.
+priv fn read_text(string: u64) -> Option<str> needs { CoreFoundation } {
+    if string == 0 || CoreFoundation.type_of(string) != CoreFoundation.string_type() { return .None }
+    let buffer: [u8; 240] = [0; 240]
+    if CoreFoundation.copy_text(string, mut buffer, 240, UTF8) == 0 { return .None }
+    let length: u64 = 0
+    while length < 240 && buffer[length] != 0 { length += 1 }
+    if length == 0 { return .None }
+    let text = std.text.from_utf8(buffer[0..length].to_vec()) catch { std.Malformed { .. } => return .None }
+    .Some(text)
+}
+
+/// A CFNumber as a finite `f64`.
+priv fn read_number(number: u64) -> Option<f64> needs { CoreFoundation } {
+    if number == 0 || CoreFoundation.type_of(number) != CoreFoundation.number_type() { return .None }
+    let value: [f64; 1] = [0.0]
+    if CoreFoundation.number_value(number, FLOAT64, mut value) == 0 || !std.f64.is_finite(value[0]) { return .None }
+    .Some(value[0])
+}

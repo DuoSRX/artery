@@ -1,0 +1,44 @@
+/// `rehearsal`: a stand-in for Core Audio's host that calls the driver through its C table. It never
+/// uses the Core Audio client API, so no sound device is involved.
+Package {
+    name: "rehearsal"
+    version: "0.1.0"
+    entry: "rehearsal.main"
+    deps: [Dep { name: "driver", allow_ffi: true }]
+    ffi: Ffi {
+        macos: Link { frameworks: ["CoreFoundation"] }
+        symbols: [
+            "@indirect",
+            // The host callback and a real-time stand-in thread
+            "artery_rehearsal_*",
+            "pthread_create",
+            "pthread_join",
+            "usleep",
+            "aligned_alloc",
+            "free",
+            "memset",
+            // Strings, numbers and UUIDs as a host would pass them
+            "CFRelease",
+            "CFStringCreateWithBytes",
+            "CFStringGetLength",
+            "CFNumberCreate",
+            "CFNumberGetValue",
+            "CFUUIDCreateFromUUIDBytes",
+            // Loading a bundle the way a CFPlugIn host does
+            "CFURLCreateFromFileSystemRepresentation",
+            "CFPlugInCreate",
+            "CFPlugInGetBundle",
+            "CFPlugInFindFactoriesForPlugInTypeInPlugIn",
+            "CFPlugInInstanceCreate",
+            "CFArrayGetCount",
+            "CFArrayGetValueAtIndex",
+            "CFBundleGetFunctionPointerForName",
+            // A second, read-only mapping of the shared board
+            "mach_task_self_",
+            "mach_make_memory_entry_64",
+            "mach_vm_map",
+            "mach_vm_deallocate",
+            "mach_port_deallocate",
+        ]
+    }
+}

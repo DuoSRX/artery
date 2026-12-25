@@ -1,0 +1,44 @@
+/// `driver`: an AudioServerPlugIn that offers one virtual stereo output and keeps every client apart.
+Package {
+    name: "driver"
+    version: "0.1.0"
+    ffi: Ffi {
+        macos: Link { frameworks: ["CoreFoundation"] }
+        symbols: [
+            // What CFPlugIn looks up, and the stand-in for a companion's connection
+            "ArteryVirtualOutputFactory",
+            "ArteryVirtualOutputBoard",
+            // The functions behind the interface table
+            "artery_vo_*",
+            // Host functions, reached through the table passed to Initialize
+            "@indirect",
+            // CoreFoundation
+            "CFRelease",
+            "CFGetTypeID",
+            "CFStringGetTypeID",
+            "CFStringGetCString",
+            "CFStringCreateWithBytes",
+            "CFNumberGetTypeID",
+            "CFNumberGetValue",
+            "CFNumberCreate",
+            "CFUUIDGetUUIDBytes",
+            // Memory, clock, lock and C11 atomics
+            "aligned_alloc",
+            "free",
+            "memset",
+            "mmap",
+            "munmap",
+            "mach_absolute_time",
+            "mach_timebase_info",
+            "os_unfair_lock_lock",
+            "os_unfair_lock_unlock",
+            "__atomic_load_4",
+            "__atomic_load_8",
+            "__atomic_store_4",
+            "__atomic_store_8",
+            "__atomic_fetch_add_4",
+            "__atomic_fetch_sub_4",
+            "__atomic_fetch_add_8",
+        ]
+    }
+}

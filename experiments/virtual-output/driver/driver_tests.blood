@@ -1,0 +1,70 @@
+/// Layouts, clock arithmetic and the property table.
+namespace driver
+
+// Offsets and sizes as Clang prints them for Apple's header. The README has the command.
+test "C layouts match AudioServerPlugIn.h" {
+    assert std.mem.size_of<Interface>() == 184
+    assert std.mem.size_of<HostInterface>() == 40
+    assert std.mem.size_of<ClientInfo>() == 24
+    assert std.mem.size_of<TimeStamp>() == 64
+    assert std.mem.size_of<Cycle>() == 224
+    assert std.mem.size_of<Address>() == 12
+    assert std.mem.size_of<Format>() == 40
+    assert std.mem.size_of<RangedFormat>() == 56
+    assert std.mem.size_of<CustomProperty>() == 12
+    provide { std.Unsafe, System } {
+        let at = System.aligned(128, 256)
+        defer System.free(at)
+        poke<ClientInfo>(at, ClientInfo { client: 7, pid: 8, native_endian: 9, bundle: 10 })
+        assert peek<u32>(at) == 7 && peek<i32>(at + 4) == 8 && peek<u8>(at + 8) == 9 && peek<u64>(at + 16) == 10
+
+        let stamp = TimeStamp { flags: 3 }
+        poke<Cycle>(at, Cycle { counter: 1, frames: 2, now: TimeStamp { sample: 3.0, ..stamp }, input: TimeStamp { sample: 4.0, ..stamp }, output: TimeStamp { sample: 5.0, host: 6, ..stamp }, main_ticks: 7.0, device_ticks: 8.0 })
+        assert peek<u64>(at) == 1 && peek<u32>(at + 8) == 2
+        assert peek<f64>(at + 16) == 3.0 && peek<u32>(at + 72) == 3 && peek<f64>(at + 80) == 4.0
+        assert peek<f64>(at + 144) == 5.0 && peek<u64>(at + 152) == 6 && peek<f64>(at + 208) == 7.0 && peek<f64>(at + 216) == 8.0
+
+        poke<Interface>(at, Interface {
+            query_interface: 8, add_ref: 16, release: 24, initialize: 32, create_device: 40, destroy_device: 48, add_client: 56
+            remove_client: 64, perform_change: 72, abort_change: 80, has_property: 88, is_settable: 96, property_size: 104
+            get_property: 112, set_property: 120, start_io: 128, stop_io: 136, zero_time_stamp: 144, will_do: 152
+            begin_operation: 160, do_operation: 168, end_operation: 176
+        })
+        for slot in 0..23u64 { assert peek<u64>(at + slot * 8) == slot * 8 }
+    }
+}
+
+test "zero time stamps step by whole periods and never drift" {
+    // 24 MHz host ticks at 48 kHz.
+    let period = CLOCK_PERIOD.to_u64() * 500
+    assert clock_at(1000, 1000, 500.0) == (0.0, 1000)
+    assert clock_at(1000, 1000 + period - 1, 500.0) == (0.0, 1000)
+    assert clock_at(1000, 1000 + period, 500.0) == (16384.0, 1000 + period)
+    // A clock read before the anchor counts as the anchor.
+    assert clock_at(1000, 10, 500.0) == (0.0, 1000)
+    // A week later the stamp is still on the grid.
+    let week: u64 = 24000000 * 604800
+    let (sample, host) = clock_at(1000, 1000 + week, 500.0)
+    assert (host - 1000) == sample.to_u64() * 500
+    assert 1000 + week - host < period
+}
+
+test "each object describes itself and nothing else" {
+    let known = [0x62636c73u32, 0x636c6173, 0x73746476]
+    for object in 1..4u32 {
+        for selector in known { assert !(describe(object, Address { selector }, true, false) is .Missing) }
+        assert describe(object, Address { selector: 0x3f3f3f3f }, true, false) is .Missing
+    }
+    assert describe(4, Address { selector: 0x636c6173 }, true, false) is .Missing
+    // Streams exist on the output side only.
+    assert size_of(describe(DEVICE, Address { selector: 0x73746d23, scope: INPUT }, true, false)) == 0
+    assert size_of(describe(DEVICE, Address { selector: 0x73746d23, scope: OUTPUT }, true, false)) == 4
+    assert CLOCK_PERIOD >= 10923
+}
+
+test "a board has room for its tables and is laid out without overlap" {
+    assert strip_at(0, STRIPS) == lane_at(0, 0)
+    assert lane_at(0, LANES) <= BOARD_BYTES && BOARD_BYTES % 16384 == 0
+    assert BOARD_BYTES - lane_at(0, LANES) < 16384
+    assert NAME + MAX_NAME < STRIP_BYTES && END + 8 <= LANE_HEADER
+}

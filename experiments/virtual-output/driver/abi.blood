@@ -1,0 +1,144 @@
+/// The C shapes and constants of `CoreAudio/AudioServerPlugIn.h` that this driver uses. The tests
+/// compare the layouts with offsets that Clang reports for Apple's header.
+namespace driver
+
+/// `AudioServerPlugInDriverInterface`, one address per function.
+@repr(C, nopad)
+@derive(Copy)
+pub struct Interface {
+    pub reserved: u64 = 0
+    pub query_interface: u64
+    pub add_ref: u64
+    pub release: u64
+    pub initialize: u64
+    pub create_device: u64
+    pub destroy_device: u64
+    pub add_client: u64
+    pub remove_client: u64
+    pub perform_change: u64
+    pub abort_change: u64
+    pub has_property: u64
+    pub is_settable: u64
+    pub property_size: u64
+    pub get_property: u64
+    pub set_property: u64
+    pub start_io: u64
+    pub stop_io: u64
+    pub zero_time_stamp: u64
+    pub will_do: u64
+    pub begin_operation: u64
+    pub do_operation: u64
+    pub end_operation: u64
+}
+
+/// `AudioServerPlugInHostInterface`.
+@repr(C, nopad)
+@derive(Copy)
+pub struct HostInterface {
+    pub properties_changed: u64
+    pub copy_from_storage: u64 = 0
+    pub write_to_storage: u64 = 0
+    pub delete_from_storage: u64 = 0
+    pub request_change: u64 = 0
+}
+
+/// `AudioServerPlugInClientInfo`. The bundle ID is a borrowed CFString, or zero.
+@repr(C)
+@derive(Copy)
+pub struct ClientInfo { pub client: u32, pub pid: i32, pub native_endian: u8 = 1, pub bundle: u64 }
+
+/// `AudioTimeStamp`, with the SMPTE part left as three words.
+@repr(C, nopad)
+@derive(Copy)
+pub struct TimeStamp {
+    pub sample: f64 = 0.0
+    pub host: u64 = 0
+    pub rate: f64 = 1.0
+    pub word_clock: u64 = 0
+    pub smpte: [u64; 3] = [0, 0, 0]
+    pub flags: u32 = 0
+    pub reserved: u32 = 0
+}
+
+/// `AudioServerPlugInIOCycleInfo`.
+@repr(C)
+@derive(Copy)
+pub struct Cycle {
+    pub counter: u64
+    pub frames: u32
+    pub now: TimeStamp
+    pub input: TimeStamp
+    pub output: TimeStamp
+    pub main_ticks: f64
+    pub device_ticks: f64
+}
+
+/// `AudioObjectPropertyAddress`.
+@repr(C, nopad)
+@derive(Copy)
+pub struct Address { pub selector: u32, pub scope: u32 = GLOBAL, pub element: u32 = 0 }
+
+/// `AudioStreamBasicDescription`.
+@repr(C, nopad)
+@derive(Copy)
+pub struct Format {
+    pub rate: f64 = 48000.0
+    pub format_id: u32 = 0x6c70636d // 'lpcm'
+    pub flags: u32 = 9 // packed native-endian floats
+    pub bytes_per_packet: u32 = 8
+    pub frames_per_packet: u32 = 1
+    pub bytes_per_frame: u32 = 8
+    pub channels: u32 = 2
+    pub bits_per_channel: u32 = 32
+    pub reserved: u32 = 0
+}
+
+/// `AudioValueRange`.
+@repr(C, nopad)
+@derive(Copy)
+pub struct Range { pub low: f64, pub high: f64 }
+
+/// `AudioStreamRangedDescription`.
+@repr(C, nopad)
+@derive(Copy)
+pub struct RangedFormat { pub format: Format, pub rates: Range }
+
+/// `AudioServerPlugInCustomPropertyInfo`.
+@repr(C, nopad)
+@derive(Copy)
+pub struct CustomProperty { pub selector: u32, pub data: u32, pub qualifier: u32 }
+
+/// `CFUUIDBytes` as two little-endian words. A 16-byte integer struct travels in the same two
+/// registers on arm64, so an argument of this type is declared as two `u64`s.
+@repr(C, nopad)
+@derive(Copy, Eq)
+pub struct Uuid { pub low: u64, pub high: u64 }
+
+/// 443ABAB8-E7B3-491A-B985-BEB9187030DB
+pub const PLUGIN_TYPE: Uuid = Uuid { low: 0x1a49b3e7b8ba3a44, high: 0xdb307018b9be85b9 }
+/// EEA5773D-CC43-49F1-8E00-8F96E7D23B17
+pub const DRIVER_INTERFACE: Uuid = Uuid { low: 0xf14943cc3d77a5ee, high: 0x173bd2e7968f008e }
+/// 00000000-0000-0000-C000-000000000046
+pub const UNKNOWN_INTERFACE: Uuid = Uuid { low: 0, high: 0x46000000000000c0 }
+
+// The three objects this driver publishes.
+pub const PLUGIN: u32 = 1
+pub const DEVICE: u32 = 2
+pub const STREAM: u32 = 3
+
+pub const GLOBAL: u32 = 0x676c6f62 // 'glob'
+pub const INPUT: u32 = 0x696e7074 // 'inpt'
+pub const OUTPUT: u32 = 0x6f757470 // 'outp'
+
+pub const PROCESS_OUTPUT: u32 = 0x706f7574 // 'pout'
+pub const WRITE_MIX: u32 = 0x72697465 // 'rite'
+
+pub const OK: i32 = 0
+pub const NO_INTERFACE: i32 = -2147483644 // E_NOINTERFACE
+pub const ILLEGAL: i32 = 0x6e6f7065 // 'nope'
+pub const UNKNOWN_PROPERTY: i32 = 0x77686f3f // 'who?'
+pub const BAD_SIZE: i32 = 0x2173697a // '!siz'
+pub const BAD_OBJECT: i32 = 0x216f626a // '!obj'
+pub const BAD_DEVICE: i32 = 0x21646576 // '!dev'
+pub const BAD_FORMAT: i32 = 0x21646174 // '!dat'
+pub const UNSUPPORTED: i32 = 0x756e6f70 // 'unop'

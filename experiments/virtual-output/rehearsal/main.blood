@@ -1,0 +1,110 @@
+/// Load the built `.driver` bundle through CFPlugIn inside this process, connect three pretend apps
+/// and show what a companion app would hear on each route.
+namespace rehearsal
+
+priv extern service Loader {
+    fn url(allocator: u64, @ptr path: [u8], count: i64, directory: u8) -> u64 = "CFURLCreateFromFileSystemRepresentation"
+    fn plugin(allocator: u64, url: u64) -> u64 = "CFPlugInCreate"
+    fn bundle(plugin: u64) -> u64 = "CFPlugInGetBundle"
+    fn factories(kind: u64, plugin: u64) -> u64 = "CFPlugInFindFactoriesForPlugInTypeInPlugIn"
+    fn instance(allocator: u64, factory: u64, kind: u64) -> u64 = "CFPlugInInstanceCreate"
+    fn count(array: u64) -> i64 = "CFArrayGetCount"
+    fn item(array: u64, index: i64) -> u64 = "CFArrayGetValueAtIndex"
+    fn function(bundle: u64, name: u64) -> u64 = "CFBundleGetFunctionPointerForName"
+}
+
+priv const FRAMES: u64 = 512
+priv const CYCLES: u64 = 94
+
+priv struct App { client: u32, name: str, hertz: f64, gain: f64, muted: f64, route: f64 }
+
+pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env } {
+    let args = std.os.args()
+    if args.len() != 1 {
+        say("usage: rehearsal PATH.driver")
+        return 2
+    }
+    provide { std.Unsafe } { provide { driver.System, Table, Lab, Loader } { rehearse(args[0]) } }
+}
+
+priv fn say(line: str) needs { std.sys.Stdio } { std.sys.Stdio.eprintln(line) }
+
+priv fn refuse(why: str) -> u8 needs { std.sys.Stdio } {
+    say("rehearsal failed: ${why}")
+    1
+}
+
+priv fn rehearse(path: str) -> u8 needs { std.sys.Stdio, std.Unsafe, driver.System, Table, Lab, Loader } {
+    let url = Loader.url(0, path, path.len().to_i64(), 1)
+    let plugin = if url == 0 { 0 } else { Loader.plugin(0, url) }
+    if plugin == 0 { return refuse("${path} is not a CFPlugIn bundle") }
+    let kind = Lab.uuid(0, driver.PLUGIN_TYPE.low, driver.PLUGIN_TYPE.high)
+    let factories = Loader.factories(kind, plugin)
+    if factories == 0 || Loader.count(factories) != 1 { return refuse("no factory for the AudioServerPlugIn type") }
+    let unknown = Loader.instance(0, Loader.item(factories, 0), kind)
+    if unknown == 0 { return refuse("the factory returned nothing") }
+
+    let found: [u64; 1] = [0]
+    let status = Table.query(table_of(unknown).query_interface, unknown, driver.DRIVER_INTERFACE.low, driver.DRIVER_INTERFACE.high, mut found)
+    let _ = Table.count(table_of(unknown).release, unknown)
+    if status != driver.OK || found[0] == 0 { return refuse("no AudioServerPlugInDriverInterface") }
+    say("loaded through CFPlugIn, driver interface found")
+
+    let host = adopt(found[0])
+    let accessor = Loader.function(Loader.bundle(plugin), text("ArteryVirtualOutputBoard"))
+    if accessor == 0 { return refuse("the bundle does not export its board") }
+    let board = Table.board(accessor, host.this)
+
+    let before = host.word(driver.PLUGIN, driver.DEVICE_LIST)
+    let _ = host.set(driver.PLUGIN, driver.SHOWN, "", 1.0)
+    let after = host.word(driver.PLUGIN, driver.DEVICE_LIST)
+    say("visible device ID before showing: ${before}, after: ${after}")
+    if before != 0 || after != driver.DEVICE { return refuse("the device did not appear on request") }
+
+    let apps: Vec<App> = [
+        App { client: 11, name: "com.example.music", hertz: 220.0, gain: 0.5, muted: 0.0, route: 1.0 }
+        App { client: 12, name: "com.example.call", hertz: 440.0, gain: 1.0, muted: 0.0, route: 2.0 }
+        App { client: 13, name: "com.example.game", hertz: 330.0, gain: 1.0, muted: 1.0, route: 1.0 }
+    ]
+    for app in apps {
+        let failures = host.set(driver.DEVICE, driver.CLIENT_GAIN, app.name, app.gain) | host.set(driver.DEVICE, driver.CLIENT_MUTED, app.name, app.muted) | host.set(driver.DEVICE, driver.CLIENT_ROUTE, app.name, app.route) | host.connect(app.client, app.client.to_i32(), app.name)
+        if failures != driver.OK { return refuse("${app.name} could not connect") }
+        if host.read(driver.DEVICE, driver.CLIENT_GAIN, app.name) != app.gain { return refuse("${app.name} lost its gain") }
+    }
+
+    // One second of tones at 0.8, played cycle by cycle. The companion stays one cycle behind.
+    let samples: Vec<f32> = []
+    for _ in 0..FRAMES * 2 { samples.push(0.0) }
+    let heard: Vec<f32> = samples.clone()
+    let peaks: [f32; 3] = [0.0, 0.0, 0.0]
+    for cycle in 0..CYCLES {
+        let at = cycle * FRAMES
+        for app in apps {
+            for i in 0..FRAMES {
+                let x = (std.f64.sin((at + i).to_f64() * app.hertz * 6.283185307179586 / 48000.0) * 0.8).to_f32()
+                samples[i * 2] = x
+                samples[i * 2 + 1] = x
+            }
+            if host.play(app.client, at.to_f64(), mut samples) != driver.OK { return refuse("an IO operation failed") }
+        }
+        if cycle == 0 { continue }
+        for route in 0..3u32 {
+            let _ = driver.mix(board, route, at - FRAMES, mut heard)
+            for x in heard { peaks[route.to_u64()] = std.f32.max(peaks[route.to_u64()], std.f32.abs(x)) }
+        }
+    }
+    say("three synthetic 0.8 tones, ${CYCLES} cycles of ${FRAMES} frames")
+    say("  route 0, nobody: peak ${percent(peaks[0])}%")
+    say("  route 1, music at half and game muted: peak ${percent(peaks[1])}%")
+    say("  route 2, call at full: peak ${percent(peaks[2])}%")
+    if percent(peaks[0]) != 0 || percent(peaks[1]) != 40 || percent(peaks[2]) != 80 { return refuse("a route carried the wrong mix") }
+
+    for app in apps { if host.disconnect(app.client) != driver.OK { return refuse("${app.name} could not leave") } }
+    let _ = host.set(driver.PLUGIN, driver.SHOWN, "", 0.0)
+    if host.word(driver.PLUGIN, driver.DEVICE_LIST) != 0 { return refuse("the device stayed behind") }
+    if host.close() != 0 { return refuse("references were left over") }
+    say("device hidden and driver released, rehearsal passed")
+    0
+}
+
+priv fn percent(x: f32) -> u32 { std.f32.floor(x * 100.0 + 0.5).to_u32() }
