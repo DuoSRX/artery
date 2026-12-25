@@ -1,6 +1,8 @@
-# Artery
+![Artery · A macOS audio mixer written in Blood](docs/cover.png)
 
-A macOS menu bar mixer written in [Blood](https://blood-lang.org/). Turn one dial to hear your friends over a game, give each app its own output, or pull a separate stereo mix into a WAV file.
+Artery puts a game/chat dial in your Mac’s menu bar. Turn it left to hear your friends over the game, right to hear the game over chat, or click the center detent to restore your mix.
+
+[Try it](#try-it) · [Controls](#make-a-mix) · [Recording](#record) · [Under the hood](docs/architecture.md) · [Build](#development)
 
 ![Artery's chat balance dial and patchbay. Turning toward Discord lowers the game and music, then Spotify moves from the display to the headphones.](docs/preview.webp)
 
@@ -64,6 +66,7 @@ make package        # Create dist/Artery-macOS-arm64.zip
 make test           # Check the workspace and run release tests
 make smoke          # Exercise both views and the worker offscreen
 make shots          # Render sample PNGs into .build/shots
+make cover          # Render the project banner with Artery’s own materials
 make showcase       # Encode a silent demo in dist/ with FFmpeg
 make devices        # Print the local app and device inventory, without taps
 make verify-source  # Start and identify a dedicated silent playback helper

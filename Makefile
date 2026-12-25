@@ -4,7 +4,7 @@ APP := dist/Artery.app
 BIN := $(APP)/Contents/MacOS
 SOURCES := $(shell find app packages -name '*.blood') workspace.blood package.lock
 
-.PHONY: all build package run demo test check clean verify-source verify-tap verify-sustained devices shots showcase smoke
+.PHONY: all build package run demo test check cover clean verify-source verify-tap verify-sustained devices shots showcase smoke
 all: build
 build: $(APP)/Contents/_CodeSignature/CodeResources
 
@@ -49,6 +49,9 @@ run: build
 
 demo: build
 	open -n $(APP) --args --demo
+
+cover: .build/Artery
+	.build/Artery --render cover docs/cover.png
 
 shots: .build/Artery
 	mkdir -p .build/shots
