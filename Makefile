@@ -2,7 +2,7 @@ BLOOD ?= $(or $(shell command -v blood),$(HOME)/.blood/bin/blood)
 SIGN_IDENTITY ?= -
 APP := dist/Artery.app
 BIN := $(APP)/Contents/MacOS
-SOURCES := $(shell find app packages tools -name '*.blood') workspace.blood package.lock
+SOURCES := $(shell find app packages -name '*.blood') workspace.blood package.lock
 
 .PHONY: all build package run demo test check clean verify-source verify-tap verify-sustained devices shots showcase smoke
 all: build
@@ -11,10 +11,13 @@ build: $(APP)/Contents/_CodeSignature/CodeResources
 .build/Artery: $(SOURCES)
 	mkdir -p .build
 	$(BLOOD) build artery.main --release -o $@
+	@# Blood can reuse an unchanged executable after test-only edits.
+	@touch -c $@
 
 .build/ArteryProbe: $(wildcard tools/silence/*.blood) workspace.blood package.lock
 	mkdir -p .build
 	$(BLOOD) build silence.main --release -o $@
+	@touch -c $@
 
 .build/Artery.icns: .build/Artery Makefile
 	mkdir -p .build/Artery.iconset
