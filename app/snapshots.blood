@@ -16,6 +16,7 @@ priv fn snapshot(kind: str, path: str) -> bool needs { paint.Native, catalog.Nat
             if m.enabled { a.health = .Live } else { a.peak = 0.0 }
         }
     }
+    if kind == "app-bypass" { toggle_source(mut m); m.banner_until = 0 }
     if kind == "tilt" { m.mix.position = -50 }
     if kind == "levels" || kind == "patch" || kind == "patch-warning" { switch_view(mut m, PATCH) }
     if kind == "warning" || kind == "patch-warning" {

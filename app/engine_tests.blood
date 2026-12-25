@@ -476,3 +476,29 @@ test "output changes use each playing device’s own fader throughout two handov
         assert r.links[0].last_gain == 0.0 && mixer.recording(current(m)) == 1.0
     }
 }
+
+test "per-app bypass retires the tap, resets solo and requires fresh proof before resuming" {
+    provide { TestAudio } {
+        let m = playing()
+        let r = Audio {}
+        reconcile(mut r, mut m)
+        r.links[0].handle = 11
+        r.links[0].meter = false
+        r.proven.push(Proof { id: "game", pid: 0 })
+        reflect(mut m, r)
+        solo(mut m)
+        assert m.mix.solo == "game"
+        popup(mut m, .Details, 0.0, 0.0)
+        choose(mut m, 4)
+        assert current(m).bypassed && current(m).record && current(m).level == 60 && m.mix.solo == ""
+        reconcile(mut r, mut m)
+        assert r.links.is_empty() && r.proven.is_empty() && !should_manage(m, m.sources[0])
+        assert mixer.recording(current(m)) == 0.0 && !routed(m, 0, current(m))
+        ask_record(mut m)
+        assert m.menu.kind == .None && !m.request_record
+        click(mut m, 310.0, row_y(0) + 20.0)
+        reconcile(mut r, mut m)
+        let .Some(job) = next_job(mut r, m) else { assert false; return }
+        assert job.meter && current(m).record && current(m).level == 60
+    }
+}

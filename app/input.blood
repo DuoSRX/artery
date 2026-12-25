@@ -2,14 +2,14 @@ namespace artery
 
 priv fn set_level(mut m: Model, level: u32) {
     let ch = current(m)
-    if ch.id == "" { return }
+    if ch.id == "" || ch.bypassed { return }
     ch.level = level
     commit(mut m, move ch, false)
 }
 
 priv fn mute(mut m: Model) {
     let ch = current(m)
-    if ch.id == "" { return }
+    if ch.id == "" || ch.bypassed { return }
     ch.muted = !ch.muted
     commit(mut m, move ch, false)
 }
@@ -63,6 +63,7 @@ priv fn connect(mut m: Model, index: u64) {
     if m.selected >= m.sources.len() || index > m.outputs.len() { return }
     if m.recording { notify(mut m, "Stop recording to change routes"); return }
     let ch = current(m)
+    if ch.bypassed { notify(mut m, "Resume mixing this app to edit its routes"); return }
     if index == m.outputs.len() {
         ch.record = !ch.record
     } else if routed(m, index, ch) {
@@ -114,6 +115,11 @@ priv fn press_panel(mut m: Model, x: f32, y: f32) {
     if row_at(m, x, y) is .Some(i) {
         m.selected = i
         let top = row_y(i - m.first)
+        if current(m).bypassed {
+            if inside(x, y, 266.0, top + 9.0, 113.0, 46.0) { toggle_source(mut m) }
+            else { popup(mut m, .Details, 20.0, top + 29.0) }
+            return
+        }
         if x < 65.0 || (y < top + 31.0 && x < 204.0) {
             popup(mut m, .Details, 20.0, top + 29.0)
         } else if y < top + 31.0 { popup(mut m, .Channel, 132.0, top + 29.0) }
@@ -144,6 +150,7 @@ priv fn press_patch(mut m: Model, x: f32, y: f32) {
     }
     if row_at(m, x, y) is .Some(i) {
         m.selected = i
+        if current(m).bypassed { popup(mut m, .Details, 20.0, y + 9.0); return }
         m.drag = .Cable
         return
     }
@@ -154,6 +161,11 @@ priv fn press_patch(mut m: Model, x: f32, y: f32) {
     }
     if out_at(m, x, y) is .Some(i) { connect(mut m, i); return }
     if y >= 514.0 && m.selected < m.sources.len() {
+        if current(m).bypassed {
+            if inside(x, y, 560.0, 524.0, 137.0, 48.0) { toggle_source(mut m) }
+            else { popup(mut m, .Details, 18.0, 439.0) }
+            return
+        }
         if x < 153.0 { popup(mut m, .Details, 18.0, 342.0) }
         else if x >= 669.0 { mute(mut m) }
         else if x > 635.0 { solo(mut m) }
@@ -303,6 +315,10 @@ priv fn key_down(mut m: Model, key: u32, mods: u32) {
     if m.selected >= m.sources.len() { return }
     if key == 125 && m.selected + 1 < m.sources.len() { m.selected += 1; focus(mut m) }
     if key == 126 && m.selected > 0 { m.selected -= 1; focus(mut m) }
+    if current(m).bypassed {
+        if key == 36 { popup(mut m, .Details, 110.0, 220.0) }
+        return
+    }
     if key == 46 { mute(mut m) }
     if key == 1 { solo(mut m) }
     if key == 36 { popup(mut m, .Channel, 120.0, 220.0) }

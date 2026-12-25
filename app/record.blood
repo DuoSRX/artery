@@ -32,7 +32,7 @@ priv fn prepare_tape(mut tape: Tape, r: Audio, mut m: Model, folder: str)
     for link in r.links {
         if link.handle == 0 || link.meter { continue }
         let ch = mixer.channel(m.mix, link.target.id)
-        if !ch.record || !m.record_plan.contains(ch.id) { continue }
+        if ch.bypassed || !ch.record || !m.record_plan.contains(ch.id) { continue }
         let .Some(index) = index_of(m.sources, ch.id) else { continue }
         if m.sources[index].pid != link.target.pid || m.sources[index].health != .Live || link.old != 0 { continue }
         let src = transport.sample_rate(link.handle)

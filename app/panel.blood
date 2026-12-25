@@ -111,6 +111,13 @@ priv fn app_row(c: u64, m: Model, i: u64) needs { paint.Native } {
     }
     if i > m.first { paint.line(c, 22.0, top, 374.0, top, 0.65, DIM) }
     source_icon(c, a, 22.0, top + 13.0, 38.0)
+    if ch.bypassed {
+        label(c, 73.0, y, 185.0, a.name, 14.0, 1, INK)
+        label(c, 73.0, fy - 2.0, 188.0, "Bypassed · macOS playback", 12.0, 0, SUB)
+        chip(c, 271.0, top + 17.0, 103.0, 30.0, over(m, 266.0, top + 9.0, 113.0, 46.0), false)
+        center(c, 322.5, top + 32.0, 99.0, "Resume mixing", 11.5, 1, INK)
+        return
+    }
     let name_w = paint.measure(c, a.name, 14.0, 1, 110.0)
     label(c, 73.0, y, if source_error(m, i) { 64.0 } else { 110.0 }, a.name, 14.0, 1, INK)
     if source_error(m, i) { issue_badge(c, m, i, 142.0, y) }
@@ -171,6 +178,7 @@ priv fn panel(mut s: Surface, m: Model) needs { paint.Native } {
     thumb(mut s, MASTER_LEFT, MASTER_RIGHT, 113.0, mixer.scene(m.mix).master, true, !m.mix.quiet)
     for i in m.first..end {
         let ch = mixer.channel(m.mix, m.sources[i].id)
+        if ch.bypassed { continue }
         let active = ch.listen && !ch.muted && (m.mix.solo == "" || m.mix.solo == ch.id)
         thumb(mut s, APP_LEFT, APP_RIGHT, row_y(i - m.first) + 45.0, ch.level, false, active)
     }

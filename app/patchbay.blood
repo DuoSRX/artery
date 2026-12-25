@@ -78,6 +78,12 @@ priv fn rack_source(c: u64, m: Model, i: u64) needs { paint.Native } {
     let connected = ch.record || (ch.listen && destination(m, ch).is_some())
     node(c, 24.0, y, false, m.selected == i, over(m, 22.0, y - 31.0, 195.0, 62.0))
     source_icon(c, a, 36.0, y - 18.0, 20.0)
+    if ch.bypassed {
+        label(c, 63.0, y - 7.5, 132.0, a.name, 13.5, 1, SUB)
+        label(c, 37.0, y + 13.0, 152.0, "Bypassed", 11.5, 0, SUB)
+        socket(c, FROM_X, y, false, false)
+        return
+    }
     let warning = source_error(m, i)
     label(c, 63.0, y - 7.5, if warning { 56.0 } else { 90.0 }, a.name, 13.5, 1, INK)
     if warning { issue_badge(c, m, i, 124.0, y - 7.5) }
@@ -147,7 +153,11 @@ priv fn board(mut s: Surface, m: Model, seconds: f32) needs { paint.Native } {
     paint.line(c, 0.0, 514.0, 716.0, 514.0, 0.75, DIM)
     let ch = current(m)
     let active = ch.listen && !ch.muted && (m.mix.solo == "" || m.mix.solo == ch.id)
-    if ch.id != "" {
+    if ch.bypassed {
+        label(c, 24.0, 548.0, 513.0, "${m.sources[m.selected].name}  ·  Bypassed  ·  macOS handles playback", 13.0, 1, SUB)
+        chip(c, 565.0, 533.0, 127.0, 30.0, over(m, 560.0, 524.0, 137.0, 48.0), false)
+        center(c, 628.0, 548.0, 123.0, "Resume mixing", 12.0, 1, INK)
+    } else if ch.id != "" {
         label(c, 24.0, 548.0, 115.0, m.sources[m.selected].name, 14.0, 1, INK)
         chevron(c, 147.0, 548.0, SUB)
         tube(c, BUS_LEFT, BUS_RIGHT, 548.0, ch.level, true, active)
@@ -156,7 +166,7 @@ priv fn board(mut s: Surface, m: Model, seconds: f32) needs { paint.Native } {
         speaker(c, 684.0, 548.0, ch.muted, over(m, 669.0, 531.0, 32.0, 34.0))
     } else { label(c, 24.0, 548.0, 620.0, "No source selected", 13.0, 0, SUB) }
     paint.copy_pixels(c, mut s.frame)
-    if ch.id != "" { thumb(mut s, BUS_LEFT, BUS_RIGHT, 548.0, ch.level, true, active) }
+    if ch.id != "" && !ch.bypassed { thumb(mut s, BUS_LEFT, BUS_RIGHT, 548.0, ch.level, true, active) }
     for j in 0..count {
         let o = mixer.output_level(m.mix, m.outputs[m.out_first + j].uid)
         thumb(mut s, OUT_LEFT, OUT_RIGHT, out_y(m, j) + 14.0, o.level, false, !o.muted)

@@ -386,3 +386,30 @@ test "scroll changes only the slider under the pointer and otherwise pages throu
     assert current(m).send == 98 && current(m).level == 78
     assert stepped(m, 99, 1) == 100 && stepped(m, 1, -1) == 0
 }
+
+test "bypassing chat centers the dial and turns its controls into a resume button" {
+    let m = demo()
+    m.selected = 1
+    adjust_dial(mut m, -40)
+    assert m.mix.position != 0
+    toggle_source(mut m)
+    assert m.mix.position == 0 && !can_balance(m)
+    assert option_count(m, .Details) == 1 && resolved_name(m, current(m)) == "Bypassed"
+    set_level(mut m, 23)
+    mute(mut m)
+    assert current(m).level == 80 && !current(m).muted
+    switch_view(mut m, PATCH)
+    click(mut m, 650.0, out_y(m, 1))
+    assert current(m).output == ""
+    click(mut m, 639.0, 548.0)
+    assert !current(m).bypassed && can_balance(m)
+    m.recording = true
+    toggle_source(mut m)
+    assert !current(m).bypassed
+    m.recording = false
+    toggle_source(mut m)
+    let .Some(saved) = mixer.decode(std.json.encode(m.mix.prefs)) else { assert false; return }
+    assert mixer.channel(saved, "com.hnc.Discord").bypassed
+    mixer.select(mut m.mix, 1)
+    assert !current(m).bypassed
+}

@@ -12,6 +12,7 @@ priv struct Choice {
 priv fn choice(m: Model, kind: Menu, i: u64) -> Choice {
     let sc = mixer.scene(m.mix)
     let ch = current(m)
+    if kind == .Details && ch.bypassed { return Choice { label: "Resume mixing this app", symbol: "waveform" } }
     match kind {
         .Scenes => Choice { label: m.mix.prefs.scenes[i].name.clone(), checked: i == m.mix.prefs.active },
         .Output | .Channel => {
@@ -53,6 +54,7 @@ priv fn choice(m: Model, kind: Menu, i: u64) -> Choice {
             1 => Choice { label: "Exclude from balance", checked: ch.exempt && sc.chat != ch.id },
             2 => Choice { label: "Send to recording", checked: ch.record },
             3 => Choice { label: "Recording level…", symbol: "slider.horizontal.3" },
+            4 => Choice { label: "Bypass this app", symbol: "arrow.right.circle" },
             _ => Choice { label: "Reset this app", symbol: "arrow.uturn.backward" },
         },
         _ => Choice { label: "" },
@@ -70,7 +72,7 @@ priv fn ask_record(mut m: Model) {
     m.record_plan.clear()
     m.record_choices.clear()
     for a in m.sources {
-        if !m.preview && a.health != .Live { continue }
+        if mixer.channel(m.mix, a.id).bypassed || (!m.preview && a.health != .Live) { continue }
         m.record_choices.push(a.id.clone())
         if mixer.channel(m.mix, a.id).record { m.record_plan.push(a.id.clone()) }
     }
@@ -117,14 +119,32 @@ priv fn confirm_recording(mut m: Model) {
 priv fn chat_choice(mut m: Model, i: u64) {
     if i >= m.sources.len() { return }
     let id = m.sources[i].id.clone()
+    if mixer.channel(m.mix, id).bypassed { notify(mut m, "Resume mixing this app to use it as chat"); return }
     let name = m.sources[i].name.clone()
     mixer.chat(mut m.mix, id, name)
     m.changed = true
 }
 
+// Bypass removes the entire process tap, including any recording send.
+priv fn toggle_source(mut m: Model) {
+    if m.recording { notify(mut m, "Stop recording to change app bypass"); return }
+    let ch = current(m)
+    if ch.id == "" { return }
+    ch.bypassed = !ch.bypassed
+    let bypassed = ch.bypassed
+    if bypassed {
+        m.sources[m.selected].peak = 0.0
+        m.sources[m.selected].error = ""
+        m.sources[m.selected].health = .Idle
+    }
+    commit(mut m, move ch, true)
+    if bypassed { notify(mut m, "App bypassed · macOS handles its playback") }
+}
+
 priv fn choose_detail(mut m: Model, i: u64) {
     let ch = current(m)
     if ch.id == "" { return }
+    if ch.bypassed || i == 4 { toggle_source(mut m); return }
     match i {
         0 => { chat_choice(mut m, m.selected); return },
         1 => {
@@ -144,7 +164,7 @@ priv fn choose_detail(mut m: Model, i: u64) {
             ch = mixer.Channel { id: ch.id.clone() }
         },
     }
-    commit(mut m, move ch, i == 2 || i == 4)
+    commit(mut m, move ch, i == 2 || i == 5)
 }
 
 priv fn choose(mut m: Model, i: u64) {

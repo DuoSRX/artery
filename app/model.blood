@@ -159,11 +159,13 @@ priv fn destination(m: Model, ch: mixer.Channel) -> Option<u64> {
 }
 
 priv fn listen_gain(m: Model, ch: mixer.Channel) -> f32 {
+    if ch.bypassed { return 0.0 }
     let .Some(i) = destination(m, ch) else { return 0.0 }
     mixer.monitor_at(m.mix, ch, m.outputs[i].uid)
 }
 
 priv fn resolved_name(m: Model, ch: mixer.Channel) -> str {
+    if ch.bypassed { return "Bypassed" }
     if !ch.listen { return "Disconnected" }
     if destination(m, ch) is .Some(i) { return m.outputs[i].name.clone() }
     if ch.output == "" && mixer.scene(m.mix).output == "" { return "No output" }
@@ -190,7 +192,7 @@ priv fn ready(m: Model, i: u64) -> bool {
     if i >= m.sources.len() || !m.sources[i].online { return false }
     if m.enabled && !m.preview && m.sources[i].health != .Live { return false }
     let ch = mixer.channel(m.mix, m.sources[i].id)
-    ch.listen && destination(m, ch).is_some()
+    !ch.bypassed && ch.listen && destination(m, ch).is_some()
 }
 
 priv fn can_balance(m: Model) -> bool {

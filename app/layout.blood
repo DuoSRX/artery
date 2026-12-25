@@ -95,7 +95,7 @@ priv fn option_count(m: Model, kind: Menu) -> u64 {
         .Output => m.outputs.len() + 1,
         .Channel => m.outputs.len() + 2,
         .Chat => m.sources.len() + (if index_of(m.sources, "com.hnc.Discord").is_some() { 0 } else { 1 }),
-        .Details => 5,
+        .Details => if current(m).bypassed { 1 } else { 6 },
         .Options => 8,
         .Keys => 5,
         .Outputs | .Trouble | .Reset | .Access | .Record | .Send | .None => 0,
@@ -151,6 +151,7 @@ priv fn at_lift_ceiling(m: Model, ch: mixer.Channel) -> bool {
 }
 
 priv fn routed(m: Model, index: u64, ch: mixer.Channel) -> bool {
+    if ch.bypassed { return false }
     if index == m.outputs.len() { return ch.record }
     if !ch.listen { return false }
     if destination(m, ch) is .Some(i) { return i == index }

@@ -7,6 +7,7 @@ pub struct Channel {
     pub id: str
     pub level: u32 = 100
     pub muted: bool = false
+    pub bypassed: bool = false
     pub exempt: bool = false
     pub listen: bool = true
     pub output: str = ""
@@ -175,6 +176,6 @@ pub fn monitor_at(s: Session, ch: Channel, uid: str) -> f32 {
 
 // Recording is explicitly opted in per source, independently of listening.
 pub fn recording(ch: Channel) -> f32 {
-    if ch.muted || !ch.record { return 0.0 }
+    if ch.bypassed || ch.muted || !ch.record { return 0.0 }
     ch.send.to_f32() / 100.0
 }
