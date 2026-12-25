@@ -1,5 +1,8 @@
 BLOOD ?= $(or $(shell command -v blood),$(HOME)/.blood/bin/blood)
 SIGN_IDENTITY ?= -
+NOTARIZE ?= 0
+APP_VERSION ?=
+APP_BUILD ?=
 APP := dist/Artery.app
 BIN := $(APP)/Contents/MacOS
 SOURCES := $(shell find app packages -name '*.blood') workspace.blood package.lock
@@ -33,7 +36,7 @@ build: $(APP)/Contents/_CodeSignature/CodeResources
 # experiment can never be signed and packaged by mistake.
 .build/sign-identity: FORCE
 	@mkdir -p .build
-	@printf '%s\n' "$(SIGN_IDENTITY)" > "$@.tmp"; \
+	@printf '%s\n%s\n%s\n' "$(SIGN_IDENTITY)" "$(APP_VERSION)" "$(APP_BUILD)" > "$@.tmp"; \
 	if cmp -s "$@.tmp" "$@"; then rm "$@.tmp"; else mv "$@.tmp" "$@"; fi
 
 $(APP)/Contents/_CodeSignature/CodeResources: .build/Artery .build/ArteryProbe .build/Artery.icns resources/Info.plist Makefile .build/sign-identity
@@ -41,13 +44,20 @@ $(APP)/Contents/_CodeSignature/CodeResources: .build/Artery .build/ArteryProbe .
 	trap 'rm -rf "$$stage"' EXIT; \
 	app="$$stage/Artery.app"; bin="$$app/Contents/MacOS"; \
 	mkdir -p "$$bin" "$$app/Contents/Resources"; \
-	plutil -lint resources/Info.plist; \
 	cp resources/Info.plist "$$app/Contents/Info.plist"; \
+	if test -n "$(APP_VERSION)"; then /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString $(APP_VERSION)" "$$app/Contents/Info.plist"; fi; \
+	if test -n "$(APP_BUILD)"; then /usr/libexec/PlistBuddy -c "Set :CFBundleVersion $(APP_BUILD)" "$$app/Contents/Info.plist"; fi; \
+	plutil -lint "$$app/Contents/Info.plist"; \
 	cp .build/Artery.icns "$$app/Contents/Resources/Artery.icns"; \
 	install -m 755 .build/ArteryProbe "$$bin/ArteryProbe"; \
 	install -m 755 .build/Artery "$$bin/Artery"; \
-	codesign --force --sign "$(SIGN_IDENTITY)" --identifier com.duosrx.artery.probe "$$bin/ArteryProbe"; \
-	codesign --force --sign "$(SIGN_IDENTITY)" "$$app"; \
+	if test "$(SIGN_IDENTITY)" = "-"; then \
+		codesign --force --sign - --identifier com.duosrx.artery.probe "$$bin/ArteryProbe"; \
+		codesign --force --sign - "$$app"; \
+	else \
+		codesign --force --options runtime --timestamp --sign "$(SIGN_IDENTITY)" --identifier com.duosrx.artery.probe "$$bin/ArteryProbe"; \
+		codesign --force --options runtime --timestamp --sign "$(SIGN_IDENTITY)" "$$app"; \
+	fi; \
 	codesign --verify --strict --deep "$$app"; \
 	if test -e "$(APP)" || test -L "$(APP)"; then mv "$(APP)" "$$stage/previous.app"; fi; \
 	if ! mv "$$app" "$(APP)"; then \
@@ -56,32 +66,9 @@ $(APP)/Contents/_CodeSignature/CodeResources: .build/Artery .build/ArteryProbe .
 	@echo "Built $(APP)"
 
 # Verify an expanded copy of the ZIP and use that exact bundle for the DMG.
-# Neither step mounts a volume, opens Finder or installs anything.
+# Pass NOTARIZE=1 with Developer ID signing and notarytool credentials to notarize and staple.
 package: build
-	@set -eu; mkdir -p dist; tmp=$$(mktemp -d dist/.pack.XXXXXX); \
-	trap 'rm -rf "$$tmp"' EXIT; base=Artery-macOS-arm64; \
-	ditto -c -k --norsrc --noextattr --noacl --keepParent "$(APP)" "$$tmp/$$base.zip"; \
-	ditto -x -k "$$tmp/$$base.zip" "$$tmp/image"; \
-	app="$$tmp/image/Artery.app"; bin="$$app/Contents/MacOS"; \
-	plutil -lint "$$app/Contents/Info.plist"; \
-	codesign --verify --deep --strict "$$app"; \
-	for name in Artery ArteryProbe; do \
-		test "$$(lipo -archs "$$bin/$$name")" = arm64; \
-		cmp "$(BIN)/$$name" "$$bin/$$name"; \
-	done; \
-	"$$bin/Artery" --smoke; \
-	ln -s /Applications "$$tmp/image/Applications"; \
-	if diskutil image create from --help >/dev/null 2>&1; then \
-		diskutil image create from --format UDZO --volumeName Artery "$$tmp/image" "$$tmp/$$base.dmg"; \
-	else \
-		hdiutil create -quiet -srcfolder "$$tmp/image" -volname Artery -format UDZO "$$tmp/$$base.dmg"; \
-	fi; \
-	codesign --force --sign "$(SIGN_IDENTITY)" --identifier com.duosrx.artery.disk "$$tmp/$$base.dmg"; \
-	codesign --verify --strict "$$tmp/$$base.dmg"; \
-	hdiutil verify -quiet "$$tmp/$$base.dmg"; \
-	(cd "$$tmp"; shasum -a 256 "$$base.zip" "$$base.dmg" > SHA256SUMS); \
-	mv "$$tmp/$$base.zip" "$$tmp/$$base.dmg" "$$tmp/SHA256SUMS" dist/; \
-	(cd dist; shasum -a 256 -c SHA256SUMS)
+	@APP="$(APP)" SIGN_IDENTITY="$(SIGN_IDENTITY)" NOTARIZE="$(NOTARIZE)" scripts/package.sh
 
 run: build
 	open $(APP)

@@ -1,0 +1,98 @@
+#!/bin/sh
+# Package, verify, and optionally notarize dist/Artery.app into ZIP, DMG, and SHA256SUMS.
+set -eu
+
+APP="${APP:-dist/Artery.app}"
+SIGN_IDENTITY="${SIGN_IDENTITY:--}"
+NOTARIZE="${NOTARIZE:-0}"
+BASE="${BASE:-Artery-macOS-arm64}"
+OUT_DIR="${OUT_DIR:-dist}"
+
+notary_submit() {
+    artifact="$1"
+    if [ -n "${NOTARY_KEYCHAIN_PROFILE:-}" ]; then
+        xcrun notarytool submit "$artifact" --keychain-profile "$NOTARY_KEYCHAIN_PROFILE" --wait
+    elif [ -n "${NOTARY_KEY_PATH:-}" ] && [ -n "${NOTARY_KEY_ID:-}" ] && [ -n "${NOTARY_ISSUER_ID:-}" ]; then
+        xcrun notarytool submit "$artifact" \
+            --key "$NOTARY_KEY_PATH" \
+            --key-id "$NOTARY_KEY_ID" \
+            --issuer "$NOTARY_ISSUER_ID" \
+            --wait
+    else
+        echo "NOTARIZE=1 requires either NOTARY_KEYCHAIN_PROFILE or NOTARY_KEY_PATH + NOTARY_KEY_ID + NOTARY_ISSUER_ID." >&2
+        exit 1
+    fi
+}
+
+if [ ! -d "$APP" ]; then
+    echo "Missing app bundle: $APP (run 'make build' first)." >&2
+    exit 1
+fi
+
+if [ "$NOTARIZE" = "1" ] && [ "$SIGN_IDENTITY" = "-" ]; then
+    echo "NOTARIZE=1 requires a Developer ID SIGN_IDENTITY, not ad-hoc '-'." >&2
+    exit 1
+fi
+
+mkdir -p "$OUT_DIR"
+tmp=$(mktemp -d "$OUT_DIR/.pack.XXXXXX")
+trap 'rm -rf "$tmp"' EXIT
+
+# Verify the signed bundle inside an unpacked copy before shipping or notarizing.
+ditto -c -k --norsrc --noextattr --noacl --keepParent "$APP" "$tmp/$BASE.zip"
+ditto -x -k "$tmp/$BASE.zip" "$tmp/image"
+
+app="$tmp/image/Artery.app"
+bin="$app/Contents/MacOS"
+src_bin="$APP/Contents/MacOS"
+
+plutil -lint "$app/Contents/Info.plist"
+codesign --verify --deep --strict "$app"
+for name in Artery ArteryProbe; do
+    test "$(lipo -archs "$bin/$name")" = arm64
+    cmp "$src_bin/$name" "$bin/$name"
+done
+"$bin/Artery" --smoke
+
+# When notarizing, submit the app archive first, staple the ticket onto Artery.app,
+# and rebuild the ZIP so ZIP downloads also carry the stapled ticket.
+if [ "$NOTARIZE" = "1" ]; then
+    echo "Submitting $BASE.zip for notarization..."
+    notary_submit "$tmp/$BASE.zip"
+    xcrun stapler staple "$app"
+    xcrun stapler validate "$app"
+    xcrun stapler staple "$APP"
+    spctl --assess --type exec --verbose "$app"
+    rm -f "$tmp/$BASE.zip"
+    ditto -c -k --norsrc --noextattr --noacl --keepParent "$app" "$tmp/$BASE.zip"
+fi
+
+# Build the compressed DMG from the exact verified (and stapled) app bundle.
+ln -s /Applications "$tmp/image/Applications"
+if diskutil image create from --help >/dev/null 2>&1; then
+    diskutil image create from --format UDZO --volumeName Artery "$tmp/image" "$tmp/$BASE.dmg"
+else
+    hdiutil create -quiet -srcfolder "$tmp/image" -volname Artery -format UDZO "$tmp/$BASE.dmg"
+fi
+
+if [ "$SIGN_IDENTITY" = "-" ]; then
+    codesign --force --sign - --identifier com.duosrx.artery.disk "$tmp/$BASE.dmg"
+else
+    codesign --force --timestamp --sign "$SIGN_IDENTITY" --identifier com.duosrx.artery.disk "$tmp/$BASE.dmg"
+fi
+codesign --verify --strict "$tmp/$BASE.dmg"
+hdiutil verify -quiet "$tmp/$BASE.dmg"
+
+if [ "$NOTARIZE" = "1" ]; then
+    echo "Submitting $BASE.dmg for notarization..."
+    notary_submit "$tmp/$BASE.dmg"
+    xcrun stapler staple "$tmp/$BASE.dmg"
+    xcrun stapler validate "$tmp/$BASE.dmg"
+    spctl --assess --type open --context context:primary-signature --verbose "$tmp/$BASE.dmg"
+fi
+
+(cd "$tmp" && shasum -a 256 "$BASE.zip" "$BASE.dmg" > SHA256SUMS)
+mv "$tmp/$BASE.zip" "$tmp/$BASE.dmg" "$tmp/SHA256SUMS" "$OUT_DIR/"
+(cd "$OUT_DIR" && shasum -a 256 -c SHA256SUMS)
+
+echo "Packaged $OUT_DIR/$BASE.dmg and $OUT_DIR/$BASE.zip"
