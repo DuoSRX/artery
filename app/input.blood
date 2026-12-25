@@ -156,7 +156,7 @@ priv fn press_patch(mut m: Model, x: f32, y: f32) {
     if row_at(m, x, y) is .Some(i) {
         m.selected = i
         if current(m).bypassed { popup(mut m, .Details, 20.0, y + 9.0); return }
-        if !m.recording { m.drag = .Cable }
+        m.drag = .Cable
         return
     }
     if rack_level_at(m, x, y) is .Some(i) {
