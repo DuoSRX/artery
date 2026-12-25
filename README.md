@@ -45,7 +45,7 @@ All app code is Blood, from the [Core Audio callback](packages/transport/render.
 
 ```sh
 make test       # Check the workspace and run release tests
-make smoke      # Render both views and exercise the worker offscreen
+make smoke      # Render both views and exercise both workers offscreen
 make build      # Build and verify dist/Artery.app
 make package    # Verify the ZIP and DMG, then write dist/SHA256SUMS
 make media      # Rebuild this page’s visuals and a silent MP4 with FFmpeg

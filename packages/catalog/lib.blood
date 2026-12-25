@@ -131,3 +131,20 @@ pub fn playback_object(pid: u32) -> Option<u32> needs { Native } {
     }
     .None
 }
+
+/// A point-in-time set of copied values suitable for moving between tasks.
+/// No borrowed Foundation objects or device references cross the boundary.
+pub struct Inventory {
+    pub outputs: Vec<Device>
+    pub apps: Vec<App>
+}
+
+pub shareable service Survey {
+    fn read() -> Inventory
+}
+
+pub layer SystemSurvey: Survey needs { Native } {
+    fn read() -> Inventory { Inventory { outputs: outputs(), apps: open_apps() } }
+}
+
+pub bundle Live = { Native, SystemSurvey }

@@ -5,8 +5,8 @@ All first-party executable code is Blood, including the audio callback, menu bar
 ## From the dial to the speakers
 
 1. [The desktop host](../packages/desk/) translates AppKit events and optional Carbon shortcuts into small value types. The main thread owns [the model](../app/model.blood), settings, selection and both views. No keyboard event tap is required.
-2. [The catalog](../packages/catalog/) groups related Core Audio processes under one app. The mixer remembers the app identifier and device UID across launches. Live targets also include the current PID, process object IDs, device object ID and sample rate.
-3. [The control loop](../app/runtime.blood) reconciles the target list in [the engine](../app/engine.blood). One worker opens sessions. An answer must still match the pending ticket. Artery closes stale answers after bypass or a route change.
+2. [The catalog](../packages/catalog/) groups related Core Audio processes under one app. The mixer remembers the app identifier and device UID across launches. Live targets also include the current PID, process object IDs, device object ID and sample rate. A [background worker](../app/scans.blood) handles periodic scans and returns copied values. The control loop discards stale results and defers updates during a gesture. The initial scan, Enable and manual Refresh still run synchronously to establish current device and process identities.
+3. [The control loop](../app/runtime.blood) reconciles the target list in [the engine](../app/engine.blood). A separate worker opens sessions. An answer must still match the pending ticket. Artery closes stale answers after bypass or a route change.
 4. The first session for a running app meters without suppressing normal playback. Once the engine observes a nonzero signal it can open a private playback tap and a private aggregate containing the selected output. The tap mutes the original while active. A fresh playback session starts at zero until the control thread accepts it and publishes the current gain.
 5. [The real-time callback](../packages/transport/render.blood) reads the tap, copies the pre-fader signal to a single-producer, single-consumer ring, and applies a per-frame gain ramp of about 10 ms to the listening output. It publishes peak levels and counters using atomics. It does no heap allocation, blocking I/O, drawing or file work.
 6. [Balance](../packages/balance/) transforms the chosen side of the mix around a center detent. [Mixer](../packages/mixer/) combines that value with routing, app mute, solo, master gain and the output’s fader and mute. Gain edits update an existing session in place.
@@ -73,7 +73,7 @@ blood test --release --ubsan
 blood test --release --tsan
 ```
 
-The tests use offline sample buffers, synthetic input, temporary files and fake services. The smoke check dispatches events to both real renderers and passes an invalid request through both queues to test worker teardown without opening an audio session. Run `make devices` for a read-only inventory of local audio apps and devices.
+The tests use offline sample buffers, synthetic input, temporary files and fake services. The smoke check dispatches events to both real renderers, sends a synthetic inventory through the scan worker and passes an invalid request through the audio worker. Neither opens an audio session. Run `make check-catalog` to time 32 real, read-only background scans without printing names. Run `make devices` for a read-only inventory of local audio apps and devices.
 
 ### Packages and artwork
 

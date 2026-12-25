@@ -1,7 +1,7 @@
 namespace artery
 
 priv bundle Platform = {
-    desk.Native, paint.Native, catalog.Native, archive.System, transport.Engine,
+    desk.Native, paint.Native, catalog.Survey, archive.System, transport.Engine,
     std.sys.Stdio, std.sys.Clock, std.sys.Env, std.tasks.Tasks
 }
 
@@ -94,7 +94,7 @@ priv fn present(host: u64, mut s: Surface, m: Model, mut frames: Frames, seconds
     frame_finished(mut frames, m, s, seconds)
 }
 
-priv fn start_model(preview: bool, folder: str, mut writable: bool) -> Model needs { std.sys.Fs, catalog.Native, std.sys.Clock } {
+priv fn start_model(preview: bool, folder: str, mut writable: bool) -> Model needs { std.sys.Fs, catalog.Survey, std.sys.Clock } {
     if preview {
         writable = false
         let sample = demo()
@@ -105,7 +105,7 @@ priv fn start_model(preview: bool, folder: str, mut writable: bool) -> Model nee
     writable = prefs.is_some()
     let m = Model { mix: prefs ?? mixer.defaults(), now: millis() }
     if !writable { notify(mut m, "Settings unreadable · running without saving") }
-    refresh_catalog(mut m)
+    apply_inventory(mut m, catalog.Survey.read())
     m
 }
 
@@ -116,8 +116,8 @@ priv fn indicator(m: Model) -> desk.Indicator {
     else { .Bypassed }
 }
 
-priv fn control_loop(host: u64, preview: bool, jobs: std.sync.Channel<Job>, results: std.sync.Channel<Answer>)
-        -> u8 needs { Platform } {
+priv fn control_loop(host: u64, preview: bool, jobs: std.sync.Channel<Job>, results: std.sync.Channel<Answer>,
+        requests: std.sync.Channel<bool>, snapshots: std.sync.Channel<catalog.Inventory>) -> u8 needs { Platform } {
     let home = std.os.env("HOME") ?? ""
     let folder = if home == "" { "" } else { std.path.join(home, "Library/Application Support/Artery") }
     let library = if home == "" { "" } else { std.path.join(home, "Music/Artery") }
@@ -137,7 +137,7 @@ priv fn control_loop(host: u64, preview: bool, jobs: std.sync.Channel<Job>, resu
     let shown: u32 = 0
     let status = desk.Indicator.Bypassed
     let frames = Frames {}
-    let next_scan = m.now + 1500
+    let scan = ScanState { next: m.now + 1500 }
     let save_at: u64 = 0
     let hud_until: u64 = 0
     while !m.quit {
@@ -151,13 +151,9 @@ priv fn control_loop(host: u64, preview: bool, jobs: std.sync.Channel<Job>, resu
             shown = m.view_id
             desk.show(host, shown, width(m), height(m))
             frames = Frames {}
-            if m.view_id != 0 { next_scan = std.num.min(next_scan, m.now + 150) }
+            if m.view_id != 0 { scan.next = std.num.min(scan.next, m.now + 150) }
         }
-        if !m.preview && (m.retry || (m.now >= next_scan && (m.view_id != 0 || m.enabled))) && m.drag == .None {
-            refresh_catalog(mut m)
-            next_scan = m.now + (if m.enabled { 1050 } else { 2400 })
-            if m.enabled { m.rebuild = true }
-        }
+        poll_inventory(mut scan, mut m, requests, snapshots)
         update_keys(host, mut m, mut keys)
         if m.reveal_recordings {
             m.reveal_recordings = false
@@ -193,7 +189,8 @@ priv fn control_loop(host: u64, preview: bool, jobs: std.sync.Channel<Job>, resu
             else { present(host, mut large, m, mut frames, elapsed) }
             m.dirty = false
         }
-        let event = desk.poll(host, wait_ms(m, r, frames))
+        let wait = wait_ms(m, r, frames)
+        let event = desk.poll(host, if scan.pending { std.num.min(wait, 12) } else { wait })
         m.now = millis()
         handle(mut m, event)
         if event.kind >= desk.BALANCE_LEFT && event.kind <= desk.APP_MUTE && event.kind != desk.TOGGLE_MIXER
@@ -216,14 +213,21 @@ priv fn run_desktop(preview: bool) -> u8 needs { Platform } {
     defer desk.close(host)
     let jobs = std.sync.Channel.new<Job>(1)
     let answers = std.sync.Channel.new<Answer>(1)
+    let requests = std.sync.Channel.new<bool>(1)
+    let snapshots = std.sync.Channel.new<catalog.Inventory>(1)
     let status: u8 = 1
     scope {
         let audio = fork { worker(jobs, answers) }
-        status = control_loop(host, preview, jobs, answers)
+        let scanner = fork { scan_worker(requests, snapshots) }
+        status = control_loop(host, preview, jobs, answers, requests, snapshots)
+        requests.close()
         jobs.close()
+        std.tasks.Task.join_ok(move scanner)
         std.tasks.Task.join_ok(move audio)
     }
     while answers.try_recv() is .Ok(reply) { transport.stop(reply.opened.handle) }
+    std.sync.Channel.release(move snapshots)
+    std.sync.Channel.release(move requests)
     std.sync.Channel.release(move answers)
     std.sync.Channel.release(move jobs)
     status

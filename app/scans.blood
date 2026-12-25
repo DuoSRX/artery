@@ -1,0 +1,86 @@
+namespace artery
+
+@derive(Copy)
+priv struct ScanState {
+    next: u64 = 0
+    since: u64 = 0
+    pending: bool = false
+    obsolete: bool = false
+}
+
+priv fn scan_worker(requests: std.sync.Channel<bool>, results: std.sync.Channel<catalog.Inventory>) needs { catalog.Survey } {
+    while (try requests.recv()).ok() is .Some(_) {
+        // At most one outstanding request. Never wait on the UI at shutdown.
+        if results.try_send(catalog.Survey.read()) is .Err(_) { return }
+    }
+}
+
+priv fn apply_inventory(mut m: Model, items: catalog.Inventory) {
+    ingest_devices(mut m, items.outputs)
+    ingest_apps(mut m, items.apps)
+    if m.enabled { m.rebuild = true }
+}
+
+priv fn scan_interval(m: Model) -> u64 { if m.enabled { 1050 } else { 2400 } }
+
+priv fn poll_inventory(mut state: ScanState, mut m: Model, requests: std.sync.Channel<bool>,
+        results: std.sync.Channel<catalog.Inventory>) needs { catalog.Survey } {
+    if m.preview { return }
+    // Enable and explicit Refresh need current process and device identities
+    // before the engine can start a tap. A previous poll cannot replace them.
+    if m.retry && m.drag == .None {
+        state.obsolete = state.pending
+        apply_inventory(mut m, catalog.Survey.read())
+        state.next = m.now + scan_interval(m)
+    }
+    if state.pending && results.try_recv() is .Ok(items) {
+        state.pending = false
+        if !state.obsolete {
+            // An AppKit tracking loop may have held the main thread for
+            // seconds. Re-read rather than applying stale process identities.
+            if m.drag != .None || m.now > state.since + 1000 { state.next = m.now }
+            else {
+                apply_inventory(mut m, items)
+                state.next = m.now + scan_interval(m)
+            }
+        }
+        state.obsolete = false
+    }
+    if state.pending || m.now < state.next || m.drag != .None || (m.view_id == 0 && !m.enabled) { return }
+    if requests.try_send(true) is .Ok(_) {
+        state.pending = true
+        state.since = m.now
+    }
+}
+
+// Opt-in diagnostic for the native worker. Like startup, read the first
+// inventory on the main thread. Report timings only, never personal names.
+priv fn check_scans() -> u8 needs { std.tasks.Tasks, catalog.Survey, std.sys.Clock, std.sys.Stdio } {
+    let _ = catalog.Survey.read()
+    let requests = std.sync.Channel.new<bool>(1)
+    let results = std.sync.Channel.new<catalog.Inventory>(1)
+    let total: u64 = 0
+    let longest: u64 = 0
+    let count: u64 = 0
+    scope {
+        let scanner = fork { scan_worker(requests, results) }
+        for _ in 0..32 {
+            let start = std.sys.Clock.now()
+            if requests.try_send(true) is .Err(_) { break }
+            let .Ok(items) = results.recv_timeout(4_000_000_000) else { break }
+            let duration = (std.sys.Clock.now() - start) / 1000
+            if items.apps.any({ app => app.id.is_empty() || app.processes.is_empty() }) ||
+                    items.outputs.any({ output => output.uid.is_empty() || output.id == 0 }) { break }
+            longest = std.num.max(longest, duration)
+            total += duration
+            count += 1
+        }
+        requests.close()
+        std.tasks.Task.join_ok(move scanner)
+    }
+    std.sync.Channel.release(move requests)
+    std.sync.Channel.release(move results)
+    if count != 32 { std.sys.Stdio.eprintln("Catalog check failed after $count scans"); return 1 }
+    std.sys.Stdio.eprintln("Catalog · $count worker scans · mean ${total / count} µs · longest $longest µs")
+    0
+}

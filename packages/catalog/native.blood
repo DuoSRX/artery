@@ -35,7 +35,7 @@ priv struct Address {
     element: u32 = 0
 }
 
-priv extern service Hal {
+priv shareable extern service Hal {
     fn size(object: u32, @ptr address: [Address], qualifier_size: u32, @ptr qualifier: Option<[u8]>,
             @ptr mut size: [u32]) -> i32 = "AudioObjectGetPropertyDataSize"
     fn words(object: u32, @ptr address: [Address], qualifier_size: u32, @ptr qualifier: Option<[u8]>,
@@ -55,7 +55,7 @@ priv struct Ref { raw: u64 }
 @repr(transparent)
 priv linear struct Owned { raw: u64 }
 
-priv extern service Cf {
+priv shareable extern service Cf {
     fn release(object: Ref) = "CFRelease"
     fn type_of(object: Ref) -> u64 = "CFGetTypeID"
     fn string(allocator: Ref, bytes: std.ffi.CStr, encoding: u32) -> Ref = "CFStringCreateWithCString"
@@ -74,14 +74,14 @@ priv extern service Cf {
     fn bool_read(b: Ref) -> u8 = "CFBooleanGetValue"
 }
 
-priv extern service Proc {
+priv shareable extern service Proc {
     fn pid() -> i32 = "getpid"
     fn path(pid: i32, @ptr mut buffer: [u8], size: u32) -> i32 = "proc_pidpath"
 }
 
 /// Objective-C sends. The Blood package `objc` would bring an external dependency and its grants
 /// for seven getters, so these bind the C runtime. Objects sent back belong to the autorelease pool.
-priv extern service Kit {
+priv shareable extern service Kit {
     fn push() -> u64 = "objc_autoreleasePoolPush"
     fn pop(token: u64) = "objc_autoreleasePoolPop"
     fn class(name: std.ffi.CStr) -> Ref = "objc_getClass"

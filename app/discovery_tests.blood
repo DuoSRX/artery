@@ -55,3 +55,79 @@ test "selecting a replacement chat target from the picker is identity based" {
     choose(mut m, 1)
     assert mixer.scene(m.mix).chat_name == "Discord"
 }
+
+test "one periodic inventory can be in flight and does not move rows during a gesture" {
+    let requests = std.sync.Channel.new<bool>(1)
+    let results = std.sync.Channel.new<catalog.Inventory>(1)
+    defer std.sync.Channel.release(move results)
+    defer std.sync.Channel.release(move requests)
+    provide { SampleSurvey } {
+        let m = Model { mix: mixer.defaults(), now: 1000 }
+        let s = ScanState {}
+        poll_inventory(mut s, mut m, requests, results)
+        assert s.pending && requests.try_recv() is .Ok(true)
+        poll_inventory(mut s, mut m, requests, results)
+        assert requests.try_recv() is .Err(_)
+        m.drag = .Master
+        assert results.try_send(catalog.Survey.read()) is .Ok(_)
+        poll_inventory(mut s, mut m, requests, results)
+        assert !s.pending && m.sources.is_empty() && m.outputs.is_empty()
+        m.drag = .None
+        poll_inventory(mut s, mut m, requests, results)
+        assert requests.try_recv() is .Ok(true)
+        assert results.try_send(catalog.Survey.read()) is .Ok(_)
+        poll_inventory(mut s, mut m, requests, results)
+        assert !s.pending && m.sources.len() == 1 && m.sources[0].pid == 19
+        assert m.outputs.len() == 1 && m.outputs[0].uid == "demo"
+        assert s.next == 3400
+    }
+}
+
+test "stale worker results cannot undo a manual inventory refresh or restore disappeared process IDs" {
+    let requests = std.sync.Channel.new<bool>(1)
+    let results = std.sync.Channel.new<catalog.Inventory>(1)
+    defer std.sync.Channel.release(move results)
+    defer std.sync.Channel.release(move requests)
+    provide { SampleSurvey } {
+        let m = Model { mix: mixer.defaults(), now: 1000, enabled: true }
+        let s = ScanState {}
+        poll_inventory(mut s, mut m, requests, results)
+        assert requests.try_recv() is .Ok(true)
+        m.retry = true
+        poll_inventory(mut s, mut m, requests, results)
+        assert s.pending && s.obsolete && m.outputs.len() == 1 && m.rebuild
+        m.retry = false
+        m.rebuild = false
+        assert results.try_send(catalog.Inventory { apps: [], outputs: [] }) is .Ok(_)
+        poll_inventory(mut s, mut m, requests, results)
+        assert !s.pending && !s.obsolete && !m.rebuild && m.outputs.len() == 1
+        m.now = 2050
+        poll_inventory(mut s, mut m, requests, results)
+        assert requests.try_recv() is .Ok(true)
+        m.now += 3500
+        assert results.try_send(catalog.Inventory { apps: [], outputs: [] }) is .Ok(_)
+        poll_inventory(mut s, mut m, requests, results)
+        assert m.outputs.len() == 1 && m.sources.len() == 1
+        assert s.pending && s.since == m.now && requests.try_recv() is .Ok(true)
+    }
+}
+
+test "preview and a hidden bypassed mixer stay out of the catalog" {
+    let requests = std.sync.Channel.new<bool>(1)
+    let results = std.sync.Channel.new<catalog.Inventory>(1)
+    defer std.sync.Channel.release(move results)
+    defer std.sync.Channel.release(move requests)
+    provide { SampleSurvey } {
+        let m = demo()
+        let s = ScanState {}
+        m.retry = true
+        poll_inventory(mut s, mut m, requests, results)
+        assert !s.pending && requests.try_recv() is .Err(_) && m.sources.len() == 5
+        m = Model { mix: mixer.defaults(), view_id: 0 }
+        poll_inventory(mut s, mut m, requests, results)
+        assert !s.pending && requests.try_recv() is .Err(_)
+        m.enabled = true
+        poll_inventory(mut s, mut m, requests, results)
+        assert s.pending && requests.try_recv() is .Ok(true)
+    }
+}

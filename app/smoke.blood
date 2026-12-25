@@ -93,28 +93,49 @@ priv fn smoke_idle(mut s: Surface) -> bool needs { paint.Native, std.sys.Stdio }
     true
 }
 
-priv fn smoke_worker() -> bool needs { std.tasks.Tasks, transport.Engine } {
+// Keep packaging and CI entirely offline while exercising both workers.
+priv layer SampleSurvey: catalog.Survey {
+    fn read() -> catalog.Inventory {
+        catalog.Inventory {
+            outputs: [catalog.Device { id: 40, uid: "demo", name: "Headphones", rate: 48000, is_default: true }],
+            apps: [catalog.App { id: "game", name: "Game", pid: 19, processes: [21, 22] }]
+        }
+    }
+}
+
+priv fn smoke_worker() -> bool needs { std.tasks.Tasks, transport.Engine, catalog.Survey } {
     // The empty group is rejected at the argument boundary, before any
     // Core Audio query. This still crosses the actual task and both queues.
     let jobs = std.sync.Channel.new<Job>(1)
     let results = std.sync.Channel.new<Answer>(1)
+    let requests = std.sync.Channel.new<bool>(1)
+    let snapshots = std.sync.Channel.new<catalog.Inventory>(1)
     let ok = false
     scope {
         let task = fork { worker(jobs, results) }
+        let scanner = fork { scan_worker(requests, snapshots) }
         let req = Job { ticket: 1234, objects: [], output: "", gain: 0.0, meter: true }
         if jobs.send(move req) is .Ok(_) && results.recv_timeout(4_000_000_000) is .Ok(a) {
             ok = a.ticket == 1234 && a.opened.handle == 0 && a.opened.stage == transport.STAGE_ARGUMENTS
         }
+        if requests.send(true) is .Ok(_) && snapshots.recv_timeout(4_000_000_000) is .Ok(items) {
+            ok = ok && items.apps.len() == 1 && items.apps[0].processes.len() == 2 &&
+                items.outputs.len() == 1 && items.outputs[0].uid == "demo"
+        } else { ok = false }
+        requests.close()
         jobs.close()
+        std.tasks.Task.join_ok(move scanner)
         std.tasks.Task.join_ok(move task)
     }
+    std.sync.Channel.release(move snapshots)
+    std.sync.Channel.release(move requests)
     std.sync.Channel.release(move jobs)
     std.sync.Channel.release(move results)
     ok
 }
 
-priv fn smoke() -> u8 needs { std.tasks.Tasks, transport.Engine, paint.Native, std.sys.Stdio, std.sys.Clock } {
-    if !smoke_worker() { std.sys.Stdio.eprintln("Audio worker self-check failed"); return 1 }
+priv fn smoke() -> u8 needs { std.tasks.Tasks, transport.Engine, catalog.Survey, paint.Native, std.sys.Stdio, std.sys.Clock } {
+    if !smoke_worker() { std.sys.Stdio.eprintln("Audio or catalog worker self-check failed"); return 1 }
     if !smoke_views() { std.sys.Stdio.eprintln("View self-check failed"); return 1 }
     std.sys.Stdio.eprintln("Offscreen checks passed")
     0

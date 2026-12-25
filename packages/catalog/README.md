@@ -46,3 +46,4 @@ The calling process, everything in its bundle and other copies with its ID are l
 - Tested only on macOS 27.2.1 with Apple Silicon. Where Core Audio has no process list, `apps()` comes back empty.
 - `NSWorkspace` refreshes its app list while the main run loop runs. A command-line loop without one can attribute a newly launched app's helpers by path alone.
 - Calling all four functions took about 40 ms on the test Mac. Call them off the main thread when polling, and never from an audio callback.
+- For background work, provide `catalog.Live` and call `catalog.Survey.read()` from a task with `needs { catalog.Survey }`. It returns the outputs and open audio apps together. The values own their strings and arrays, and the native objects stay inside the call. Artery’s `make check-catalog` times this path without logging app or device names.
