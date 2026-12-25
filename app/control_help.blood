@@ -1,0 +1,142 @@
+namespace artery
+
+priv fn hint(title: str, detail: str) -> Option<Hint> {
+    .Some(Hint { title: title.clone(), detail: detail.clone() })
+}
+
+priv fn channel_hint(m: Model, i: u64, action: u32) -> Option<Hint> {
+    if i >= m.sources.len() { return .None }
+    let a = m.sources[i]
+    let ch = mixer.channel(m.mix, a.id)
+    if ch.bypassed { return hint("${a.name} · Bypassed", "Resume mixing to restore the saved route.") }
+    match action {
+        1 => {
+            let target = resolved_name(m, ch)
+            let title = if ch.listen { "${a.name} → $target" } else { "Reconnect ${a.name}" }
+            hint(title, "Choose a listening device or follow the main one.")
+        },
+        2 => hint("${a.name} · App volume", "Drag or scroll to adjust listening volume."),
+        3 => {
+            let active = m.mix.solo == a.id
+            let title = if active { "Clear solo · S" } else { "Solo ${a.name} · S" }
+            hint(title, if active { "Hear the other apps again." } else { "Listen to this app alone. Recording continues." })
+        },
+        4 => {
+            let title = if ch.muted { "Unmute ${a.name} · M" } else { "Mute ${a.name} · M" }
+            hint(title, "Affects both listening and the recording send.")
+        },
+        5 => {
+            let target = resolved_name(m, ch)
+            let send = if ch.record { " + Recording" } else { "" }
+            hint("${a.name} → $target$send", "Drag to an output or click to select this app.")
+        },
+        _ => {
+            if a.health == .Opening { return hint("${a.name} · Connecting", "Waiting for an audio signal. Try playing sound.") }
+            if direct(m, ch) { return hint("${a.name} · Direct", "Audio goes through macOS until you adjust it.") }
+            if ch.exempt { return hint("${a.name} · Excluded from balance", "Click to let the chat dial control this app again.") }
+            hint("${a.name} · App settings", "Choose chat, balance, recording send or bypass.")
+        },
+    }
+}
+
+priv fn output_hint(m: Model, i: u64, mute: bool) -> Option<Hint> {
+    if i >= m.outputs.len() { return .None }
+    let device = m.outputs[i]
+    let o = mixer.output_level(m.mix, device.uid)
+    if mute {
+        let title = if o.muted { "Unmute ${device.name}" } else { "Mute ${device.name}" }
+        return hint(title, "All apps on this output. Recording stays separate.")
+    }
+    hint("${device.name} · ${o.level}%", "Adjust this output’s mix. Hardware stays as set.")
+}
+
+priv fn panel_hint(m: Model) -> Option<Hint> {
+    let x = m.x
+    let y = m.y
+    if inside(x, y, 265.0, 12.0, 112.0, 39.0) { return hint("Switch scene", "Recall a saved set of levels, routes and sends.") }
+    if inside(x, y, 14.0, 64.0, 368.0, 70.0) {
+        if y >= 98.0 || (x >= 288.0 && x <= 341.0) { return hint("Master volume", "Adjust every listening output together.") }
+        if x > 341.0 { return hint(if m.mix.quiet { "Unmute master" } else { "Mute master" }, "Recording sends keep their own levels.") }
+        let main = resolved_name(m, mixer.Channel { id: "" })
+        return hint("Main output · $main", "Choose where apps without a pinned route play.")
+    }
+    if inside(x, y, 256.0, 137.0, 122.0, 35.0) {
+        if x < 332.0 { return hint("Headset mode", "Turn toward one side to lower the other.") }
+        return .Some(Hint { title: "Lift mode", detail: "Raise the favored side by up to 6 dB.", extra: "Each app stops at 100%." })
+    }
+    if inside(x, y, 12.0, 190.0, 123.0, 96.0) {
+        return hint("Chat app · ${mixer.scene(m.mix).chat_name}", "Choose which app sits on the left of the dial.")
+    }
+    if inside(x, y, 132.0, 278.0, 132.0, 31.0) { return hint("Center balance · 0", "Return both sides to their saved levels.") }
+    if inside(x, y, 132.0, 170.0, 132.0, 108.0) {
+        return .Some(Hint { title: "Chat balance · ← / →", detail: "Turn left for chat or right for other apps.", extra: "Drag or scroll. Double-click to center." })
+    }
+    if inside(x, y, 268.0, 188.0, 112.0, 99.0) { return hint("Everything else", "Every mixed app except chat and exclusions.") }
+    if inside(x, y, 338.0, 311.0, 45.0, 32.0) && m.sources.len() > PAGE {
+        return hint("Browse apps", "Scroll over names or use these arrows.")
+    }
+    if m.mix.solo != "" && inside(x, y, 225.0, 311.0, 112.0, 32.0) {
+        return hint("Clear solo", "Restore the mix across all listening outputs.")
+    }
+    if row_at(m, x, y) is .Some(i) {
+        if x < 65.0 { return channel_hint(m, i, 0) }
+        if y < row_y(i - m.first) + 31.0 { return channel_hint(m, i, if x < 204.0 { 0 } else { 1 }) }
+        if x >= 351.0 { return channel_hint(m, i, 4) }
+        if x > 320.0 { return channel_hint(m, i, 3) }
+        return channel_hint(m, i, 2)
+    }
+    if inside(x, y, 13.0, 612.0, 181.0, 42.0) { return hint("Open patchbay · Tab", "See connections and drag apps to outputs.") }
+    .None
+}
+
+priv fn patch_hint(m: Model) -> Option<Hint> {
+    let x = m.x
+    let y = m.y
+    if inside(x, y, 489.0, 12.0, 120.0, 40.0) { return hint("Switch scene", "Recall levels, routes and recording sends.") }
+    if inside(x, y, 610.0, 12.0, 85.0, 40.0) { return hint("Mixer · Tab", "Return to the compact menu bar view.") }
+    if m.sources.len() > RACK && inside(x, y, 152.0, 70.0, 65.0, 35.0) { return hint("Browse sources", "Show more apps without changing the mix.") }
+    if m.outputs.len() >= RACK && inside(x, y, 508.0, 70.0, 65.0, 35.0) { return hint("Browse outputs", "Scroll the device list. Recording stays visible.") }
+    if row_at(m, x, y) is .Some(i) { return channel_hint(m, i, 5) }
+    if rack_level_at(m, x, y) is .Some(i) { return output_hint(m, i, x < 544.0) }
+    if out_at(m, x, y) is .Some(i) {
+        let ch = current(m)
+        if m.selected >= m.sources.len() { return hint("Choose an app first", "Select a source to change its connections.") }
+        let a = m.sources[m.selected].name
+        let connected = routed(m, i, ch)
+        if i == m.outputs.len() {
+            let title = if connected { "Remove $a from recording" } else { "Send $a to recording" }
+            return hint(title, "Review selected apps with Record to start a WAV.")
+        }
+        let title = if connected { "Disconnect $a" } else { "Route $a" }
+        return hint("$title · ${m.outputs[i].name}", "Changes only the selected app’s listening route.")
+    }
+    if inside(x, y, 14.0, 524.0, 688.0, 49.0) {
+        if x < 153.0 { return channel_hint(m, m.selected, 0) }
+        if x >= 669.0 { return channel_hint(m, m.selected, 4) }
+        if x > 635.0 { return channel_hint(m, m.selected, 3) }
+        return channel_hint(m, m.selected, 2)
+    }
+    .None
+}
+
+priv fn control_hint(m: Model) -> Option<Hint> {
+    let x = m.x
+    let y = m.y
+    if on_pin(m, x, y) {
+        let name = if m.view_id == PATCH { "patchbay" } else { "mixer" }
+        if pinned(m) { return hint("Unpin $name", "Return to normal window behavior.") }
+        return hint("Keep $name on top", "Stay visible while you use another app.")
+    }
+    if on_gear(m, x, y) { return hint("Settings · ⌘,", "Window behavior, audio and global shortcuts.") }
+    if on_outputs(m, x, y) { return hint("Output volumes", "Set volume and mute for each listening device.") }
+    if on_record(m, x, y) {
+        if m.recording { return hint("Stop recording", "Finish the stereo WAV in Music/Artery.") }
+        return hint("Record apps", "Choose the apps to save. No microphone audio.")
+    }
+    if on_state(m, x, y) {
+        if m.preview { return hint("Interactive preview", "Sample apps only. No audio is captured.") }
+        if m.enabled { return hint("Bypass Artery · ⌘B", "Stop recording and return playback to macOS.") }
+        return hint("Enable mixer", "Allow Artery to process each app’s audio.")
+    }
+    if m.view_id == PATCH { patch_hint(m) } else { panel_hint(m) }
+}

@@ -36,6 +36,12 @@ priv fn snapshot(kind: str, path: str) -> bool needs { paint.Native, catalog.Nat
         m.now += 500
         update_hint(mut m)
     }
+    if kind == "tooltip" || kind == "route-hint" {
+        if kind == "route-hint" { switch_view(mut m, PATCH); hover(mut m, 608.0, out_y(m, 1) - 11.0) }
+        else { hover(mut m, DIAL_X, DIAL_Y) }
+        m.now += 500
+        update_hint(mut m)
+    }
     let s = create_surface(m.view_id == PATCH)
     if s.canvas == 0 { return false }
     defer paint.destroy(s.canvas)

@@ -254,7 +254,7 @@ test "a recovered or departed source cannot leave a stale warning tooltip" {
     assert hint_at(m) is .Some(h) && h.title.contains("No output")
     m.sources[0].health = .Live
     m.sources[0].error = ""
-    assert hint_at(m).is_none()
+    assert hint_at(m) is .Some(detail) && !detail.warning && !detail.title.contains("No output")
     hover(mut m, -1.0, -1.0)
     assert !m.hint_visible && m.hint_at == 0
 }
@@ -533,4 +533,42 @@ test "volume hotkeys respect bypass, selection and step and the mixer can be sum
     handle(mut m, desk.Event { kind: desk.APP_MUTE })
     assert current(m).level == 60 && current(m).muted
     assert mixer.channel(m.mix, "com.hnc.Discord").level == 80
+}
+
+priv fn hint_title(mut m: Model, x: f32, y: f32) -> str {
+    handle(mut m, desk.Event { kind: desk.HOVER, x, y })
+    m.now += 510
+    update_hint(mut m)
+    if hint_at(m) is .Some(h) { return h.title.clone() }
+    ""
+}
+
+test "tooltips identify controls from current geometry in both views and respect opt-out" {
+    let m = demo()
+    assert hint_title(mut m, DIAL_X, DIAL_Y).contains("Chat balance")
+    assert hint_title(mut m, 284.0, 155.0).contains("Headset")
+    assert hint_title(mut m, 355.0, 155.0).contains("Lift")
+    assert hint_title(mut m, 110.0, 232.0).contains("Discord")
+    assert hint_title(mut m, 215.0, 117.0).contains("Master")
+    assert hint_title(mut m, 150.0, row_y(0) + 45.0).contains("Game")
+    assert hint_title(mut m, 333.0, row_y(1) + 46.0).contains("Solo Discord")
+    assert hint_title(mut m, 368.0, row_y(1) + 46.0).contains("Mute Discord")
+    for view in [PANEL, PATCH] {
+        switch_view(mut m, view)
+        assert hint_title(mut m, gear_x(m), gear_y(m)).contains("Settings")
+        assert hint_title(mut m, pin_x(m), pin_y(m)).contains("on top")
+        assert hint_title(mut m, record_x(m) + 40.0, record_y(m)).contains("Record apps")
+    }
+    assert hint_title(mut m, 620.0, out_y(m, 1) - 8.0).contains("MacBook Pro")
+    assert hint_title(mut m, 532.0, out_y(m, 0) + 14.0).contains("Mute AirPods")
+    assert hint_title(mut m, 608.0, out_y(m, 0) + 14.0).contains("100%")
+    press(mut m, 620.0, out_y(m, 1) + 14.0)
+    assert hint_at(m).is_none()
+    release(mut m, 622.0, out_y(m, 1) + 14.0)
+    show_outputs(mut m)
+    assert hint_title(mut m, m.menu.x + 73.0, output_y(m, 2)).contains("Studio Display")
+    key_down(mut m, 53, 0)
+    m.mix.prefs.tooltips = false
+    assert hint_title(mut m, 296.0, 32.0) == ""
+    assert m.hint_at == 0 && !m.hint_visible
 }

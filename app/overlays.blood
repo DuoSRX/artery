@@ -173,6 +173,11 @@ priv fn overlay(mut s: Surface, m: Model) needs { paint.Native } {
     if m.menu.kind == .Send {
         thumb(mut s, m.menu.x + 26.0, m.menu.x + 320.0, m.menu.y + 123.0, current(m).send, true, true)
     }
+    if m.menu.kind != .None && help is .Some(info) {
+        paint.replace_pixels(c, s.frame)
+        draw_hint(c, m, info)
+        paint.copy_pixels(c, mut s.frame)
+    }
 }
 
 priv fn draw(mut s: Surface, m: Model, seconds: f32) needs { paint.Native } {
