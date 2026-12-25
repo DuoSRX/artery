@@ -502,3 +502,105 @@ test "per-app bypass retires the tap, resets solo and requires fresh proof befor
         assert job.meter && current(m).record && current(m).level == 60
     }
 }
+
+priv fn direct_mix() -> Model {
+    let m = playing()
+    mixer.master(mut m.mix, 100)
+    set_level(mut m, 100)
+    m.mix.prefs.on_demand = true
+    m
+}
+
+test "direct playback stays tap-free until a control changes and returns to macOS at unity" {
+    provide { TestAudio } {
+        let m = direct_mix()
+        let r = Audio {}
+        reconcile(mut r, mut m)
+        assert r.links.is_empty() && direct(m, current(m)) && current(m).record
+        assert ready(m, 0) && next_job(mut r, m).is_none()
+        handle(mut m, desk.Event { kind: desk.HOVER, x: 130.0, y: 100.0 })
+        assert !m.rebuild
+        handle(mut m, desk.Event { kind: desk.KEY, key: 27 })
+        assert m.rebuild
+        reconcile(mut r, mut m)
+        assert r.links.len() == 1 && !direct(m, current(m))
+        let .Some(job) = next_job(mut r, m) else { assert false; return }
+        assert job.meter
+        handle(mut m, desk.Event { kind: desk.KEY, key: 24 })
+        reconcile(mut r, mut m)
+        accepted(mut r, mut m, Answer { ticket: job.ticket, opened: transport.Opened { handle: 11, status: 0, stage: 0 } })
+        assert r.links.is_empty() && !r.busy && m.sources[0].health == .Idle
+        toggle_output(mut m, 0)
+        assert should_manage(m, m.sources[0])
+        toggle_output(mut m, 0)
+        assert !should_manage(m, m.sources[0])
+        mixer.device(mut m.mix, "pods")
+        assert should_manage(m, m.sources[0])
+        mixer.device(mut m.mix, "")
+        m.mix.quiet = true
+        assert should_manage(m, m.sources[0])
+        m.mix.quiet = false
+        m.mix.prefs.on_demand = false
+        assert should_manage(m, m.sources[0])
+    }
+}
+
+test "on-demand recording waits for a live tap, cancel releases it, and a take keeps it until stop" {
+    provide { std.sys.Host, TestAudio, archive.Native } {
+        let temp = std.r#test.TempDir.with_prefix("artery-demand")?
+        defer std.r#test.TempDir.close(move temp)?
+        let m = direct_mix()
+        let t = Tape {}
+        let r = Audio {}
+        reconcile(mut r, mut m)
+        ask_record(mut m)
+        assert m.menu.kind == .Record && m.record_plan.len() == 1 && !plan_ready(m)
+        reconcile(mut r, mut m)
+        assert r.links.len() == 1
+        confirm_recording(mut m)
+        assert m.menu.kind == .Record && !m.request_record
+        handle(mut m, desk.Event { kind: desk.KEY, key: 53 })
+        reconcile(mut r, mut m)
+        assert r.links.is_empty()
+        ask_record(mut m)
+        toggle_record_choice(mut m, 0)
+        assert direct(m, current(m))
+        toggle_record_choice(mut m, 0)
+        reconcile(mut r, mut m)
+        r.links[0].handle = 11
+        r.links[0].meter = false
+        reflect(mut m, r)
+        assert plan_ready(m)
+        confirm_recording(mut m)
+        run_tape(mut t, mut m, r, temp.path())
+        reconcile(mut r, mut m)
+        assert m.recording && r.links.len() == 1
+        ask_record(mut m)
+        run_tape(mut t, mut m, r, temp.path())
+        assert !m.recording && m.rebuild
+        reconcile(mut r, mut m)
+        assert r.links.is_empty()
+    }
+}
+
+test "chat balance and solo can engage with direct apps while a new tap is opening" {
+    provide { TestAudio } {
+        let m = direct_mix()
+        let r = Audio {}
+        m.sources.push(Source { id: "com.hnc.Discord", name: "Discord", objects: [404], participated: true })
+        mixer.set(mut m.mix, mixer.Channel { id: "com.hnc.Discord" })
+        reconcile(mut r, mut m)
+        assert r.links.is_empty() && can_balance(m)
+        handle(mut m, desk.Event { kind: desk.BALANCE_RIGHT })
+        reconcile(mut r, mut m)
+        assert m.mix.position == 5 && r.links.len() == 1 && r.links[0].target.id == "com.hnc.Discord"
+        handle(mut m, desk.Event { kind: desk.BALANCE_RIGHT })
+        assert m.mix.position == 10
+        handle(mut m, desk.Event { kind: desk.BALANCE_RESET })
+        reconcile(mut r, mut m)
+        assert r.links.is_empty()
+        solo(mut m)
+        reconcile(mut r, mut m)
+        assert m.mix.solo == "game" && r.links.len() == 1 && r.links[0].target.id == "com.hnc.Discord"
+    }
+}

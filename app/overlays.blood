@@ -50,13 +50,17 @@ priv fn planned_recording(c: u64, m: Model) needs { paint.Native } {
             let ch = mixer.channel(m.mix, id)
             source_icon(c, a, x + 49.0, cy - 10.0, 20.0)
             label(c, x + 78.0, cy, 170.0, a.name, 13.0, 1, if checked { INK } else { SUB })
-            let status = if !m.preview && a.health != .Live { "Offline" } else if ch.muted { "Muted" } else { "${ch.send}%" }
+            let status = if source_error(m, j) { issue_name(a) }
+                else if !m.preview && checked && a.health != .Live { "Starting" }
+                else if ch.muted { "Muted" } else { "${ch.send}%" }
             right(c, x + 324.0, cy, 74.0, status, 11.5, 3, SUB)
         } else {
             label(c, x + 49.0, cy, 245.0, "App disconnected", 12.0, 0, SUB)
         }
     }
-    let note = if m.preview { "Preview only · no audio will be saved." } else { "Saved in Music/Artery. No microphone." }
+    let note = if m.preview { "Preview only · no audio will be saved." }
+        else if !m.record_plan.is_empty() && !plan_ready(m) { "Play audio in selected apps to ready them." }
+        else { "Saved in Music/Artery. No microphone." }
     label(c, x + 21.0, y + m.menu.height - 85.0, 309.0, note, 12.0, 0, SUB)
 }
 
@@ -132,7 +136,7 @@ priv fn draw_sheet(c: u64, m: Model) needs { paint.Native } {
         chip(c, x + 20.0, buttons, 146.0, 38.0, inside(m.x, m.y, x + 20.0, buttons, 146.0, 38.0), false)
         center(c, x + 93.0, buttons + 19.0, 125.0, "Cancel", 13.0, 1, INK)
     }
-    if p.kind == .Record && m.record_plan.is_empty() {
+    if p.kind == .Record && !plan_ready(m) {
         chip(c, x + 183.0, buttons, 143.0, 38.0, false, false)
         center(c, x + 254.5, buttons + 19.0, 134.0, action, 13.0, 1, SUB)
         return

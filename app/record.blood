@@ -128,6 +128,7 @@ priv fn close_tape(mut t: Tape, mut m: Model, success: bool) needs { archive.Sys
     t = Tape {}
     m.record_plan.clear()
     m.recording = false
+    if m.mix.prefs.on_demand { m.rebuild = true }
     m.record_peak = 0.0
     if !saved { notify(mut m, "Disk error · check the WAV in Music/Artery") }
     else if !success { notify(mut m, "Recording interrupted · partial WAV saved") }
@@ -141,7 +142,10 @@ priv fn run_tape(mut t: Tape, mut m: Model, r: Audio, folder: str)
     if t.file != 0 {
         let ok = write_tape(mut t, mut m, r)
         if !ok || requested || !m.enabled || m.quit { close_tape(mut t, mut m, ok) }
-    } else if requested && !m.quit { prepare_tape(mut t, r, mut m, folder) }
+    } else if requested && !m.quit {
+        prepare_tape(mut t, r, mut m, folder)
+        if !m.recording && m.mix.prefs.on_demand { m.rebuild = true }
+    }
 }
 
 test "recorded stereo samples and channel order survive listen mute and chat balance" {

@@ -439,6 +439,9 @@ test "both gears and Command comma open the same settings and volume step" {
         assert m.menu.kind == .Playback
         key_down(mut m, 125, 0)
         key_down(mut m, 36, 0)
+        assert m.mix.prefs.on_demand == (view == PANEL) && m.rebuild
+        key_down(mut m, 125, 0)
+        key_down(mut m, 36, 0)
         assert m.menu.kind == .Outputs
         key_down(mut m, 53, 0)
         assert m.menu.kind == .None

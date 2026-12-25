@@ -24,6 +24,10 @@ This builds and opens `dist/Artery.app`. Click the menu bar drop to show or hide
 
 **Early build. Keep your listening volume low while testing.** Artery waits for a real signal before taking over an app. First sounds can play at the original volume, even for a saved mute. Bypass, quitting, route loss or a tap failure can restore normal macOS playback. The mixer isn't a hearing protection device or a privacy mute.
 
+### Fewer audio taps
+
+Enable **Settings → Audio → Process on demand** to let unchanged apps play directly through macOS. **Direct** means the app follows the system output at full gain, with no meter or active Artery tap. Explicit routes, volume changes, mute, solo, balance and selected recording sources can require taps. Saved sends only need a tap when selected for a take. Canceling a take or restoring a direct mix releases those taps again. The purple indicator can remain while any capture is active. Leave this setting off for continuous meters and faster response.
+
 ## Make a mix
 
 - **Balance.** Choose Discord or another app on the left. Turn left for chat, right for everything else. Drag, scroll, or press **←** and **→**. Double-click the knob, click the readout or press **0** to return to center. Your faders stay where you set them.

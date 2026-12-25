@@ -24,6 +24,12 @@ priv fn handle(mut m: Model, event: desk.Event) {
         12 => adjust_dial(mut m, 5),
         _ => {},
     }
+    // The set of required taps can change even on a fader move, a canceled
+    // recording sheet or a hidden-window shortcut. Kept routes retain their
+    // handles. Pointer hovers and animation frames never reconcile.
+    if m.enabled && m.mix.prefs.on_demand && event.kind != desk.NONE && event.kind != desk.HOVER {
+        m.rebuild = true
+    }
 }
 
 priv fn schedule_audio(mut m: Model, mut r: Audio, jobs: std.sync.Channel<Job>, results: std.sync.Channel<Answer>)

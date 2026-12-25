@@ -22,12 +22,12 @@ priv fn draw_gear(c: u64, m: Model) needs { paint.Native } {
 }
 
 priv fn settings_count(kind: Menu) -> u64 {
-    if kind == .Options { 7 } else if kind == .Playback { 5 } else { 5 }
+    if kind == .Options { 7 } else if kind == .Playback { 6 } else { 5 }
 }
 
 priv fn settings_y(kind: Menu, i: u64) -> f32 {
     if kind == .Playback && i == 0 { return 144.0 }
-    if kind == .Playback { return 191.0 + i.to_f32() * 54.0 }
+    if kind == .Playback { return 189.0 + i.to_f32() * 50.0 }
     if kind == .Keys { return 168.0 + i.to_f32() * 52.0 }
     139.0 + i.to_f32() * 53.0 + (if i >= 4 { 21.0 } else { 0.0 }) + (if i == 6 { 12.0 } else { 0.0 })
 }
@@ -56,9 +56,11 @@ priv fn setting(m: Model, i: u64) -> Choice {
     if m.menu.kind == .Playback {
         return match i {
             0 => Choice { label: "Volume step", symbol: "plusminus", note: "For scrolling and keyboard adjustments." },
-            1 => Choice { label: "Output volumes", symbol: "slider.horizontal.3", note: "Control each listening device." },
-            2 => Choice { label: "Center chat balance", symbol: "dial.medium", note: "Restore the saved app levels." },
-            3 => Choice { label: "Refresh audio devices", symbol: "arrow.clockwise", note: "Rescan apps and retry failed routes." },
+            1 => Choice { label: "Process on demand", symbol: "waveform.path", checked: prefs.on_demand,
+                note: "Skip taps and meters on direct routes." },
+            2 => Choice { label: "Output volumes", symbol: "slider.horizontal.3", note: "Control each listening device." },
+            3 => Choice { label: "Center chat balance", symbol: "dial.medium", note: "Restore the saved app levels." },
+            4 => Choice { label: "Refresh audio devices", symbol: "arrow.clockwise", note: "Rescan apps and retry failed routes." },
             _ => Choice { label: if m.enabled { "Bypass Artery" } else { "Enable mixer…" }, symbol: "power", note: if m.enabled { "Stop recording and release all taps." } else { "Allow per-app mixing." } },
         }
     }
@@ -100,11 +102,17 @@ priv fn setting_action(mut m: Model, i: u64, dir: i32) {
             m.changed = true
             return
         }
+        if i == 1 {
+            m.mix.prefs.on_demand = !m.mix.prefs.on_demand
+            m.changed = true
+            m.rebuild = true
+            return
+        }
         m.menu = Popup {}
         match i {
-            1 => show_outputs(mut m),
-            2 => adjust_dial(mut m, 0),
-            3 => { m.retry = true; m.rebuild = true; notify(mut m, "Refreshing audio devices") },
+            2 => show_outputs(mut m),
+            3 => adjust_dial(mut m, 0),
+            4 => { m.retry = true; m.rebuild = true; notify(mut m, "Refreshing audio devices") },
             _ => request_enable(mut m),
         }
         return
@@ -183,9 +191,10 @@ priv fn draw_settings(c: u64, m: Model) needs { paint.Native } {
             chip(c, left + 1.0, y + 176.0, 76.0, 32.0, inside(m.x, m.y, left, y + 175.0, 80.0, 35.0), selected)
             center(c, left + 39.0, y + 192.0, 72.0, "${STEP_SIZES[j]}%", 12.0, 1, if selected { INK } else { SUB })
         }
-        paint.circle(c, x + 28.0, y + 461.0, 4.0, 0xff9a87ff)
-        label(c, x + 43.0, y + 461.0, 298.0, "macOS shows a purple dot during capture.", 12.0, 0, SUB)
-        label(c, x + 43.0, y + 482.0, 298.0, "Only Record saves audio to disk.", 12.0, 0, SUB)
+        paint.circle(c, x + 28.0, y + 480.0, 4.0, 0xff9a87ff)
+        label(c, x + 43.0, y + 480.0, 298.0, "macOS shows a purple dot during capture.", 12.0, 0, SUB)
+        let tip = if m.mix.prefs.on_demand { "Audio can play while a new tap starts." } else { "Only Record saves audio to disk." }
+        label(c, x + 43.0, y + 500.0, 298.0, tip, 12.0, 0, SUB)
     } else if p.kind == .Keys {
         label(c, x + 23.0, y + 127.0, 307.0, "GLOBAL BALANCE SHORTCUTS", 11.0, 3, SUB)
     } else {
@@ -201,7 +210,7 @@ priv fn draw_settings(c: u64, m: Model) needs { paint.Native } {
         if item.symbol != "" { glyph(c, x + 34.0, cy, 18.0, item.symbol, if item.destructive { HOT } else { SUB }) }
         label(c, x + 56.0, text_y, 234.0, item.label, 13.0, 1, tint)
         if item.note != "" { label(c, x + 56.0, cy + 10.0, 246.0, item.note, 11.5, 0, SUB) }
-        if (p.kind == .Options && i < 4) || (p.kind == .Keys && i == 4) { draw_toggle(c, x + 318.0, cy, item.checked) }
+        if (p.kind == .Options && i < 4) || (p.kind == .Playback && i == 1) || (p.kind == .Keys && i == 4) { draw_toggle(c, x + 318.0, cy, item.checked) }
         else if p.kind == .Keys {
             if item.checked { glyph(c, x + 318.0, cy, 15.0, "checkmark", HOT) }
         } else if p.kind != .Playback || i != 0 { glyph(c, x + 319.0, cy, 13.5, "chevron.right", SUB) }

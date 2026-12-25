@@ -88,7 +88,8 @@ priv fn rack_source(c: u64, m: Model, i: u64) needs { paint.Native } {
     label(c, 63.0, y - 7.5, if warning { 56.0 } else { 90.0 }, a.name, 13.5, 1, INK)
     if warning { issue_badge(c, m, i, 124.0, y - 7.5) }
     else { right(c, 190.0, y - 7.5, 40.0, if ch.muted { "Off" } else { "${ch.level}%" }, 10.5, 3, SUB) }
-    led_meter(c, 37.0, y + 11.0, if ch.muted { 0.0 } else { a.peak })
+    if direct(m, ch) { label(c, 37.0, y + 13.0, 151.0, "Direct · macOS playback", 11.0, 0, SUB) }
+    else { led_meter(c, 37.0, y + 11.0, if ch.muted { 0.0 } else { a.peak }) }
     socket(c, FROM_X, y, connected, i == m.selected)
 }
 
