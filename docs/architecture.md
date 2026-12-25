@@ -1,103 +1,114 @@
 # Inside Artery
 
-All first-party executable code is Blood, including the audio callback, menu bar host, drawing code, WAV writer and diagnostic helper. Blood's foreign function interface calls the macOS frameworks, the Objective-C runtime and system libraries directly. The build uses Apple's packaging and signing tools. FFmpeg is optional and only used to encode the repository artwork and video.
+[Back to Artery](../README.md) · [User guide](guide.md) · [Workspace](#workspace) · [Signal flow](#from-the-dial-to-the-speakers) · [Recording](#recording) · [Validation](#validation)
+
+Artery is written in Blood 0.0.19 and binds macOS frameworks (`CoreAudio`, `AudioToolbox`, `CoreGraphics`, `CoreText`, `AppKit`, `Carbon`, `libSystem`) directly through Blood’s FFI — no virtual audio driver, Objective-C wrapper library, or third-party runtime.
+
+## Workspace
+
+| Member | Responsibility |
+| --- | --- |
+| [`app/`](../app/) | Menu bar mixer & patchbay UI, model state, control loop, background workers, and live tap diagnostics |
+| [`packages/transport/`](../packages/transport/) | Core Audio process taps, private aggregates, duplex input verification, and real-time IOProc callback |
+| [`packages/catalog/`](../packages/catalog/README.md) | Read-only Core Audio + `NSWorkspace` app/device discovery and process grouping |
+| [`packages/archive/`](../packages/archive/) | Asynchronous stereo 32-bit float WAV / RF64 writer (`aio_write`, exclusive file creation) |
+| [`packages/balance/`](../packages/balance/) | Center-detent balance curves (`Headset` / `Lift`) and chat-ducking envelope |
+| [`packages/mixer/`](../packages/mixer/) | Scenes, routing rules, gain math, shortcut validation, and versioned `mix.json` persistence |
+| [`packages/desk/`](../packages/desk/) | Native AppKit menu bar host, windows, event dispatch, `performKeyEquivalent:` forwarding, and Carbon global hotkeys |
+| [`packages/paint/`](../packages/paint/) | Core Graphics bitmap canvas, Core Text layout, SF Symbols, app icon cache, and PNG export |
+| [`packages/liquid/`](../packages/liquid/) | Procedural liquid cables, gravity droplets, and metaball rendering |
+| [`tools/silence/`](../tools/silence/) | Isolated silent audio producer (`ArteryProbe`) for `make verify-source` and `make verify-tap` |
+
+### Threads & ownership
+
+- **Main thread ([`app/runtime.blood`](../app/runtime.blood)):** Owns [`Model`](../app/model.blood), settings, views, input handling, and all `Tape` open/close/route mutations.
+- **Scan worker ([`app/scans.blood`](../app/scans.blood)):** Runs periodic `catalog.Survey.read()` polls off the main thread and returns owned snapshots.
+- **Audio worker ([`app/engine.blood`](../app/engine.blood)):** Opens Core Audio taps and private aggregates asynchronously against monotonic ticket IDs so slow HAL operations never block the UI.
+- **Tape worker ([`app/tape_worker.blood`](../app/tape_worker.blood)):** Shares exclusive ownership of the active `Tape` with the main thread via a single-slot channel, draining rings every 16 ms during takes so AppKit tracking loops don’t starve recording I/O.
+- **Core Audio IOProc ([`packages/transport/render.blood`](../packages/transport/render.blood)):** Real-time audio thread with a zero-heap-allocation budget (`@budget(max_heap_allocs: 0)`), no locks, and no blocking I/O.
 
 ## From the dial to the speakers
 
-1. [The desktop host](../packages/desk/) translates AppKit events and optional Carbon shortcuts into small value types. The main thread owns [the model](../app/model.blood), settings, selection and both views. No keyboard event tap is required.
-2. [The catalog](../packages/catalog/) groups related Core Audio processes under one app. The mixer remembers the app identifier and device UID across launches. Live targets also include the current PID, process object IDs, device object ID and sample rate. A [background worker](../app/scans.blood) handles periodic scans and returns copied values. The control loop discards stale results and defers updates during a gesture. The initial scan, Enable and manual Refresh still run synchronously to establish current device and process identities.
-3. [The control loop](../app/runtime.blood) reconciles the target list in [the engine](../app/engine.blood). A separate worker opens sessions. An answer must still match the pending ticket. Artery closes stale answers after bypass or a route change.
-4. The first session for a running app meters without suppressing normal playback. Once the engine observes a nonzero signal it can open a private playback tap and a private aggregate containing the selected output. The tap mutes the original while active. A fresh playback session starts at zero until the control thread accepts it and publishes the current gain.
-5. [The real-time callback](../packages/transport/render.blood) reads the tap, copies the pre-fader signal to a single-producer, single-consumer ring, and applies a per-frame gain ramp of about 10 ms to the listening output. It publishes peak levels and counters using atomics. It does no heap allocation, blocking I/O, drawing or file work.
-6. [Balance](../packages/balance/) transforms the chosen side of the mix around a center detent. [Mixer](../packages/mixer/) combines that value with routing, app mute, solo, master gain and the output’s fader and mute. Gain edits update an existing session in place.
+1. **Event host ([`packages/desk/`](../packages/desk/)):** Translates AppKit mouse/key events and optional Carbon hotkeys into small value types (no keyboard event tap required). Because borderless/menu-less views don’t route Command chords to `keyDown:`, the view intercepts local Command equivalents (`⌘B`, `⌘W`, `⌘R`, `⌘,`, `⌘↩`) in `performKeyEquivalent:`.
+2. **Discovery ([`packages/catalog/`](../packages/catalog/README.md), [`app/scans.blood`](../app/scans.blood)):** Groups related Core Audio processes under one app while keeping persistent app IDs and device UIDs separate from live PIDs, object IDs, and sample rates. Initial startup, Enable, and manual Refresh scan synchronously; background polling runs in the scan worker. Slow surveys still apply if the main loop kept ticking, results are discarded only during a drag or after a >1 s main-thread stall (such as an AppKit menu tracking loop), and an empty background output list requires an immediate back-to-back confirmation scan before tearing down active routes.
+3. **Reconciliation ([`app/engine.blood`](../app/engine.blood)):** Diffs desired routes against open sessions and dispatches session-open jobs to the audio worker tagged with a monotonic ticket. If a bypass, scene switch, or route change invalidates a ticket while Core Audio is constructing the aggregate, the control thread closes the late handle on arrival.
+4. **Signal verification & playback tap:** A newly seen app starts on a non-muting meter tap. Only after the engine observes a nonzero sample does it open a private muting playback tap and private output aggregate. Each new playback session starts at zero gain until accepted by the control thread.
+5. **Real-time callback ([`packages/transport/render.blood`](../packages/transport/render.blood)):** Copies full pre-fader input frames into a single-producer, single-consumer ring, applies a ~10 ms per-frame gain ramp to the listening output, and publishes peaks and fault/drop counters atomically.
+6. **Gain updates ([`packages/balance/`](../packages/balance/), [`packages/mixer/`](../packages/mixer/)):** Combines balance mode, chat ducking, app fader, mute, solo, master, and per-output level/mute into a `[0, 1]` gain written in place to the session’s atomic control block.
 
 ### Optional chat detector
 
-[Chat ducking](../app/ducking.blood) reads the largest absolute input sample since the last poll using a single-reader atomic exchange. The callback tracks that value separately from the decaying display meters and the recording ring. The first read on a newly selected handle discards any earlier audio. While armed, the loop targets a wait of at most 20 ms, even with both views closed. A blocked main thread can delay a change.
+[Chat ducking](../app/ducking.blood) polls the largest absolute input sample since the previous tick via a single-reader atomic exchange — separate from the decaying display meters and the recording ring — discarding earlier audio on the first read of a newly selected handle. While armed, the control loop wakes at least every 20 ms even when both windows are closed (a blocked main thread can still delay reaction).
 
-A peak of 0.025 (about −32 dBFS) triggers the usual 10 ms gain ramp. The [envelope](../packages/balance/duck.blood) holds the selected attenuation for 350 ms after the last hit, then returns to unity over 500 ms. Only the listening gain for other, non-exempt apps changes. The detector requires an existing audible chat route. It stays off in on-demand mode.
+A peak of `0.025` (about −32 dBFS) triggers the standard 10 ms gain ramp. The [envelope](../packages/balance/duck.blood) holds attenuation for 350 ms after the last hit and releases smoothly over 500 ms. Only other non-exempt listening routes change; recording sends stay untouched, and the detector stays off in on-demand mode.
 
-### Why some apps are Direct
+### On-demand tap reconciliation
 
-In the default mode a playing app can drive a meter even when its listening level is unchanged. **Process on demand** lets macOS play the app directly when it follows the system output at full gain, its own fader is at 100%, and it isn't preparing or contributing to a take. Lift briefly reaching unity on a lower fader keeps the existing tap. A paused chat app that has already played keeps its place in the mix. A new process must establish participation again.
+See [When Artery listens](guide.md#when-artery-listens) for the user-facing rules of **Process on demand** (`Direct`). At the engine layer:
 
-An explicit device pin, a disconnected listening route or a gain change requires a tap. The app shows **Direct** when no such processing is needed. A per-app bypass instead opts that app out of Artery entirely. A system privacy indicator can remain while another tap is active.
+- If **Lift** temporarily pushes a sub-100% fader to unity, the existing tap stays attached rather than flapping to `Direct`.
+- A paused chat app that already played keeps its slot in the mix; a relaunched process must re-verify nonzero audio before re-entering managed playback.
 
-### Listening gain
+### Listening gain & duplex headsets
 
-The app fader and balance mode produce a value between zero and one. Artery multiplies it by the scene’s master and the device’s level. App mute, a disconnected route, master mute, device mute or another app being soloed sets the result to zero. Hardware volume is untouched.
+Each managed listening route uses its own private Core Audio aggregate; macOS performs the final sum across aggregates. Individual gains are capped at unity with no shared master limiter, and hardware volume and device buffer sizes are left untouched (one 512-frame block at 48 kHz spans ~10.7 ms, which is only part of end-to-end latency).
 
-Each listening route has its own aggregate. The final sum is performed by macOS. Individual gains are capped at unity. There is no shared master limiter. The default device buffer size is left alone. One 512-frame block at 48 kHz spans about 10.7 ms, which is only part of the end-to-end latency.
-
-### Headsets with inputs
-
-[Transport](../packages/transport/coreaudio.blood) rechecks the output’s input streams and their buffer counts (including multi-channel non-interleaved streams) when the aggregate comes online. It expects the device inputs first and the tap last. It rejects hardware input terminals (microphones, line, digital, HDMI and DisplayPort) in the tap slot and asks Core Audio to disable all hardware inputs for this callback. When hardware inputs are present it reads that setting back and checks each flag before starting audio. If it cannot verify the mask, the session fails at the input step. An unexpected additional input during a callback produces silence and a fault. The stream-order assumption still needs testing with real duplex devices.
+When an aggregate comes online, [`packages/transport/coreaudio.blood`](../packages/transport/coreaudio.blood) inspects the output device’s input streams and buffer layout (including multi-channel non-interleaved streams). It expects hardware inputs before the tap, rejects hardware input terminals (microphones, line, digital/SPDIF, HDMI, DisplayPort) in the tap slot, asks Core Audio to disable all hardware inputs for the callback, and reads back every enable flag before starting audio. If the mask cannot be verified, session setup fails at the input step; any unexpected extra input during a callback outputs silence and increments `faults`. Stream-order assumptions still need verification on real duplex hardware.
 
 ## Changes during playback
 
-When only a helper list changes, Artery asks Core Audio to update the tap description in place. Otherwise, for the same running app, it keeps a working session until a replacement has a successful callback. The new route starts muted. While both devices are in play the old route may become quieter, but never louder. Its level is capped by its last applied gain and both device gains. A parked tap for a recording-only source therefore stays silent even if its new destination is at full volume. The engine discards overlapping recording samples, stops the previous session and ramps the replacement to the current level.
-
-The current process must earn its own signal check after a restart or bypass. If a device disappears, playback can revert to macOS. Brief callback faults are counted in a health window. The engine observes both handles, even during retry delays. Failed openings retry after two, four and six seconds. A stalled old callback or the final failed attempt retires the outgoing handle. Refreshing devices retries a failed or silent route manually. A lost listening path clears its own solo or balance offset without waiting for unrelated apps to connect.
-
-A paused app with an active attenuation, mute or routing choice keeps its session while its audio client remains connected. This can keep a device awake. The large ring is freed during ordinary shutdown. A 512-byte control block remains for each installed callback so a stale handle or delayed callback stays harmless. If an in-flight callback never returns, its ring is retained for safety.
+- **Helper process changes:** When only an app’s helper list changes, Artery updates the tap description in place.
+- **Route handoffs:** For a running app moving outputs, Artery keeps the working session alive until the replacement completes a live callback. The replacement starts muted, and while both routes overlap the outgoing route can only get quieter (capped by its last applied gain and both device gains, so a recording-only parked tap never leaks audio onto a new output). Once the replacement is live, the engine discards overlapping recording samples, closes the old session, and ramps the replacement to target gain.
+- **Restarts, faults & retries:** After an app restarts or leaves bypass, Artery re-verifies nonzero audio on a non-muting meter tap before suppressing system playback. Brief callback faults are tracked in a sliding health window; failed opens retry after 2, 4, and 6 seconds. A stalled old callback or exhausted retries retire the outgoing handle, and a lost listening path clears its own solo or balance offset immediately.
+- **Lifetime & safety:** A paused app with active attenuation, mute, or pinning keeps its session while its Core Audio client remains connected (which can keep an output awake). Normal teardown frees the 65,536-frame ring while retaining a 512-byte control block per installed callback so late callbacks remain harmless; if an in-flight callback never returns on teardown, its ring is retained rather than freed underneath it.
 
 ## Recording
 
-[The recorder](../app/record.blood) offers live sources and Direct apps that have played during this process lifetime. The list is fixed when the sheet opens. Selecting Direct apps prepares their taps. Canceling the sheet releases unneeded taps. Every selected source has to be live before the user can confirm. A relaunch requires another decision.
+[`app/record.blood`](../app/record.blood) locks the confirmed source list at start, preparing taps for selected `Direct` apps while the sheet is open and releasing them on cancel.
 
-The listening output and recording send each have their own gain. App mute affects both. Recording cables use the pre-fader input peak and the send gain. Before a take, the recording meter shows the largest individual send. During a take, it shows the peak of the summed stereo samples sent to the WAV writer.
-
-The control loop and a [recording worker](../app/tape_worker.blood) take turns draining common blocks of stereo samples from rings of 65,536 frames per source. A channel with one slot transfers exclusive ownership of the take while the app draws and waits for events. The worker checks every 16 ms during a take and sleeps between takes. It can continue writing during a long title-bar drag. Only the control loop can change the selected inputs, update send levels, open or close the file and stop taps. [Archive](../packages/archive/) queues file writes asynchronously, creates new files exclusively, and switches to RF64 above the RIFF size limit. The file contains the stereo sum and can hold samples above full scale. Leave headroom when monitoring the result.
-
-All contributing sessions must have the same nominal sample rate. There is no drift compensation between independently clocked devices. A handoff can leave a short discontinuity. A dropped block, stalled source, rate change or failed write can stop the take. Artery tries to finalize the partial file. A long window drag can still delay controls, source discovery and route changes. A prolonged stall while the control loop owns the take, such as a device operation, can still overrun a ring.
+- **Ownership & I/O:** The main thread and [`app/tape_worker.blood`](../app/tape_worker.blood) trade exclusive ownership of the active `Tape` through a 1-slot channel. While the UI draws or waits on events, the worker wakes every 16 ms to drain aligned blocks from each source’s 65,536-frame ring and sleeps between takes. Only the main thread opens/closes files, changes sends, or tears down taps. [`packages/archive/`](../packages/archive/) writes asynchronously with `aio_write`, creates files exclusively, and promotes the WAV header to RF64 past 4 GB.
+- **Clocking:** Core Audio drift-corrects each tap (`drift = 1`) into its own output aggregate, but the recorder sums rings across sessions without cross-aggregate resampling. All recorded sources must therefore share a nominal sample rate, and routes playing through independently clocked devices can drift over long takes.
+- **Interruption & recovery:** Any ring overflow (`dropped`), callback fault or short output buffer (`faults`), sample-rate change, 1.3 s source progress stall, or disk write error aborts the take and finalizes the partial WAV. Route handoffs discard overlapping ring prefixes and can leave a short splice.
+- **Main-thread stalls:** `tape_worker` continues draining during long AppKit tracking loops (such as window drags), though controls, discovery, and route edits wait until control returns; a multi-second stall while the main thread itself holds the `Tape` slot can still overflow a ring.
 
 ## Drawing and interaction
 
-[Paint](../packages/paint/) draws labels, app icons, SF Symbols and shapes into Core Graphics bitmaps. The dial, [glass vials](../app/vials.blood), [faders](../app/faders.blood), [liquid cables](../packages/liquid/) and [project banner](../app/cover.blood) are procedural. Both views stop drawing when liquid, meters and faders settle. A cable change, a new peak or an input event wakes them. A silent recording only needs to redraw its timer once per second. Reading and writing audio runs independently of this drawing schedule. A hidden view does no frame rendering. Reduce motion freezes decorative animation and lowers the meter refresh rate.
+[`packages/paint/`](../packages/paint/) draws text, app icons, SF Symbols, and shapes into Core Graphics bitmaps; the dial, [glass vials](../app/vials.blood), [faders](../app/faders.blood), [liquid cables](../packages/liquid/), and [banner](../app/cover.blood) are procedural. Both views stop rendering once liquid motion, meters, and faders settle — waking only on cable changes, audio peaks, input events, or a 1 Hz recording timer tick. Hidden views render zero frames, and **Reduce motion** freezes decorative motion while lowering meter refresh rate. Audio capture and WAV writing run independently of the frame loop.
 
-The mixer anchors to the menu bar button’s screen rectangle once AppKit has placed it. The two windows have independent pin preferences. [Shortcut editing](../app/shortcuts.blood) temporarily releases Artery’s registered combinations while it listens for a key in the focused window. A registration conflict restores the last working map or disables global shortcuts. The app keeps its bindings and scene faders in [versioned settings](../packages/mixer/).
-
-Views are fixed size and custom drawn. Keyboard navigation covers the common controls, but individual controls still need accessibility elements for VoiceOver. App grouping cannot split browser tabs. An app that uses a shared audio service can appear under that service's name.
+The mixer anchors to the menu bar button’s screen rectangle once AppKit lays it out, and both windows persist independent pin flags. [Shortcut editing](../app/shortcuts.blood) temporarily unregisters Artery’s Carbon hotkeys while listening for a new chord and restores the last working map (or disables global shortcuts) on registration conflict. Views are fixed-size and custom-drawn; keyboard navigation covers common controls, but individual controls still need VoiceOver accessibility elements.
 
 ## Validation
 
-Run `make verify-offline` for the full app check. It runs lint, dev and release tests, then builds and runs the tests and the standalone app’s offscreen checks with the address, undefined behavior and thread sanitizers. It stages these executables in a temporary directory and leaves `dist/` untouched. The thread sanitizer cannot see every access made by external atomic library calls. The separate virtual output workspace has its [own checks](../experiments/virtual-output/README.md#run-it).
+Run `make verify-offline` for the complete offline regression suite (lint, debug + release tests, plus ASan, UBSan, and TSan release tests and sanitized `--smoke` runs staged in a temporary directory without touching `dist/`). Note that TSan cannot inspect memory ordering inside external `libSystem` atomic calls.
 
-To run individual checks, use the repository root with Blood on your path.
+| Target | What it does |
+| --- | --- |
+| `make check` | Type-check the Blood workspace |
+| `make test` | `blood check` + release unit/property tests |
+| `make smoke` | Build `dist/Artery.app` and run offscreen renderer + 3-worker smoke checks |
+| `make verify-offline` | Full lint, debug/release tests, and ASan/UBSan/TSan tests + `--smoke` |
+| `make build` | Build and ad-hoc sign `dist/Artery.app` |
+| `make package` | Build ZIP & compressed DMG, verify extracted `arm64` binaries + `--smoke`, sign, and write/check `dist/SHA256SUMS` |
+| `make check-catalog` | Time 32 real read-only background catalog scans without logging app or device names |
+| `make devices` | Print a read-only inventory of local audio apps and devices |
+| `make verify-source` | Launch [`tools/silence/`](../tools/silence/) (`ArteryProbe`) over a private pipe |
+| `make verify-tap` | Run [`app/diagnostic.blood`](../app/diagnostic.blood) inside the signed bundle (may prompt for audio capture permission) |
+| `make verify-sustained` | 60-second soak of `verify-tap` with offscreen animation, verifying frame counts (within 1%), zero faults/drops, and silence |
+| `make cover` / `make shots` | Render `docs/cover.png` or `.build/shots/*.png` from synthetic state |
+| `make showcase` / `make media` | Encode `dist/Artery-demo.mp4` and refresh all `docs/*.webp` visuals (requires FFmpeg) |
+| `make clean` | Remove `.build/` and packaged `dist/` artifacts |
 
-```sh
-make test
-make smoke
-blood lint
-blood test
-blood test --release --asan
-blood test --release --ubsan
-blood test --release --tsan
-```
+- **Offline test coverage:** Unit tests use synthetic buffers, fake services, and temporary files. Callback tests exercise `render` directly at 44.1, 48, and 96 kHz across 64–512 frame blocks (verifying 10 ms stereo ramps and unchanged pre-fader sends). A worker test stalls the control loop for 1.65 s and verifies every frame of the resulting stereo WAV.
+- **Local signing & packaging:** Local builds are ad-hoc signed and unnotarized. Pass `SIGN_IDENTITY="Developer ID Application: ..."` to `make package` to sign archives locally (nothing is uploaded or submitted to Apple). Re-verify anytime with `(cd dist && shasum -a 256 -c SHA256SUMS)`.
+- **Live tap diagnostics:** Quit any running copy of Artery before running `make verify-tap` or `make verify-sustained`. The diagnostic targets only its own `ArteryProbe` child process — never a caller-supplied PID or another app.
+- **Virtual output experiment:** [`experiments/virtual-output/`](../experiments/virtual-output/README.md) is an isolated Blood workspace excluded from Artery’s app, tests, and packages, with its [own test and rehearsal targets](../experiments/virtual-output/README.md#run-it).
 
-The tests use offline sample buffers, synthetic input, temporary files and fake services. The smoke check dispatches events to both real renderers, sends a synthetic inventory through the scan worker, passes an invalid request through the audio worker and hands an empty take to the recording worker. It never opens an audio session. A separate test pauses the control loop for 1.65 seconds and checks every frame of the resulting synthetic stereo WAV. Run `make check-catalog` to time 32 real, read-only background scans without printing names. Run `make devices` for a read-only inventory of local audio apps and devices.
+<details>
+<summary>Manual hardware listening checks (not covered by offline or silent diagnostics)</summary>
 
-### Packages and artwork
+- Confirm denied audio capture permission leaves normal playback intact and a fresh grant produces live meters.
+- At low hardware volume, compare left, center, and right in both `Headset` and `Lift` modes; verify a quiet app resuming from pause stays attenuated and switching routes while muted produces no burst.
+- Check latency and stereo playback across built-in, USB, and Bluetooth outputs, exercising sleep/wake, device disconnect, sample-rate changes, and stream ordering on real duplex headsets with microphones.
+- Verify a short approved recording against selected send levels (app mute silences the send; master mute and solo affect monitoring only) and check long multi-device recordings for clock drift.
 
-`make package` signs a clean bundle, unpacks its ZIP, checks both arm64 executables against the build and runs the extracted app’s offscreen smoke test. The verified copy and an Applications shortcut go into the compressed DMG. The build signs and verifies that image and checks both files against `dist/SHA256SUMS`. It never submits a build to Apple or uploads it. Run `(cd dist && shasum -a 256 -c SHA256SUMS)` to check the archives again.
-
-`make shots` produces PNGs in `.build/shots/` and `make cover` renders the banner. `make showcase` uses the real input and drawing paths with scripted gestures and synthetic levels to create `dist/Artery-demo.mp4`. `make media` regenerates the banner, screenshots, silent video, animated WebP and reduced-motion still with FFmpeg’s x264 and WebP encoders. These targets use sample apps and no personal data.
-
-### Optional live checks
-
-`make verify-source` starts [a silent helper](../tools/silence/) with a private pipe. `make verify-tap` additionally runs [the tap diagnostic](../app/diagnostic.blood) inside the signed app bundle. Quit any running copy first. The probe checks its own child's Core Audio object, never accepts a caller-supplied PID and has no fallback to other apps. It measures callback progress, ring delivery, faults, dropped frames, visibility in the output list and overlap during replacement. It reports whether an in-place update was accepted.
-
-`make verify-sustained` extends the same diagnostic for 60 seconds with the successor at zero gain. It renders an animated demo patchbay offscreen, verifies the child identity each second, checks every sample for silence and reports the count of audio frames and callbacks. It fails on any ring overflow, callback fault, unexpected input, long stall, fewer than 1,200 rendered frames or a frame count more than 1% from the nominal clock. This measures delivery across the run. Round-trip latency and the delay of individual callbacks require separate measurements.
-
-The offline callback tests feed stereo samples directly to the same Blood function at 44.1, 48 and 96 kHz with 64, 128, 256 and 512 frames per block. They check both channels throughout a 10 ms fade in each direction and confirm the raw send is unchanged.
-
-The [virtual output experiment](../experiments/virtual-output/README.md) has its own workspace and offline test host. It is excluded from this app, its test suite and both packages. Timing and the privacy indicator with an installed driver are unverified.
-
-### Remaining listening checks
-
-These require an intentional live session. The silent diagnostic cannot establish any of them.
-
-- Confirm that denied access leaves ordinary playback intact and a fresh grant yields nonzero meters.
-- At a low device volume, compare left, center and right in both modes. Check that a quiet app returning from a pause stays attenuated and that changing routes while muted produces no burst.
-- Check latency and left/right playback on built-in, USB and Bluetooth outputs. Exercise sleep, wake, device loss and a headset changing sample rates. Verify driver-specific input ordering on devices that also include a microphone.
-- Check a short, explicitly approved recording against the selected send levels. Verify that app mute silences the send and that master mute and solo only affect monitoring. Check long recordings for drift before relying on them.
+</details>
