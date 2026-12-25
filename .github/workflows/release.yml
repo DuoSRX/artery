@@ -21,7 +21,7 @@ permissions:
 jobs:
   package:
     name: Build & package macOS arm64
-    runs-on: macos-15
+    runs-on: macos-26
     steps:
       - uses: actions/checkout@v4
 
