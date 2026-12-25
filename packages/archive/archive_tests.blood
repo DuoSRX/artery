@@ -299,9 +299,8 @@ test "a disk error stops the recording, and close saves it if the disk is back" 
         let path = dir.join("back.wav")?
         let rec = open(path, 48000)
         assert write(rec, silent(0, 1000))
-        // A directory descriptor refuses every write across all macOS versions
-        // (macOS 15 XNU does not reject aio_write on an O_RDONLY regular file).
-        let good = swap_fd(rec, std.sys.Fs.open(dir.path(), .Read)?)
+        // A read-only descriptor refuses every write.
+        let good = swap_fd(rec, std.sys.Fs.open(path, .Read)?)
         assert write(rec, silent(1000, 40000))
         catch_up(rec)
         assert !write(rec, silent(41000, 10)) && !write(rec, [])
@@ -320,7 +319,7 @@ test "after a lasting disk error close is false and the file keeps what landed" 
         let rec = open(path, 48000)
         assert write(rec, silent(0, 40000))
         catch_up(rec)
-        let good = swap_fd(rec, std.sys.Fs.open(dir.path(), .Read)?)
+        let good = swap_fd(rec, std.sys.Fs.open(path, .Read)?)
         assert write(rec, silent(40000, 40000))
         catch_up(rec)
         assert !write(rec, silent(80000, 10))
