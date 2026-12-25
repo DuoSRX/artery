@@ -4,8 +4,11 @@ namespace artery
 priv struct ScanState {
     next: u64 = 0
     since: u64 = 0
+    last_tick: u64 = 0
     pending: bool = false
     obsolete: bool = false
+    stalled: bool = false
+    confirm_empty: bool = false
 }
 
 priv fn scan_worker(requests: std.sync.Channel<bool>, results: std.sync.Channel<catalog.Inventory>) needs { catalog.Survey } {
@@ -26,10 +29,13 @@ priv fn scan_interval(m: Model) -> u64 { if m.enabled { 1050 } else { 2400 } }
 priv fn poll_inventory(mut state: ScanState, mut m: Model, requests: std.sync.Channel<bool>,
         results: std.sync.Channel<catalog.Inventory>) needs { catalog.Survey } {
     if m.preview { return }
+    if state.pending && m.now > state.last_tick + 1000 { state.stalled = true }
+    state.last_tick = m.now
     // Enable and explicit Refresh need current process and device identities
     // before the engine can start a tap. A previous poll cannot replace them.
     if m.retry && m.drag == .None {
         state.obsolete = state.pending
+        state.confirm_empty = false
         apply_inventory(mut m, catalog.Survey.read())
         state.next = m.now + scan_interval(m)
     }
@@ -37,19 +43,31 @@ priv fn poll_inventory(mut state: ScanState, mut m: Model, requests: std.sync.Ch
         state.pending = false
         if !state.obsolete {
             // An AppKit tracking loop may have held the main thread for
-            // seconds. Re-read rather than applying stale process identities.
-            if m.drag != .None || m.now > state.since + 1000 { state.next = m.now }
-            else {
+            // seconds. Re-read rather than applying stale process identities,
+            // while still accepting a slow survey when the UI kept ticking.
+            if m.drag != .None || state.stalled { state.next = m.now }
+            else if items.outputs.is_empty() && !m.outputs.is_empty() && !state.confirm_empty {
+                // Core Audio can report an empty device list during a transient
+                // daemon error. Confirm on an immediate follow-up scan before
+                // tearing down active routes.
+                state.confirm_empty = true
+                ingest_apps(mut m, items.apps)
+                if m.enabled { m.rebuild = true }
+                state.next = m.now
+            } else {
+                state.confirm_empty = false
                 apply_inventory(mut m, items)
                 state.next = m.now + scan_interval(m)
             }
         }
         state.obsolete = false
+        state.stalled = false
     }
     if state.pending || m.now < state.next || m.drag != .None || (m.view_id == 0 && !m.enabled) { return }
     if requests.try_send(true) is .Ok(_) {
         state.pending = true
         state.since = m.now
+        state.stalled = false
     }
 }
 

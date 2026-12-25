@@ -131,3 +131,37 @@ test "preview and a hidden bypassed mixer stay out of the catalog" {
         assert s.pending && requests.try_recv() is .Ok(true)
     }
 }
+
+test "a transient empty output read needs confirmation and slow surveys apply when the UI kept ticking" {
+    let requests = std.sync.Channel.new<bool>(1)
+    let results = std.sync.Channel.new<catalog.Inventory>(1)
+    defer std.sync.Channel.release(move results)
+    defer std.sync.Channel.release(move requests)
+    provide { SampleSurvey } {
+        let m = Model { mix: mixer.defaults(), now: 1000, enabled: true }
+        let s = ScanState {}
+        poll_inventory(mut s, mut m, requests, results)
+        assert requests.try_recv() is .Ok(true)
+        // Simulate a 1.4 s slow survey while the main loop ticks every 200 ms.
+        for _ in 0..7 {
+            m.now += 200
+            poll_inventory(mut s, mut m, requests, results)
+            assert s.pending && requests.try_recv() is .Err(_)
+        }
+        assert results.try_send(catalog.Survey.read()) is .Ok(_)
+        poll_inventory(mut s, mut m, requests, results)
+        assert !s.pending && m.outputs.len() == 1 && m.sources.len() == 1
+        // One empty device snapshot keeps existing routes and requests immediate confirmation.
+        m.now = s.next
+        poll_inventory(mut s, mut m, requests, results)
+        assert requests.try_recv() is .Ok(true)
+        assert results.try_send(catalog.Inventory { apps: [discord_fixture(90)], outputs: [] }) is .Ok(_)
+        poll_inventory(mut s, mut m, requests, results)
+        assert m.outputs.len() == 1 && m.sources.len() == 2
+        assert s.pending && requests.try_recv() is .Ok(true)
+        // A second consecutive empty snapshot confirms removal.
+        assert results.try_send(catalog.Inventory { apps: [discord_fixture(90)], outputs: [] }) is .Ok(_)
+        poll_inventory(mut s, mut m, requests, results)
+        assert !s.pending && m.outputs.is_empty()
+    }
+}
