@@ -377,3 +377,65 @@ test "close cuts the file back to the last sample before a gap" {
         assert is_wav(file, 48000, 262144) && is_silent_from(file, 0, 32768)
     }
 }
+
+test "Control matches Darwin struct aiocb size and field offsets" {
+    provide { Native, std.Unsafe } {
+        assert std.mem.size_of<Control>() == 80
+        let buf = Native.calloc(size(80), size(1))
+        assert buf != 0
+        defer Native.free(buf)
+        let c: [Control; 1] = [Control {
+            fd: 0x11223344,
+            offset: 0x0102030405060708,
+            buf: 0x1020304050607080,
+            nbytes: 0x0011223344556677,
+            priority: 0x55667788,
+            event: SigEvent {
+                notify: 0x13579bdf,
+                signal: 0x2468ace0,
+                value: 0x1111222233334444,
+                notify_fn: 0x5555666677778888,
+                notify_attr: 0x9999aaaabbbbcccc,
+            },
+            opcode: 0x76543210,
+        }]
+        let _ = Native.put_control(buf, c, size(80))
+        assert std.ffi.MutPtr.from_raw<i32>(buf + 0).read() == 0x11223344
+        assert std.ffi.MutPtr.from_raw<i64>(buf + 8).read() == 0x0102030405060708
+        assert std.ffi.MutPtr.from_raw<u64>(buf + 16).read() == 0x1020304050607080
+        assert std.ffi.MutPtr.from_raw<u64>(buf + 24).read() == 0x0011223344556677
+        assert std.ffi.MutPtr.from_raw<i32>(buf + 32).read() == 0x55667788
+        assert std.ffi.MutPtr.from_raw<i32>(buf + 40).read() == 0x13579bdf
+        assert std.ffi.MutPtr.from_raw<i32>(buf + 44).read() == 0x2468ace0
+        assert std.ffi.MutPtr.from_raw<u64>(buf + 48).read() == 0x1111222233334444
+        assert std.ffi.MutPtr.from_raw<u64>(buf + 56).read() == 0x5555666677778888
+        assert std.ffi.MutPtr.from_raw<u64>(buf + 64).read() == 0x9999aaaabbbbcccc
+        assert std.ffi.MutPtr.from_raw<i32>(buf + 72).read() == 0x76543210
+    }
+}
+
+test "a failed periodic header refresh does not advance header_covers and retries once writable" {
+    provide { std.sys.Host, Native } {
+        let dir = std.r#test.TempDir.with_prefix("archive-hdr")?
+        defer std.r#test.TempDir.close(move dir)?
+        let path = dir.join("hdr.wav")?
+        let rec = open(path, 48000)
+        assert write(rec, silent(0, 40000))
+        // Let the first block land, then swap to a read-only fd before header refresh finishes.
+        let .Some(r) = std.hot.try_box_take<Recording>(rec) else { assert false; return }
+        settle(mut r)
+        r.header_covers = 0
+        std.hot.box_put<Recording>(rec, move r)
+        let good = swap_fd(rec, std.sys.Fs.open(path, .Read)?)
+        let .Some(r2) = std.hot.try_box_take<Recording>(rec) else { assert false; return }
+        refresh_header(mut r2)
+        settle(mut r2)
+        assert r2.header_covers == 0
+        std.hot.box_put<Recording>(rec, move r2)
+        std.sys.Fs.close(swap_fd(rec, move good))?
+        catch_up(rec)
+        let file = std.sys.Fs.read(path)?
+        assert is_wav(file, 48000, 262144)
+        assert close(rec)
+    }
+}

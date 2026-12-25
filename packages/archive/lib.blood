@@ -28,6 +28,17 @@ priv const HEADER_BYTES: u64 = 94
 priv const MAX_IN_FLIGHT: u64 = 4
 priv const U32_MAX: u32 = 4294967295
 
+/// Darwin's `struct sigevent`.
+@repr(C)
+@derive(Copy)
+priv struct SigEvent {
+    notify: i32 = 0
+    signal: i32 = 0
+    value: u64 = 0
+    notify_fn: u64 = 0
+    notify_attr: u64 = 0
+}
+
 /// Darwin's `struct aiocb`. A zero `notify` is `SIGEV_NONE`: completion is polled.
 @repr(C)
 priv struct Control {
@@ -36,11 +47,7 @@ priv struct Control {
     buf: u64
     nbytes: u64
     priority: i32 = 0
-    notify: i32 = 0
-    signal: i32 = 0
-    notify_value: u64 = 0
-    notify_fn: u64 = 0
-    notify_attr: u64 = 0
+    event: SigEvent = SigEvent {}
     opcode: i32 = 0
 }
 
@@ -54,7 +61,7 @@ pub shareable extern service Native {
     priv fn calloc(count: std.ffi.CSize, size: std.ffi.CSize) -> u64 = "calloc";
     priv fn put_samples(to: u64, @ptr from: [f32], bytes: std.ffi.CSize) -> u64 = "memcpy";
     priv fn put_bytes(to: u64, @ptr from: [u8], bytes: std.ffi.CSize) -> u64 = "memcpy";
-    priv fn put_control(to: u64, from: Control, bytes: std.ffi.CSize) -> u64 = "memcpy";
+    priv fn put_control(to: u64, @ptr from: [Control], bytes: std.ffi.CSize) -> u64 = "memcpy";
     priv fn free(at: u64) = "free";
 }
 
@@ -83,6 +90,7 @@ priv linear struct Recording {
     failed: bool = false
     header_flying: bool = false
     header_covers: u64 = 0
+    header_pending: u64 = 0
     in_flight_max: u64 = MAX_IN_FLIGHT
 }
 
@@ -175,7 +183,7 @@ priv fn earliest(slots: [Slot], phase: Phase) -> Option<u64> {
 /// Asks the kernel to write `count` bytes at file `offset`, tracked by control block `i`.
 priv fn start(r: Recording, i: u64, from: u64, count: u64, offset: u64) needs { Native } fails { std.os.Errno } {
     let cb = control_at(r.memory, i)
-    let c = Control { fd: r.fd.borrow().raw_fd(), offset: offset.to_i64(), buf: from, nbytes: count }
+    let c: [Control; 1] = [Control { fd: r.fd.borrow().raw_fd(), offset: offset.to_i64(), buf: from, nbytes: count }]
     let _ = Native.put_control(cb, c, size(std.mem.size_of<Control>()))
     let _ = Native.aio_write(cb)?
 }
@@ -203,7 +211,7 @@ priv fn refresh_header(mut r: Recording) needs { Native } {
     let at = header_at(r.memory)
     let _ = Native.put_bytes(at, header(r.rate, covers), size(HEADER_BYTES))
     r.header_flying = try { start(r, SLOTS, at, HEADER_BYTES, 0)?; true } catch { std.os.Errno { .. } => false }
-    if r.header_flying { r.header_covers = covers }
+    if r.header_flying { r.header_pending = covers }
 }
 
 /// Collects finished writes. A block that failed goes back to queued, so `close` can retry it.
@@ -223,8 +231,10 @@ priv fn reap(mut r: Recording) needs { Native } {
     }
     if r.header_flying {
         let cb = control_at(r.memory, SLOTS)
-        if Native.aio_error(cb) != std.os.EINPROGRESS {
-            let _ = Native.aio_return(cb)
+        let code = Native.aio_error(cb)
+        if code != std.os.EINPROGRESS {
+            let n = Native.aio_return(cb).to_i64()
+            if code == 0 && n == HEADER_BYTES.to_i64() { r.header_covers = r.header_pending }
             r.header_flying = false
         }
     }
@@ -290,25 +300,34 @@ priv fn drain(mut r: Recording) -> bool needs { Native } {
     true
 }
 
+/// Writes all 94 header bytes at the start of `fd`.
+priv fn write_header(fd: std.os.Fd, rate: u32, data_bytes: u64) -> bool needs { System } {
+    let bytes = header(rate, data_bytes)
+    let done: u64 = 0
+    while done < bytes.len() {
+        let n = try { std.sys.Fs.write_at(fd, done, bytes.view_of()[done..])? } catch { std.sys.IoError { .. } => return false }
+        if n == 0 { return false }
+        done += n
+    }
+    true
+}
+
 /// Writes everything accepted or, failing that, cuts the file back to the frames that landed.
 priv fn finish(mut r: Recording) -> bool needs { System } {
     settle(mut r)
     let whole = drain(mut r)
     let covers = landed(r.slots, r.accepted) / FRAME_BYTES * FRAME_BYTES
-    try {
-        if !whole { std.sys.Fs.truncate(r.fd, HEADER_BYTES + covers)? }
-        let _ = std.sys.Fs.write_at(r.fd, 0, header(r.rate, covers))?
-        std.sys.Fs.sync(r.fd, .Ordered)?
-        whole
-    } catch {
-        std.sys.IoError { .. } => false
+    if !whole {
+        let _ = try { std.sys.Fs.truncate(r.fd, HEADER_BYTES + covers)?; true } catch { std.sys.IoError { .. } => false }
     }
+    if !write_header(r.fd, r.rate, covers) { return false }
+    let synced = try { std.sys.Fs.sync(r.fd, .Ordered)?; true } catch { std.sys.IoError { .. } => false }
+    whole && synced
 }
 
 /// Takes over a new, empty file. On `.None` the file is closed again.
 priv fn begin(move fd: std.os.Fd, rate: u32) -> Option<Recording> needs { System } {
-    let ready = try { let _ = std.sys.Fs.write_at(fd, 0, header(rate, 0))?; true }
-        catch { std.sys.IoError { .. } => false }
+    let ready = write_header(fd, rate, 0)
     // The system backs these pages as they are first used, so a queue that keeps up stays small.
     let memory = if ready { Native.calloc(size(header_at(0) + HEADER_BYTES), size(1)) } else { 0 }
     if memory == 0 {
