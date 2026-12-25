@@ -1,0 +1,162 @@
+namespace liquid
+
+// One cable in logical points. (ax, ay) is the source port on the left and
+// (bx, by) the destination port on the right. Cables that share a source port
+// fuse into a single branching vessel.
+@derive(Copy)
+pub struct Cable {
+    pub ax: f32
+    pub ay: f32
+    pub bx: f32
+    pub by: f32
+    // Volume, 0 to 1. Zero disconnects the cable.
+    pub amount: f32
+    // Audio peak after the fader, 0 to 1. Raw peaks are fine.
+    pub level: f32
+    // Stable identity. Animation follows it from frame to frame.
+    pub seed: u32
+    // Brighter, and drawn above the other vessels.
+    pub selected: bool
+}
+
+// Scratch buffers, the light table and the state that carries motion between
+// frames. Keep one per view and pass it to every `render`.
+pub struct Renderer {
+    priv light: Vec<u32>
+    priv strands: Vec<Strand> = []
+    priv specks: Vec<Speck> = []
+    priv vessels: Vec<Vessel> = []
+    priv beads: Vec<Bead> = []
+    priv field: Vec<f32> = []
+    priv cover: Vec<f32> = []
+    priv field_marks: Vec<u32> = []
+    priv cover_marks: Vec<u32> = []
+    priv tiles: Vec<u32> = []
+    priv waves: Vec<f32> = []
+    priv glow: Vec<f32> = []
+    priv blur: Vec<f32> = []
+    priv stamp: u32 = 0
+    priv clock: f32 = 0.0
+    priv started: bool = false
+    priv dice: u32 = 0x9e3779b9
+}
+
+pub fn create() -> Renderer {
+    Renderer { light: light_table() }
+}
+
+// Draws the cables and their glow over `pixels`, a row-major 0xAARRGGBB image
+// of `width` by `height` physical pixels at `scale` pixels per point. Drawn
+// pixels become opaque. Everything else keeps its value.
+//
+// `seconds` drives all motion. When it stops, jumps ahead by half a second or
+// runs backwards, everything settles at once, so a frozen clock gives a still.
+pub fn render(mut renderer: Renderer, mut pixels: [u32], width: u32, height: u32, scale: f32, cables: [Cable], seconds: f32) {
+    if !std.f32.is_finite(seconds) || !std.f32.is_finite(scale) || scale < 0.25 || scale > 8.0 { return }
+    if width == 0 || height == 0 || width > 32768 || height > 32768 { return }
+    if pixels.len() < width.to_u64() * height.to_u64() { return }
+    advance(mut renderer, cables, seconds)
+    let .Some(frame) = frame_for(renderer, width, height, scale, seconds + 1.86) else { return }
+    reserve(mut renderer, frame)
+    lay_beads(mut renderer, frame)
+    // Every vessel lights the board before any of them is painted on it.
+    paint_glow(mut renderer, frame, mut pixels)
+    let first = renderer.stamp + 1
+    for i in 0..renderer.vessels.len() {
+        let vessel = renderer.vessels[i]
+        renderer.stamp += 1
+        inflate(mut renderer, frame, vessel)
+        shade(mut renderer, frame, vessel, first, mut pixels)
+    }
+}
+
+// The part of the image that cables can reach. Field cells map one to one to
+// pixels, with a guard border so that every pixel has neighbors.
+struct Frame {
+    t: f32
+    scale: f32
+    // Vessel width for this span between the port columns.
+    unit: f32
+    // Rows of ports, in points. Droplets stay near them.
+    low: f32
+    high: f32
+    // Pixel at field cell (0, 0). Up to GUARD outside the image.
+    left: i32
+    top: i32
+    cols: u64
+    rows: u64
+    // One past the last cell inside the image.
+    right: u64
+    bottom: u64
+    width: u64
+}
+
+const GUARD: i32 = 4
+const TILE: u64 = 16
+const REACH_X: f32 = 60.0
+const REACH_Y: f32 = 96.0
+
+fn frame_for(r: Renderer, width: u32, height: u32, scale: f32, t: f32) -> Option<Frame> {
+    if r.strands.len() == 0 && r.specks.len() == 0 { return .None }
+    let x0: f32 = 1.0e9
+    let x1: f32 = -1.0e9
+    let y0: f32 = 1.0e9
+    let y1: f32 = -1.0e9
+    let span: f32 = 0.0
+    for s in r.strands {
+        let c = s.cable
+        x0 = std.f32.min(x0, std.f32.min(c.ax, c.bx))
+        x1 = std.f32.max(x1, std.f32.max(c.ax, c.bx))
+        y0 = std.f32.min(y0, std.f32.min(c.ay, c.by))
+        y1 = std.f32.max(y1, std.f32.max(c.ay, c.by))
+        span = std.f32.max(span, std.f32.abs(c.bx - c.ax))
+    }
+    for s in r.specks {
+        x0 = std.f32.min(x0, s.x)
+        x1 = std.f32.max(x1, s.x)
+        y0 = std.f32.min(y0, s.ay)
+        y1 = std.f32.max(y1, s.ay)
+    }
+    let w = width.to_f32()
+    let h = height.to_f32()
+    let left = std.f32.clamp(std.f32.floor((x0 - REACH_X) * scale), 0.0, w).to_i32()
+    let right = std.f32.clamp(std.f32.ceil((x1 + REACH_X) * scale), 0.0, w).to_i32()
+    let top = std.f32.clamp(std.f32.floor((y0 - REACH_Y) * scale), 0.0, h).to_i32()
+    let bottom = std.f32.clamp(std.f32.ceil((y1 + REACH_Y) * scale), 0.0, h).to_i32()
+    if right <= left || bottom <= top { return .None }
+    let fluid = if span > 0.0 { std.f32.clamp(std.f32.pow(span / 345.0, 0.56), 0.48, 1.1) } else { 1.0 }
+    // Beads write four cells at a time, so leave slack on the right.
+    let cols = (right - left + 2 * GUARD + 8).to_u64()
+    let rows = (bottom - top + 2 * GUARD).to_u64()
+    .Some(Frame {
+        t, scale,
+        unit: 1.08 * fluid,
+        low: y0,
+        high: y1,
+        left: left - GUARD,
+        top: top - GUARD,
+        cols: (cols + TILE - 1) / TILE * TILE,
+        rows: (rows + TILE - 1) / TILE * TILE,
+        right: (right - left + GUARD).to_u64(),
+        bottom: (bottom - top + GUARD).to_u64(),
+        width: width.to_u64(),
+    })
+}
+
+// Buffers only grow. Stale cells are harmless: a tile is cleared the first
+// time a vessel touches it.
+fn reserve(mut r: Renderer, f: Frame) {
+    let cells = f.cols * f.rows
+    if r.field.len() < cells {
+        r.field = std.Vec.filled(cells, EMPTY)
+        r.cover = std.Vec.filled(cells, 0.0f32)
+    }
+    let tiles = cells / (TILE * TILE)
+    if r.field_marks.len() < tiles || r.stamp > 4000000000 {
+        r.field_marks = std.Vec.filled(tiles, 0u32)
+        r.cover_marks = std.Vec.filled(tiles, 0u32)
+        r.tiles = Vec.with_capacity<u32>(tiles)
+        r.stamp = 0
+    }
+    if r.waves.len() < f.cols * WAVES { r.waves = std.Vec.filled(f.cols * WAVES, 0.0f32) }
+}

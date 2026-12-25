@@ -1,0 +1,18 @@
+/// Native CoreGraphics and CoreText drawing into a bitmap. macOS on Apple silicon only.
+Package {
+    name: "paint"
+    version: "0.1.0"
+    caps: []
+    ffi: Ffi {
+        macos: Link {
+            frameworks: ["AppKit", "CoreFoundation", "CoreGraphics", "CoreText", "ImageIO"]
+            libs: ["objc"]
+        }
+        symbols: [
+            "CF*", "CG*", "CT*",
+            "calloc", "dlsym", "free", "memcmp", "memcpy",
+            "objc_autoreleasePoolPop", "objc_autoreleasePoolPush", "objc_getClass", "objc_msgSend",
+            "sel_registerName",
+        ]
+    }
+}

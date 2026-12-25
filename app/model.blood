@@ -26,6 +26,7 @@ priv struct Source {
     online: bool = true
     playing: bool = true
     participated: bool = false
+    played_at: u64 = 0
 }
 
 priv struct Output {
@@ -37,11 +38,12 @@ priv struct Output {
 }
 
 @derive(Copy, Eq)
-priv enum Menu { None, Scenes, Output, Channel, Chat, Options, Access, Record, Send, Details }
+priv enum Menu { None, Scenes, Output, Channel, Chat, Options, Access, Record, Send, Details, Reset, Keys }
 
 @derive(Copy, Eq)
 priv enum Drag { None, Master, Fader, Dial, Cable, Inspector, Send }
 
+@derive(Copy)
 priv struct Popup {
     kind: Menu = .None
     x: f32 = 0.0
@@ -79,6 +81,7 @@ priv struct Model {
     rec_start: u64 = 0
     record_peak: f32 = 0.0
     request_record: bool = false
+    reveal_recordings: bool = false
     dirty: bool = true
     changed: bool = false
     rebuild: bool = false

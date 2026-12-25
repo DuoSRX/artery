@@ -1,0 +1,256 @@
+namespace liquid
+
+const DARK: u32 = 0xff100a0b
+
+fn blank(w: u32, h: u32) -> Vec<u32> { std.Vec.filled(w.to_u64() * h.to_u64(), DARK) }
+
+fn wire(row: u32, into: u32) -> Cable {
+    Cable {
+        ax: 20.0, ay: 40.0 + 60.0 * row.to_f32(), bx: 280.0, by: 40.0 + 60.0 * into.to_f32(),
+        amount: 0.7, level: 0.5, seed: row * 5 + into, selected: row == 0,
+    }
+}
+
+fn wires() -> Vec<Cable> { [wire(0, 0), wire(0, 2), wire(1, 0), wire(2, 1)] }
+
+// A fresh renderer's picture, which has no past to leak from.
+fn still(cables: [Cable], seconds: f32) -> Vec<u32> {
+    let r = create()
+    let px = blank(600, 400)
+    render(mut r, mut px, 600, 400, 2.0, cables, seconds)
+    px
+}
+
+fn same(a: [u32], b: [u32]) -> bool {
+    if a.len() != b.len() { return false }
+    for i in 0..a.len() { if a[i] != b[i] { return false } }
+    true
+}
+
+fn red(p: u32) -> u32 { (p >> 16) & 255 }
+
+// Pixels that belong to a vessel. Glow alone stays far below this.
+fn lit(px: [u32]) -> u64 {
+    let n: u64 = 0
+    for p in px { if red(p) > 120 { n += 1 } }
+    n
+}
+
+test "cables are drawn over the background and leave the rest alone" {
+    let px = still(wires(), 1.0)
+    assert lit(px) > 8000
+    // Far from every cable the board is untouched.
+    assert px[399 * 600 + 599] == DARK && px[399 * 600] == DARK
+    for p in px { if p >> 24 != 255 { assert false } }
+}
+
+test "vessels are red with bright reflections" {
+    let reds: u64 = 0
+    let highlights: u64 = 0
+    for p in still(wires(), 1.0) {
+        let g = (p >> 8) & 255
+        let b = p & 255
+        if red(p) > 120 && g < 60 && b < 60 { reds += 1 }
+        if red(p) > 200 && g > 150 && b > 120 { highlights += 1 }
+        if g > red(p) + 8 { assert false }
+    }
+    assert reds > 5000 && highlights > 150
+}
+
+test "nothing of an earlier frame leaks into the next" {
+    let r = create()
+    let px = blank(600, 400)
+    // Fill the scratch buffers with other shapes, sizes and scales. Going back
+    // in time settles the renderer, so only stale scratch could differ.
+    for k in 0u32..12 {
+        let other = wires()
+        for i in 0..other.len() {
+            other[i].by = other[i].by + k.to_f32() * 7.3
+            other[i].level = 1.0
+        }
+        render(mut r, mut px, 600, 400, if k % 3 == 0 { 1.5 } else { 2.0 }, other, 40.0 - k.to_f32())
+        let again = blank(600, 400)
+        render(mut r, mut again, 600, 400, 2.0, wires(), 3.0)
+        assert same(again, still(wires(), 3.0))
+    }
+}
+
+test "a frozen clock settles to a still" {
+    let r = create()
+    let first = blank(600, 400)
+    render(mut r, mut first, 600, 400, 2.0, wires(), 2.0)
+    let second = blank(600, 400)
+    render(mut r, mut second, 600, 400, 2.0, wires(), 2.0)
+    assert same(first, second)
+    // A new cable shows up whole, and a removed one is gone.
+    let one: Vec<Cable> = [wire(2, 1)]
+    let third = blank(600, 400)
+    render(mut r, mut third, 600, 400, 2.0, one, 2.0)
+    assert same(third, still(one, 2.0))
+}
+
+test "motion and sound change the picture" {
+    let quiet = wires()
+    for i in 0..quiet.len() { quiet[i].level = 0.0 }
+    assert !same(still(wires(), 1.0), still(wires(), 1.1))
+    assert lit(still(wires(), 1.0)) > lit(still(quiet, 1.0))
+    let low = wires()
+    for i in 0..low.len() { low[i].amount = 0.1 }
+    assert lit(still(low, 1.0)) < lit(still(wires(), 1.0))
+}
+
+test "silent routes stay visible and muted ones vanish" {
+    let c = wire(1, 1)
+    c.level = 0.0
+    c.amount = 0.01
+    let thin: Vec<Cable> = [c]
+    assert lit(still(thin, 1.0)) > 300
+    c.amount = 0.0
+    c.level = 1.0
+    let muted: Vec<Cable> = [c]
+    assert same(still(muted, 1.0), blank(600, 400))
+}
+
+test "a cable grows in when it connects and recoils when it leaves" {
+    let r = create()
+    let none: Vec<Cable> = []
+    let one: Vec<Cable> = [wire(1, 1)]
+    let sizes: Vec<u64> = []
+    for k in 0u32..80 {
+        let px = blank(600, 400)
+        render(mut r, mut px, 600, 400, 2.0, if k >= 1 && k < 30 { one } else { none }, 5.0 + k.to_f32() / 60.0)
+        sizes.push(lit(px))
+    }
+    assert sizes[0] == 0
+    assert sizes[2] > 0 && sizes[2] < sizes[25] / 2
+    assert sizes[42] < sizes[25] / 2 && sizes[42] > sizes[50]
+    // The last droplets fade within three quarters of a second.
+    assert sizes[50] > 0 && sizes[79] == 0
+    assert r.strands.len() == 0 && r.specks.len() == 0
+}
+
+test "peaks rise fast, fall slowly and never overshoot" {
+    let r = create()
+    let c = wire(0, 0)
+    c.level = 0.0
+    let quiet: Vec<Cable> = [c]
+    c.level = 1.0
+    let loud: Vec<Cable> = [c]
+    advance(mut r, quiet, 0.0)
+    for k in 1u32..=3 { advance(mut r, loud, k.to_f32() / 60.0) }
+    assert r.strands[0].level > 0.85 && r.strands[0].level <= 1.0
+    for k in 4u32..=6 { advance(mut r, quiet, k.to_f32() / 60.0) }
+    assert r.strands[0].level > 0.6 && r.strands[0].level < 0.9
+}
+
+test "selected vessels are painted last" {
+    let r = create()
+    let list = wires()
+    advance(mut r, list, 0.0)
+    let .Some(f) = frame_for(r, 600, 400, 2.0, 0.0) else { assert false; return }
+    lay_beads(mut r, f)
+    assert r.vessels.len() == 3
+    assert r.vessels[0].ay == 100.0 && r.vessels[1].ay == 160.0
+    assert r.vessels[2].selected && r.vessels[2].ay == 40.0
+}
+
+// The plain form of the smooth maximum in `melt`.
+fn melt_plain(old: f32, d: f32, r: f32, scale: f32) -> f32 {
+    let blend = std.f32.max(1.1, r * 0.61 * scale)
+    let v = std.f32.max(0.0, blend - std.f32.abs(d - old))
+    std.f32.max(d, old) + v * v * 0.25 / blend
+}
+
+test "beads melt like the scalar smooth maximum" {
+    let r = create()
+    let one: Vec<Cable> = [wire(1, 1)]
+    advance(mut r, one, 0.0)
+    let .Some(f) = frame_for(r, 600, 400, 2.0, 0.0) else { assert false; return }
+    reserve(mut r, f)
+    r.stamp = 1
+    let beads: Vec<Bead> = [
+        Bead { x: 200.3, y: 150.7, r: 11.4, heat: 1.0 },
+        Bead { x: 206.9, y: 153.1, r: 9.2, heat: 1.0 },
+        Bead { x: 231.5, y: 149.0, r: 3.1, heat: 1.0 },
+    ]
+    for b in beads { inflate_bead(mut r, f, b) }
+    let checked: u64 = 0
+    let wrong: u64 = 0
+    for y in 130u64..175 { for x in 180u64..245 {
+        let want = EMPTY
+        let inside = false
+        for b in beads {
+            let dx = x.to_f32() - b.x
+            let dy = y.to_f32() - b.y
+            want = melt_plain(want, b.r * b.r - dx * dx - dy * dy, b.r, f.scale)
+            if dx * dx + dy * dy < b.r * b.r { inside = true }
+        }
+        // Beads stop a little past their edge, so compare inside.
+        if inside {
+            checked += 1
+            if std.f32.abs(r.field[y * f.cols + x] - want) > 0.01 { wrong += 1 }
+        }
+    } }
+    assert checked > 400 && wrong == 0
+}
+
+test "odd inputs draw nothing or something, never trap" {
+    let r = create()
+    let nan = std.f32.NAN
+    let base = wire(1, 1)
+    let list: Vec<Cable> = [
+        Cable { ax: nan, ..base }, Cable { by: std.f32.INFINITY, ..base }, Cable { ax: 1.0e20, ..base },
+        Cable { amount: nan, ..base }, Cable { level: nan, seed: 7, ..base }, Cable { amount: 9.0, level: -4.0, seed: 4294967295, ..base },
+        Cable { bx: base.ax, by: base.ay, seed: 9, ..base }, Cable { ax: 280.0, bx: 20.0, seed: 10, ..base },
+        Cable { ax: 20.0, bx: 20.0, by: 160.0, seed: 11, ..base }, Cable { ax: -900.0, bx: -500.0, seed: 12, ..base }, base, base,
+    ]
+    let px = blank(600, 400)
+    render(mut r, mut px, 600, 400, 2.0, list, 1.0)
+    assert lit(px) > 1000
+    let kept = px.clone()
+    render(mut r, mut px, 601, 400, 2.0, list, 1.1)
+    render(mut r, mut px, 0, 400, 2.0, list, 1.1)
+    render(mut r, mut px, 600, 400, nan, list, 1.1)
+    render(mut r, mut px, 600, 400, 0.0, list, 1.1)
+    render(mut r, mut px, 600, 400, 2.0, list, nan)
+    assert same(px, kept)
+    for t in [1.0e4f32, 1.0e7, 1.0e12, -1.0e12, -5.0] { render(mut r, mut px, 600, 400, 2.0, list, t) }
+}
+
+test "any size, scale and place stays inside the image" (seed: u64) {
+    let r = create()
+    r.dice = (seed * 7919 + 17).to_u32()
+    let now: f32 = 0.0
+    let wrong: u64 = 0
+    for _ in 0u32..60 {
+        let w = 1 + (roll(mut r) * 300.0).to_u32()
+        let h = 1 + (roll(mut r) * 200.0).to_u32()
+        let scale = 0.25 + roll(mut r) * roll(mut r) * 7.0
+        let list: Vec<Cable> = []
+        for k in 0u32..(roll(mut r) * 11.0).to_u32() {
+            list.push(Cable {
+                ax: roll(mut r) * 260.0 - 60.0, ay: roll(mut r) * 260.0 - 60.0,
+                bx: roll(mut r) * 260.0 - 60.0, by: roll(mut r) * 260.0 - 60.0,
+                amount: roll(mut r) * 1.2 - 0.1, level: roll(mut r), seed: k, selected: roll(mut r) > 0.7,
+            })
+        }
+        now += roll(mut r) * 0.6 - 0.05
+        let area = w.to_u64() * h.to_u64()
+        let px: Vec<u32> = std.Vec.filled(area + 64, 0xff000000u32)
+        render(mut r, mut px, w, h, scale, list, now)
+        for i in 0..px.len() {
+            if px[i] >> 24 != 255 || (i >= area && px[i] != 0xff000000) { wrong += 1 }
+        }
+    }
+    assert wrong == 0
+}
+
+test "steady frames allocate nothing" {
+    let r = create()
+    let px = blank(600, 400)
+    let list = wires()
+    for k in 0u32..60 { render(mut r, mut px, 600, 400, 2.0, list, k.to_f32() / 60.0) }
+    let before = std.perf.heap_allocs()
+    for k in 60u32..120 { render(mut r, mut px, 600, 400, 2.0, list, k.to_f32() / 60.0) }
+    assert std.perf.heap_allocs() == before
+}

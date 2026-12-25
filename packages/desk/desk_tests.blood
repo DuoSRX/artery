@@ -1,0 +1,83 @@
+/// Everything here runs without a desktop session: no app, window or event loop is started.
+namespace desk
+
+test "moves merge, scrolls add up and clicks keep their order" {
+    provide { Native } {
+        let host = host_alloc()
+        defer Native.free(host)
+        push(host, Event { kind: HOVER, x: 1.0 })
+        push(host, Event { kind: HOVER, x: 2.0 })
+        push(host, Event { kind: DOWN, x: 2.0 })
+        push(host, Event { kind: DOWN, x: 3.0 })
+        push(host, Event { kind: SCROLL, delta: 3.0 })
+        push(host, Event { kind: SCROLL, delta: -1.0, y: 9.0 })
+        assert pop(host).x == 2.0
+        assert pop(host).x == 2.0
+        assert pop(host).x == 3.0
+        let scroll = pop(host)
+        assert scroll.delta == 2.0 && scroll.y == 9.0
+        assert pop(host).kind == NONE
+        assert !queued(host)
+    }
+}
+
+test "a full queue drops its oldest event" {
+    provide { Native } {
+        let host = host_alloc()
+        defer Native.free(host)
+        for i in 0..RING + 3 { push(host, Event { kind: KEY, key: i.to_u32() }) }
+        assert pop(host).key == 3
+        for _ in 1..RING { let _ = pop(host) }
+        assert pop(host).kind == NONE
+        push(host, Event { kind: TERMINATE })
+        assert pop(host).kind == TERMINATE
+    }
+}
+
+test "changing views drops input but not requests" {
+    provide { Native } {
+        let host = host_alloc()
+        defer Native.free(host)
+        for kind in [DOWN, TERMINATE, HOVER, KEY, BALANCE_RESET] { push(host, Event { kind }) }
+        drop_input(host)
+        assert pop(host).kind == TERMINATE
+        assert pop(host).kind == BALANCE_RESET
+        assert pop(host).kind == NONE
+    }
+}
+
+test "the panel hangs under its icon and stays on the screen" {
+    let screen = Rect { x: 0.0, y: 0.0, w: 1728.0, h: 1084.0 }
+    let size = Size { w: 360.0, h: 420.0 }
+    let under = place(Rect { x: 1197.0, y: 1084.0, w: 38.0, h: 33.0 }, screen, size)
+    assert under.x == 1036.0 && under.y == 660.0 && under.w == 360.0 && under.h == 420.0
+    // At either end of the menu bar.
+    assert place(Rect { x: 1700.0, y: 1084.0, w: 28.0, h: 33.0 }, screen, size).x == 1360.0
+    assert place(Rect { x: 0.0, y: 1084.0, w: 28.0, h: 33.0 }, screen, size).x == 8.0
+    // No usable icon frame, and a second screen to the left.
+    assert place(Rect { x: 0.0, y: -40.0, w: 0.0, h: 0.0 }, screen, size).y == 660.0
+    let left = Rect { x: -1440.0, y: 100.0, w: 1440.0, h: 875.0 }
+    assert place(Rect { x: -200.0, y: 975.0, w: 38.0, h: 25.0 }, left, size).x == -368.0
+    // Wider than the screen: keep its left edge visible.
+    assert place(Rect { x: 0.0, y: 1084.0, w: 28.0, h: 33.0 }, screen, Size { w: 2000.0, h: 420.0 }).x == 8.0
+}
+
+test "the icon is a black mask with a pulse cut through the drop" {
+    let px = icon_pixels()
+    assert px.len() == ICON * ICON
+    for p in px { assert p & 0xffffff == 0 }
+    assert px[0] == 0
+    assert px[10 * ICON + 18] == 0xff000000
+    assert px[30 * ICON + 18] == 0xff000000
+    assert px[23 * ICON + 9] >> 24 < 32
+}
+
+test "calls without a host do nothing" {
+    provide { Native } {
+        let pixels: [u32; 1] = [0]
+        show(0, 1, 100, 100)
+        present(0, pixels, 1, 1)
+        assert poll(0, 1000).kind == NONE
+        close(0)
+    }
+}

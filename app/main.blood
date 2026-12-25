@@ -1,12 +1,19 @@
 namespace artery
 
 pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Clock, std.sys.Process, std.sys.Env } {
-    provide { catalog.Native, transport.Live } {
+    provide { catalog.Native, transport.Live, archive.System, desk.Native, paint.Native, std.tasks.PoolTasks } {
         let args = std.os.args()
-        if args.contains("--verify-source") || args.contains("--verify-tap") { return if verify_source(args.contains("--verify-tap")) { 0 } else { 1 } }
-        let m = Model { mix: mixer.defaults() }
-        refresh_catalog(mut m)
-        describe(m)
-        0
+        if args.len() == 2 && args[0] == "--icon" { return if export_icon(args[1]) { 0 } else { 1 } }
+        if args.len() == 3 && args[0] == "--render" { return if snapshot(args[1], args[2]) { 0 } else { 1 } }
+        if args.contains("--verify-source") || args.contains("--verify-tap") {
+            return if verify_source(args.contains("--verify-tap")) { 0 } else { 1 }
+        }
+        if args.contains("--devices") {
+            let m = Model { mix: mixer.defaults() }
+            refresh_catalog(mut m)
+            describe(m)
+            return 0
+        }
+        run_desktop(args.contains("--demo"))
     }
 }

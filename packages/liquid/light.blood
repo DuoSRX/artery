@@ -1,0 +1,168 @@
+namespace liquid
+
+// The light table is a small environment map: what a wet red surface reflects
+// for each slope, indexed by the two sideways parts of its normal.
+const LIGHT_SIDE: u64 = 256
+const LIGHT_SIDE_F: f32 = 256.0
+const LIGHT_SHIFT: u32 = 8
+
+fn lobe(d: f32, width: f32) -> f32 {
+    let x = d / width
+    std.f32.exp(0.0 - x * x)
+}
+
+fn light_table() -> Vec<u32> {
+    let table = Vec.with_capacity<u32>(LIGHT_SIDE * LIGHT_SIDE)
+    let middle = LIGHT_SIDE_F * 0.5
+    for y in 0..LIGHT_SIDE {
+        for x in 0..LIGHT_SIDE {
+            table.push(light_at((x.to_f32() + 0.5 - middle) / middle, (y.to_f32() + 0.5 - middle) / middle))
+        }
+    }
+    table
+}
+
+fn light_at(nx: f32, ny: f32) -> u32 {
+    let nz = std.f32.sqrt(std.f32.max(0.0, 1.0 - nx * nx - ny * ny))
+    // The mirror direction, seen from straight above.
+    let ax = 2.0 * nx * nz
+    let ay = 2.0 * ny * nz
+    let az = 2.0 * nz * nz - 1.0
+    // A long softbox above, its falloff, a strip light on the left and a key.
+    let top = ny + nx * 0.29 + 0.54 + 0.064 * std.f32.sin(6.0 * nx - 0.4)
+    let softbox = lobe(top, 0.049) * unit(1.36 - std.f32.abs(nx - 0.04) * 1.8) * 0.89
+    let flare = lobe(top + 0.045, 0.11) * lobe(nx + 0.15, 0.66)
+    let side = lobe(ax + 0.89 + 0.12 * ay, 0.044) * lobe(ay + 0.21, 0.34) * unit(az + 1.15)
+    let key = lobe(ny + 0.425, 0.155) * lobe(nx + 0.44, 0.096)
+    let glint = lobe(nz - 0.27, 0.052) * unit(0.4 + ny * 0.85 - nx * 0.4)
+    let bottom = lobe(ny - 0.82 + nx * 0.16, 0.075) * lobe(nx, 0.58)
+    let hot = unit(softbox + 0.34 * flare + 0.76 * side + key + 0.58 * glint + 0.32 * bottom)
+    // Light that enters, scatters and comes back out red.
+    let rim = 1.0 - nz
+    let rim4 = rim * rim * rim * rim
+    let thin = lobe(nz - 0.52, 0.19)
+    let hemi = unit(0.5 + 0.53 * ny - 0.19 * nx)
+    let pool = unit(0.22 + hemi * 0.33 + 0.39 * thin + 0.16 * rim + 0.2 * flare + 0.11 * ax - 0.21 * az + 0.18 * bottom)
+    let red = unit(0.16 + 0.88 * pool + 0.24 * hot + 0.095 * ny + 0.2 * thin)
+    let r = 255.0 * unit(red + 0.46 * hot + 0.23 * glint)
+    let g = 4.0 + 11.0 * red * red + 208.0 * hot + 32.0 * rim4 + 29.0 * bottom
+    let b = 10.0 + 10.0 * thin + 180.0 * hot + 25.0 * rim4 + 10.0 * bottom
+    (byte(r) << 16) | (byte(g) << 8) | byte(b)
+}
+
+fn byte(x: f32) -> u32 { (std.f32.clamp(x, 0.0, 255.0) + 0.5).to_u32() }
+
+// Glow is gathered on a coarse grid, blurred, then stretched over the board.
+@derive(Copy)
+struct Grid { cell: u64, cols: u64, rows: u64 }
+
+fn grid_for(f: Frame) -> Grid {
+    // A multiple of the vector width, close to five points.
+    let cell = std.num.max(1, std.f32.round(f.scale * 1.25).to_u64()) * 4
+    Grid { cell, cols: f.cols / cell + 3, rows: f.rows / cell + 3 }
+}
+
+fn paint_glow(mut r: Renderer, f: Frame, mut pixels: [u32]) {
+    let g = grid_for(f)
+    let count = g.cols * g.rows
+    if r.glow.len() < count {
+        r.glow = std.Vec.filled(count, 0.0f32)
+        r.blur = std.Vec.filled(count, 0.0f32)
+    }
+    for i in 0..count { r.glow[i] = 0.0 }
+    let cell = g.cell.to_f32()
+    let share = 0.0092 / f.scale
+    let last_x = (g.cols - 2).to_f32()
+    let last_y = (g.rows - 2).to_f32()
+    for b in r.beads {
+        let x = b.x / cell
+        let y = b.y / cell
+        if x < 0.0 || y < 0.0 || x >= last_x || y >= last_y { continue }
+        let cx = std.f32.floor(x)
+        let cy = std.f32.floor(y)
+        let fx = x - cx
+        let fy = y - cy
+        let w = b.heat * b.r * share
+        let at = cy.to_u64() * g.cols + cx.to_u64()
+        r.glow[at] += w * (1.0 - fx) * (1.0 - fy)
+        r.glow[at + 1] += w * fx * (1.0 - fy)
+        r.glow[at + g.cols] += w * (1.0 - fx) * fy
+        r.glow[at + g.cols + 1] += w * fx * fy
+    }
+    for _ in 0..3 {
+        soften(r.glow, mut r.blur, g, 1)
+        soften(r.blur, mut r.glow, g, g.cols)
+    }
+    stretch(r.glow, f, g, mut pixels)
+}
+
+// Five taps along one axis, `step` cells apart. The border stays dark.
+fn soften(from: [f32], mut to: [f32], g: Grid, step: u64) {
+    let count = g.cols * g.rows
+    let skip = 2 * step
+    for i in 0..skip { to[i] = 0.0 }
+    for i in count - skip..count { to[i] = 0.0 }
+    for i in skip..count - skip {
+        to[i] = from[i] * 0.375 + (from[i - step] + from[i + step]) * 0.25 + (from[i - skip] + from[i + skip]) * 0.0625
+    }
+}
+
+fn stretch(glow: [f32], f: Frame, g: Grid, mut pixels: [u32]) {
+    let guard = GUARD.to_u64()
+    let cell = g.cell.to_f32()
+    let ramp = std.simd.f32x4.from_array([0.0, 1.0, 2.0, 3.0])
+    let one = splat(1.0)
+    let zero = splat(0.0)
+    for row in guard..f.bottom {
+        let y = row / g.cell
+        let fy = (row % g.cell).to_f32() / cell
+        let upper = y * g.cols
+        let image = (row.to_i64() + f.top.to_i64()).to_u64() * f.width + (f.left + GUARD).to_u64()
+        let grain = grain_for(row)
+        let x = guard
+        while x < f.right {
+            let c = x / g.cell
+            let end = std.num.min((c + 1) * g.cell, f.right)
+            let v0 = glow[upper + c] * (1.0 - fy) + glow[upper + g.cols + c] * fy
+            let v1 = glow[upper + c + 1] * (1.0 - fy) + glow[upper + g.cols + c + 1] * fy
+            if v0 < 0.0006 && v1 < 0.0006 {
+                x = end
+                continue
+            }
+            let slope = (v1 - v0) / cell
+            let v = splat(v0 + slope * (x - c * g.cell).to_f32()) + splat(slope) * ramp
+            let step = splat(slope * 4.0)
+            while x < end {
+                let at = image + x - guard
+                let whole = x + 4 <= f.right
+                let was = if whole { std.simd.u32x4.load_slice(pixels, at) } else { load_part(pixels, at, f.right - x) }
+                // Shoulder off: crossings glow warmer, never flat.
+                let glare = one - one / (one + std.simd.f32x4.max(v, zero))
+                let red = channel(was, 16)
+                let green = channel(was, 8)
+                let blue = channel(was, 0)
+                let now = pack(
+                    red + (splat(255.0) - red) * glare,
+                    green + (splat(255.0) - green) * glare * splat(0.055),
+                    blue + (splat(255.0) - blue) * glare * splat(0.05),
+                    grain,
+                )
+                if whole {
+                    std.simd.u32x4.store_slice(now, mut pixels, at)
+                } else {
+                    store_part(now, mut pixels, at, f.right - x)
+                }
+                v = v + step
+                x += 4
+            }
+        }
+    }
+}
+
+// Ordered dither. The glow spans a dozen dark shades that would band.
+fn grain_for(row: u64) -> simd<f32, 4> {
+    if row % 4 == 0 { return std.simd.f32x4.from_array([0.03125, 0.53125, 0.15625, 0.65625]) }
+    if row % 4 == 1 { return std.simd.f32x4.from_array([0.78125, 0.28125, 0.90625, 0.40625]) }
+    if row % 4 == 2 { return std.simd.f32x4.from_array([0.21875, 0.71875, 0.09375, 0.59375]) }
+    std.simd.f32x4.from_array([0.96875, 0.46875, 0.84375, 0.34375])
+}

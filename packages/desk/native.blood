@@ -1,0 +1,203 @@
+/// Raw macOS bindings and the host's shared state.
+namespace desk
+
+@derive(Copy) @repr(C) priv struct Point { x: f64, y: f64 }
+@derive(Copy) @repr(C) priv struct Size { w: f64, h: f64 }
+@derive(Copy) @repr(C) priv struct Rect { x: f64, y: f64, w: f64, h: f64 }
+
+/// Every system call `desk` makes. The program root provides it; only this namespace can call it.
+///
+/// `objc_msgSend` has no signature of its own, so each shape a message takes gets an op here.
+pub extern service Native {
+    priv fn on_main() -> i32 = "pthread_main_np"
+    priv fn alloc(count: u64, width: u64) -> u64 = "calloc"
+    priv fn free(at: u64) = "free"
+    priv fn load(@ptr mut out: [u64], source: u64, bytes: u64) -> u64 = "memcpy"
+    priv fn store(at: u64, @ptr source: [u64], bytes: u64) -> u64 = "memcpy"
+    priv fn load_event(@ptr mut out: [Event], source: u64, bytes: u64) -> u64 = "memcpy"
+    priv fn store_event(at: u64, @ptr source: [Event], bytes: u64) -> u64 = "memcpy"
+
+    priv fn pool_push() -> u64 = "objc_autoreleasePoolPush"
+    priv fn pool_pop(pool: u64) = "objc_autoreleasePoolPop"
+    priv fn retain(obj: u64) -> u64 = "objc_retain"
+    priv fn release(obj: u64) = "objc_release"
+    priv fn class_named(name: std.ffi.CStr) -> u64 = "objc_getClass"
+    priv fn selector(name: std.ffi.CStr) -> u64 = "sel_registerName"
+    priv fn class_new(parent: u64, name: std.ffi.CStr, extra: u64) -> u64 = "objc_allocateClassPair"
+    priv fn class_ready(cls: u64) = "objc_registerClassPair"
+    priv fn class_ivar(cls: u64, name: std.ffi.CStr, bytes: u64, log2_align: u8, types: std.ffi.CStr) -> bool = "class_addIvar"
+    priv fn class_method(cls: u64, sel: u64, imp: u64, types: std.ffi.CStr) -> bool = "class_addMethod"
+    priv fn ivar_get(obj: u64, name: std.ffi.CStr, @ptr mut out: [u64]) -> u64 = "object_getInstanceVariable"
+    priv fn ivar_set(obj: u64, name: std.ffi.CStr, value: u64) -> u64 = "object_setInstanceVariable"
+
+    priv fn msg(obj: u64, sel: u64) -> u64 = "objc_msgSend"
+    priv fn msg1(obj: u64, sel: u64, a: u64) -> u64 = "objc_msgSend"
+    priv fn msg2(obj: u64, sel: u64, a: u64, b: u64) -> u64 = "objc_msgSend"
+    priv fn msg3(obj: u64, sel: u64, a: u64, b: u64, c: u64) -> u64 = "objc_msgSend"
+    priv fn ask(obj: u64, sel: u64) -> bool = "objc_msgSend"
+    priv fn flag(obj: u64, sel: u64, on: bool) = "objc_msgSend"
+    priv fn code(obj: u64, sel: u64) -> u16 = "objc_msgSend"
+    priv fn num(obj: u64, sel: u64) -> f64 = "objc_msgSend"
+    priv fn from_num(obj: u64, sel: u64, v: f64) -> u64 = "objc_msgSend"
+    priv fn from_text(obj: u64, sel: u64, s: std.ffi.CStr) -> u64 = "objc_msgSend"
+    priv fn point(obj: u64, sel: u64) -> Point = "objc_msgSend"
+    priv fn point_from(obj: u64, sel: u64, move p: Point, view_ref: u64) -> Point = "objc_msgSend"
+    priv fn rect(obj: u64, sel: u64) -> Rect = "objc_msgSend"
+    priv fn rect_from(obj: u64, sel: u64, move r: Rect) -> Rect = "objc_msgSend"
+    priv fn with_rect(obj: u64, sel: u64, move r: Rect) -> u64 = "objc_msgSend"
+    priv fn set_frame(obj: u64, sel: u64, move r: Rect, display: bool) = "objc_msgSend"
+    priv fn init_window(obj: u64, sel: u64, move r: Rect, style: u64, backing: u64, later: bool) -> u64 = "objc_msgSend"
+    priv fn init_area(obj: u64, sel: u64, move r: Rect, options: u64, owner: u64, info: u64) -> u64 = "objc_msgSend"
+    priv fn init_image(obj: u64, sel: u64, image: u64, move s: Size) -> u64 = "objc_msgSend"
+    priv fn color(obj: u64, sel: u64, r: f64, g: f64, b: f64, a: f64) -> u64 = "objc_msgSend"
+    priv fn next_event(app: u64, sel: u64, mask: u64, until: u64, mode: u64, dequeue: bool) -> u64 = "objc_msgSend"
+    priv fn make_event(cls: u64, sel: u64, kind: u64, move at: Point, mods: u64, time: f64, window: i64, context: u64, subtype: i16, a: i64, b: i64) -> u64 = "objc_msgSend"
+    priv fn post_event(app: u64, sel: u64, event: u64, first: bool) = "objc_msgSend"
+    priv fn on_apple_event(manager: u64, sel: u64, target: u64, action: u64, class: u32, id: u32) = "objc_msgSend"
+    priv fn off_apple_event(manager: u64, sel: u64, class: u32, id: u32) = "objc_msgSend"
+
+    priv fn session() -> u64 = "CGSessionCopyCurrentDictionary"
+    priv fn cf_release(obj: u64) = "CFRelease"
+    priv fn data(allocator: u64, @ptr bytes: [u32], count: i64) -> u64 = "CFDataCreate"
+    priv fn provider(data: u64) -> u64 = "CGDataProviderCreateWithCFData"
+    priv fn image(w: u64, h: u64, depth: u64, bits: u64, stride: u64, space: u64, info: u32, provider: u64, decode: u64, smooth: bool, intent: u32) -> u64 = "CGImageCreate"
+
+    priv fn key_target() -> u64 = "GetApplicationEventTarget"
+    // `EventHotKeyID` is two u32s, which arm64 passes packed in one register.
+    priv fn key_add(code: u32, mods: u32, id: u64, target: u64, options: u32, @ptr mut out: [u64]) -> i32 = "RegisterEventHotKey"
+    priv fn key_remove(key: u64) -> i32 = "UnregisterEventHotKey"
+    priv fn handler_add(target: u64, handler: u64, count: u64, @ptr spec: [u32], user: u64, @ptr mut out: [u64]) -> i32 = "InstallEventHandler"
+    priv fn handler_remove(handler: u64) -> i32 = "RemoveEventHandler"
+    priv fn key_id(event: u64, name: u32, kind: u32, @ptr actual: Option<[u32]>, size: u64, @ptr used: Option<[u64]>, @ptr mut out: [u32]) -> i32 = "GetEventParameter"
+
+    @c_symbol("_NSConcreteGlobalBlock") priv fn block_class() -> std.ffi.Ptr<u8>
+    @c_symbol("artery_desk_yes") priv fn imp_yes() -> std.ffi.CFn<fn(u64, u64) -> bool>
+    @c_symbol("artery_desk_input") priv fn imp_input() -> std.ffi.CFn<fn(u64, u64, u64) -> ()>
+    @c_symbol("artery_desk_status") priv fn imp_status() -> std.ffi.CFn<fn(u64, u64, u64) -> ()>
+    @c_symbol("artery_desk_close_key") priv fn imp_close_key() -> std.ffi.CFn<fn(u64, u64, u64) -> ()>
+    @c_symbol("artery_desk_should_close") priv fn imp_should_close() -> std.ffi.CFn<fn(u64, u64, u64) -> bool>
+    @c_symbol("artery_desk_resign") priv fn imp_resign() -> std.ffi.CFn<fn(u64, u64, u64) -> ()>
+    @c_symbol("artery_desk_terminate") priv fn imp_terminate() -> std.ffi.CFn<fn(u64, u64, u64) -> u64>
+    @c_symbol("artery_desk_quit") priv fn imp_quit() -> std.ffi.CFn<fn(u64, u64, u64, u64) -> ()>
+    @c_symbol("artery_desk_reopen") priv fn imp_reopen() -> std.ffi.CFn<fn(u64, u64, u64, bool) -> bool>
+    @c_symbol("artery_desk_outside") priv fn imp_outside() -> std.ffi.CFn<fn(u64, u64) -> ()>
+    @c_symbol("artery_desk_hotkey") priv fn imp_hotkey() -> std.ffi.CFn<fn(u64, u64, u64) -> i32>
+}
+
+// The host is one calloc'd block: SLOTS words, then a ring of RING events. AppKit calls back into
+// Blood in the middle of our own calls, so state is read and written a word at a time, never as a
+// struct copy that a callback could make stale.
+priv const APP: u64 = 0
+priv const PANEL: u64 = 1
+priv const PANEL_VIEW: u64 = 2
+priv const BOARD: u64 = 3
+priv const BOARD_VIEW: u64 = 4
+priv const ITEM: u64 = 5
+priv const BUTTON: u64 = 6
+priv const MODE: u64 = 7 // NSDefaultRunLoopMode
+priv const SPACE: u64 = 8 // sRGB NSColorSpace
+priv const SHOWN: u64 = 9 // the view on screen: 0, 1 or 2
+priv const PENDING: u64 = 10 // shown, but not ordered in until it has pixels
+priv const WIDTH: u64 = 11
+priv const HEIGHT: u64 = 12
+priv const CENTERED: u64 = 13
+priv const TINT: u64 = 14
+priv const RESHADOW: u64 = 15
+priv const MONITOR: u64 = 16
+priv const HANDLER: u64 = 17
+priv const KEYS: u64 = 18 // three hot key refs
+priv const HEAD: u64 = 21
+priv const TAIL: u64 = 22
+priv const BLOCK: u64 = 24 // an Objective-C block literal and its descriptor, 7 words
+priv const SLOTS: u64 = 32
+
+priv const RING: u64 = 64
+priv const EVENT_BYTES: u64 = 24
+
+priv fn get(host: u64, slot: u64) -> u64 needs { Native } {
+    let out: [u64; 1] = [0]
+    let _ = Native.load(mut out, host + slot * 8, 8)
+    out[0]
+}
+
+priv fn set(host: u64, slot: u64, value: u64) needs { Native } {
+    let source: [u64; 1] = [value]
+    let _ = Native.store(host + slot * 8, source, 8)
+}
+
+priv fn host_alloc() -> u64 needs { Native } { Native.alloc(SLOTS * 8 + RING * EVENT_BYTES, 1) }
+
+// Event queue ---------------------------------------------------------------------------------
+
+priv fn ring_at(host: u64, index: u64) -> u64 { host + SLOTS * 8 + (index % RING) * EVENT_BYTES }
+
+priv fn ring_get(host: u64, index: u64) -> Event needs { Native } {
+    let out: [Event; 1] = [Event {}]
+    let _ = Native.load_event(mut out, ring_at(host, index), EVENT_BYTES)
+    out[0]
+}
+
+priv fn ring_set(host: u64, index: u64, e: Event) needs { Native } {
+    let source: [Event; 1] = [e]
+    let _ = Native.store_event(ring_at(host, index), source, EVENT_BYTES)
+}
+
+/// Queues `e`. Consecutive hovers and drags keep only the newest, and scrolls add up, so a slow
+/// frame never leaves the caller behind the pointer.
+priv fn push(host: u64, e: Event) needs { Native } {
+    let tail = get(host, TAIL)
+    let head = get(host, HEAD)
+    if tail > head {
+        let last = ring_get(host, tail - 1)
+        if last.kind == e.kind && (e.kind == DRAG || e.kind == HOVER || e.kind == SCROLL) {
+            let delta = if e.kind == SCROLL { last.delta + e.delta } else { e.delta }
+            ring_set(host, tail - 1, Event { delta, ..e })
+            return
+        }
+    }
+    if tail - head == RING { set(host, HEAD, head + 1) }
+    ring_set(host, tail, e)
+    set(host, TAIL, tail + 1)
+}
+
+priv fn queued(host: u64) -> bool needs { Native } { get(host, TAIL) > get(host, HEAD) }
+
+priv fn pop(host: u64) -> Event needs { Native } {
+    while queued(host) {
+        let head = get(host, HEAD)
+        set(host, HEAD, head + 1)
+        let e = ring_get(host, head)
+        if e.kind != NONE { return e }
+    }
+    Event {}
+}
+
+/// Blanks queued pointer and key events, whose coordinates belong to the view being replaced.
+priv fn drop_input(host: u64) needs { Native } {
+    for i in get(host, HEAD)..get(host, TAIL) {
+        let kind = ring_get(host, i).kind
+        if kind >= DOWN && kind <= KEY { ring_set(host, i, Event {}) }
+    }
+}
+
+// Objective-C shorthand -----------------------------------------------------------------------
+
+priv fn cls(name: std.ffi.CStr) -> u64 needs { Native } { Native.class_named(name) }
+priv fn sel(name: std.ffi.CStr) -> u64 needs { Native } { Native.selector(name) }
+priv fn call(obj: u64, name: std.ffi.CStr) -> u64 needs { Native } { Native.msg(obj, sel(name)) }
+priv fn call1(obj: u64, name: std.ffi.CStr, a: u64) -> u64 needs { Native } { Native.msg1(obj, sel(name), a) }
+priv fn tell(obj: u64, name: std.ffi.CStr) needs { Native } { let _ = Native.msg(obj, sel(name)) }
+priv fn tell1(obj: u64, name: std.ffi.CStr, a: u64) needs { Native } { let _ = Native.msg1(obj, sel(name), a) }
+priv fn flag(obj: u64, name: std.ffi.CStr, on: bool) needs { Native } { Native.flag(obj, sel(name), on) }
+priv fn text(s: std.ffi.CStr) -> u64 needs { Native } { Native.from_text(cls(c"NSString"), sel(c"stringWithUTF8String:"), s) }
+
+/// Adds sRGB `pixels` to a CGImage the caller releases. `info` is a `CGBitmapInfo`.
+priv fn picture(host: u64, pixels: [u32], w: u64, h: u64, info: u32) -> u64 needs { Native } {
+    let data = Native.data(0, pixels, (w * h * 4).to_i64())
+    if data == 0 { return 0 }
+    defer Native.cf_release(data)
+    let provider = Native.provider(data)
+    if provider == 0 { return 0 }
+    defer Native.cf_release(provider)
+    Native.image(w, h, 8, 32, w * 4, call(get(host, SPACE), c"CGColorSpace"), info, provider, 0, false, 0)
+}

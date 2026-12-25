@@ -1,0 +1,145 @@
+namespace paint
+
+priv const MAX_IMAGE: f64 = 1024.0
+
+// Pixels along the side of a square image, or 0 if it cannot be drawn.
+priv fn image_side(k: Canvas, x: f32, y: f32, size: f32) -> u64 {
+    if k.ctx == 0 || !finite(x, y, size, 0.0) || size <= 0.0 { return 0u64 }
+    std.f64.clamp(std.f64.round(size.to_f64() * k.scale), 1.0, MAX_IMAGE).to_u64()
+}
+
+// Draws an image upright with its corner on a whole pixel, one image pixel per canvas pixel.
+priv fn place(k: Canvas, image: u64, x: f32, y: f32, size: f32, side: u64) needs { Native } {
+    let shown = if size.to_f64() * k.scale > MAX_IMAGE { size.to_f64() } else { side.to_f64() / k.scale }
+    let left = std.f64.round(x.to_f64() * k.scale) / k.scale
+    let upper = std.f64.round(y.to_f64() * k.scale) / k.scale
+    Native.save(k.ctx)
+    Native.translate(k.ctx, left, upper + shown)
+    Native.scale(k.ctx, 1.0, -1.0)
+    Native.draw_image(k.ctx, 0.0, 0.0, shown, shown, image)
+    Native.restore(k.ctx)
+}
+
+// Draws an NSImage into a bitmap context, in that context's own coordinates.
+priv fn draw_native(ctx: u64, image: u64, x: f64, y: f64, w: f64, h: f64) needs { Native } {
+    let class = Native.class(c"NSGraphicsContext")
+    let target = Native.send_flag(class, Native.sel(c"graphicsContextWithCGContext:flipped:"), ctx, false)
+    if target == 0 { return }
+    let _ = Native.send(class, Native.sel(c"saveGraphicsState"))
+    let _ = Native.send_id(class, Native.sel(c"setCurrentContext:"), target)
+    let _ = Native.send_id(target, Native.sel(c"setImageInterpolation:"), 3)
+    Native.send_rect(image, Native.sel(c"drawInRect:"), x, y, w, h)
+    let _ = Native.send(class, Native.sel(c"restoreGraphicsState"))
+}
+
+priv const RECHECK: u64 = 1000000000 // one second
+
+/// The icon of a running application, with its top-left corner at `x`, `y`. Returns false
+/// if macOS lists no application with this process ID, as with most helper processes.
+/// After an application quits, its cached icon can still draw for up to a second.
+pub fn app_icon(c: u64, pid: i32, x: f32, y: f32, size: f32) -> bool needs { Native } {
+    let k = open(c)
+    let side = image_side(k, x, y, size)
+    if side == 0 || pid <= 0 { return false }
+    let none: [u8; 0] = []
+    let kind = ICON | side
+    let detail = pid.to_u64()
+    let now = std.perf.now_ns()
+    let cached = find(c, k, kind, detail, none)
+    if cached is .Some(s) {
+        // Looking up the process costs about 50 microseconds, too much for every frame.
+        if now - s.checked < RECHECK {
+            place(k, s.object, x, y, size, side)
+            return true
+        }
+    }
+    let pool = Native.pool()
+    defer Native.drain(pool)
+    let app = Native.send_pid(Native.class(c"NSRunningApplication"), Native.sel(c"runningApplicationWithProcessIdentifier:"), pid)
+    if app == 0 { return false }
+    if cached is .Some(s) {
+        // macOS reuses process IDs, so check that this is still the same application.
+        if s.extra == app || Native.send_test(app, Native.sel(c"isEqual:"), s.extra) {
+            place(k, s.object, x, y, size, side)
+            keep(c, k, none, Slot { object: Native.retain(s.object), extra: Native.retain(s.extra), checked: now, ..s })
+            return true
+        }
+    }
+    let icon = Native.send(app, Native.sel(c"icon"))
+    if icon == 0 { return false }
+    let ctx = Native.bitmap(0, side, side, 8, 0, k.space, BGRA)
+    if ctx == 0 { return false }
+    defer Native.release(ctx)
+    draw_native(ctx, icon, 0.0, 0.0, side.to_f64(), side.to_f64())
+    let image = Native.bitmap_image(ctx)
+    if image == 0 { return false }
+    place(k, image, x, y, size, side)
+    keep(c, k, none, Slot { kind, detail, object: image, extra: Native.retain(app), checked: now })
+    true
+}
+
+// An SF Symbol as an image mask, so that drawing it uses the current fill color.
+priv fn make_symbol(k: Canvas, name: str, side: u64) -> u64 needs { Native } {
+    let label = text_object(name)
+    if label == 0 { return 0u64 }
+    defer Native.release(label)
+    let plain = Native.send_ids(Native.class(c"NSImage"), Native.sel(c"imageWithSystemSymbolName:accessibilityDescription:"), label, 0)
+    if plain == 0 { return 0u64 }
+    let box = side.to_f64()
+    // At 80% of the box most symbols fit at one stroke weight. Wide ones shrink to fit.
+    let look = Native.send_reals(Native.class(c"NSImageSymbolConfiguration"), Native.sel(c"configurationWithPointSize:weight:"), box * 0.8, 0.23)
+    let styled = Native.send_id(plain, Native.sel(c"imageWithSymbolConfiguration:"), look)
+    let image = if styled == 0 { plain } else { styled }
+    let natural = Native.send_size(image, Native.sel(c"size"))
+    if !(natural.w > 0.0) || !(natural.h > 0.0) { return 0u64 }
+    let fit = std.f64.min(1.0, std.f64.min(box / natural.w, box / natural.h))
+    let w = natural.w * fit
+    let h = natural.h * fit
+    let color = Native.bitmap(0, side, side, 8, 0, k.space, BGRA)
+    if color == 0 { return 0u64 }
+    defer Native.release(color)
+    draw_native(color, image, (box - w) / 2.0, (box - h) / 2.0, w, h)
+    let drawn = Native.bitmap_image(color)
+    if drawn == 0 { return 0u64 }
+    defer Native.release(drawn)
+    // Keep only the coverage: one alpha byte per pixel.
+    let bytes = Native.alloc(side * side, 1)
+    if bytes == 0 { return 0u64 }
+    defer Native.free(bytes)
+    let alpha = Native.bitmap(bytes, side, side, 8, side, 0, 7)
+    if alpha == 0 { return 0u64 }
+    Native.draw_image(alpha, 0.0, 0.0, box, box, drawn)
+    Native.release(alpha)
+    let data = Native.data(0, bytes, (side * side).to_i64())
+    if data == 0 { return 0u64 }
+    defer Native.release(data)
+    let source = Native.provider(data)
+    if source == 0 { return 0u64 }
+    defer Native.release(source)
+    let decode: [f64; 2] = [1.0, 0.0] // a mask paints where samples are 0, so invert
+    Native.mask(side, side, 8, 8, side, source, decode, true)
+}
+
+/// An SF Symbol in one color, centered in the square whose top-left corner is `x`, `y`.
+/// Returns false if this version of macOS has no symbol called `name`.
+pub fn symbol(c: u64, x: f32, y: f32, size: f32, name: str, color: u32) -> bool needs { Native } {
+    let k = open(c)
+    let side = image_side(k, x, y, size)
+    if side == 0 || name.is_empty() { return false }
+    let pool = Native.pool()
+    defer Native.drain(pool)
+    let bytes: [u8] = name
+    let kind = SYMBOL | side
+    let rgba = channels(color)
+    if find(c, k, kind, 0, bytes) is .Some(s) {
+        Native.fill_color(k.ctx, rgba)
+        place(k, s.object, x, y, size, side)
+        return true
+    }
+    let mask = make_symbol(k, name, side)
+    if mask == 0 { return false }
+    Native.fill_color(k.ctx, rgba)
+    place(k, mask, x, y, size, side)
+    keep(c, k, bytes, Slot { kind, object: mask })
+    true
+}

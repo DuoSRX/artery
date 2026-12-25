@@ -44,13 +44,13 @@ priv fn add_sources(mut m: Model, apps: [catalog.App], playing: bool) {
                 m.dirty = true
                 m.rebuild = true
             }
-            if a.playing { m.sources[i].participated = true }
+            if a.playing { m.sources[i].participated = true; m.sources[i].played_at = m.now }
             m.sources[i].last_seen = m.now
             m.sources[i].online = true
         } else {
             m.sources.push(Source {
                 id: a.id.clone(), name: a.name.clone(), pid: a.pid, objects: a.processes.clone(),
-                playing: a.playing, participated: a.playing, last_seen: m.now
+                playing: a.playing, participated: a.playing, played_at: m.now, last_seen: m.now
             })
             m.rebuild = true
             m.dirty = true

@@ -1,0 +1,52 @@
+/// The menu bar mark: a drop of blood with a heartbeat cut through it.
+namespace desk
+
+priv const ICON: u64 = 36 // pixels, for an 18 point image
+
+/// Distance from (x, y) to the segment a-b, squared.
+priv fn segment_gap(x: f64, y: f64, a: Point, b: Point) -> f64 {
+    let dx = b.x - a.x
+    let dy = b.y - a.y
+    let t = std.num.clamp(((x - a.x) * dx + (y - a.y) * dy) / (dx * dx + dy * dy), 0.0, 1.0)
+    let ex = x - (a.x + t * dx)
+    let ey = y - (a.y + t * dy)
+    ex * ex + ey * ey
+}
+
+priv fn in_drop(x: f64, y: f64) -> bool {
+    // A circle, and the cone of its two tangents from the tip.
+    let cx = x - 18.0
+    let cy = y - 22.5
+    if cx * cx + cy * cy <= 121.0 { return true }
+    let down = y - 2.0
+    let side = if cx < 0.0 { -cx } else { cx }
+    down >= 0.0 && down <= 14.598 && side <= down * 0.6359
+}
+
+priv fn in_pulse(x: f64, y: f64) -> bool {
+    let line: [Point; 6] = [
+        Point { x: 4.0, y: 23.0 }, Point { x: 12.6, y: 23.0 }, Point { x: 15.8, y: 16.6 },
+        Point { x: 19.8, y: 28.6 }, Point { x: 22.6, y: 23.0 }, Point { x: 32.0, y: 23.0 },
+    ]
+    for i in 0..5 {
+        if segment_gap(x, y, line[i], line[i + 1]) <= 1.44 { return true }
+    }
+    false
+}
+
+/// Premultiplied black with 8x8 supersampled coverage, which AppKit tints as a template image.
+priv fn icon_pixels() -> Vec<u32> {
+    let out = Vec.with_capacity<u32>(ICON * ICON)
+    for y in 0..ICON {
+        for x in 0..ICON {
+            let hits: u64 = 0
+            for sample in 0..64u64 {
+                let sx = x.to_f64() + ((sample % 8).to_f64() + 0.5) / 8.0
+                let sy = y.to_f64() + ((sample / 8).to_f64() + 0.5) / 8.0
+                if in_drop(sx, sy) && !in_pulse(sx, sy) { hits = hits + 1 }
+            }
+            out.push((hits * 255 / 64).to_u32() << 24)
+        }
+    }
+    out
+}

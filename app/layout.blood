@@ -66,8 +66,9 @@ priv fn option_count(m: Model, kind: Menu) -> u64 {
         .Channel => m.outputs.len() + 2,
         .Chat => m.sources.len() + (if index_of(m.sources, "com.hnc.Discord").is_some() { 0 } else { 1 }),
         .Details => 5,
-        .Options => 6,
-        .Access | .Record | .Send | .None => 0,
+        .Options => 8,
+        .Keys => 4,
+        .Reset | .Access | .Record | .Send | .None => 0,
     }
 }
 
@@ -79,7 +80,7 @@ priv fn popup(mut m: Model, kind: Menu, left: f32, top: f32) {
     let x = std.f32.clamp(left, 10.0, width(m).to_f32() - w - 10.0)
     let y = std.f32.clamp(top, 10.0, height(m).to_f32() - h - 10.0)
     m.menu = Popup { kind, x, y, width: w, height: h }
-    if kind == .Access || kind == .Record || kind == .Send {
+    if kind == .Reset || kind == .Access || kind == .Record || kind == .Send {
         m.menu.width = 346.0
         m.menu.height = 224.0
         m.menu.x = (width(m).to_f32() - 346.0) * 0.5

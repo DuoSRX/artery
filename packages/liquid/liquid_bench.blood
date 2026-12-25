@@ -1,0 +1,40 @@
+namespace liquid
+
+// Eight cables from four sources across 310 by 292 points at 2x: the busiest
+// scene in the approved design.
+fn bench_board(seconds: f32) -> Vec<Cable> {
+    let from: Vec<u32> = [0, 0, 0, 1, 1, 2, 4, 4]
+    let into: Vec<u32> = [0, 3, 4, 0, 3, 0, 3, 4]
+    let cables: Vec<Cable> = []
+    for k in 0..from.len() {
+        cables.push(Cable {
+            ax: 20.0, ay: 54.0 + 73.0 * from[k].to_f32(),
+            bx: 330.0, by: 54.0 + 73.0 * into[k].to_f32(),
+            amount: 0.7,
+            level: 0.45 + 0.25 * std.f32.sin(seconds * 7.0 + from[k].to_f32()),
+            seed: from[k] * 5 + into[k],
+            selected: from[k] == 0,
+        })
+    }
+    cables
+}
+
+// One 60 Hz frame at 700 by 800 pixels.
+pub fn bench_frame(mut b: std.perf.Bencher) -> u64 {
+    let renderer = create()
+    let pixels: Vec<u32> = std.Vec.filled(700 * 800, 0xff100a0bu32)
+    let seconds: f32 = 0.0
+    let sum: u64 = 0
+    while b.step() {
+        seconds = if seconds > 600.0 { 0.0 } else { seconds + 1.0 / 60.0 }
+        render(mut renderer, mut pixels, 700, 800, 2.0, bench_board(seconds), seconds)
+        sum = sum.wrapping_add(pixels[300 * 700 + 350].to_u64())
+    }
+    sum
+}
+
+pub fn bench_create(mut b: std.perf.Bencher) -> u64 {
+    let sum: u64 = 0
+    while b.step() { sum = sum.wrapping_add(create().light[30000].to_u64()) }
+    sum
+}

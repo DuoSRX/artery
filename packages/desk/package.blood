@@ -1,0 +1,22 @@
+/// `desk`: Artery's macOS host. A status item, one menu panel and one window, in Blood over AppKit.
+/// A program root provides `desk.Native`, so its `Dep` on this package needs `allow_ffi: true`.
+Package {
+    name: "desk"
+    version: "0.1.0"
+    ffi: Ffi {
+        macos: Link { frameworks: ["AppKit", "QuartzCore", "CoreGraphics", "CoreFoundation", "Carbon"] }
+        symbols: [
+            "objc_getClass", "objc_msgSend", "objc_release", "objc_retain",
+            "objc_autoreleasePoolPush", "objc_autoreleasePoolPop",
+            "objc_allocateClassPair", "objc_registerClassPair",
+            "class_addIvar", "class_addMethod", "sel_registerName",
+            "object_getInstanceVariable", "object_setInstanceVariable",
+            "_NSConcreteGlobalBlock", "calloc", "free", "memcpy", "pthread_main_np",
+            "CFDataCreate", "CFRelease", "CGDataProviderCreateWithCFData", "CGImageCreate",
+            "CGSessionCopyCurrentDictionary",
+            "GetApplicationEventTarget", "GetEventParameter", "InstallEventHandler",
+            "RegisterEventHotKey", "RemoveEventHandler", "UnregisterEventHotKey",
+            "artery_desk_*",
+        ]
+    }
+}

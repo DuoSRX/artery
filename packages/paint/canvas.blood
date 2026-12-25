@@ -1,0 +1,150 @@
+namespace paint
+
+// A canvas handle is the address of this record in zeroed C memory. Handle 0, and any
+// record without the tag, makes every call a no-op.
+//
+// Use a canvas from one thread at a time. `app_icon` and `symbol` go through AppKit on a
+// cache miss, so call those on the main thread.
+@repr(C)
+@derive(Copy)
+priv struct Canvas {
+    tag: u64 = 0
+    ctx: u64 = 0
+    pixels: u64 = 0
+    width: u64 = 0
+    height: u64 = 0
+    scale: f64 = 0.0
+    space: u64 = 0
+    slots: u64 = 0
+    clock: u64 = 0
+    font_key: u64 = 0
+    tint_key: u64 = 0
+    yes: u64 = 0
+    key_calls: u64 = 0
+    value_calls: u64 = 0
+}
+
+priv const TAG: u64 = 0x5041494e54303031
+priv const MAX_SIDE: f64 = 16384.0
+priv const BGRA: u32 = 8194 // premultiplied first, 32-bit little endian
+
+priv fn open(c: u64) -> Canvas needs { Native } {
+    let out: [Canvas; 1] = [Canvas {}]
+    if c != 0 { let _ = Native.load_canvas(mut out, c, std.mem.size_of<Canvas>()) }
+    if out[0].tag == TAG { out[0] } else { Canvas {} }
+}
+
+priv fn physical(side: u32, scale: f64) -> u64 {
+    std.f64.max(std.f64.round(side.to_f64() * scale), 1.0).to_u64()
+}
+
+/// A transparent canvas of `width` by `height` points with a top-left origin. It holds
+/// `round(width * scale)` by `round(height * scale)` sRGB pixels. Returns 0 on failure.
+pub fn create(width: u32, height: u32, scale: f32) -> u64 needs { Native } {
+    let s = scale.to_f64()
+    if width == 0 || height == 0 || !std.f64.is_finite(s) || s <= 0.0 { return 0u64 }
+    if width.to_f64() * s > MAX_SIDE || height.to_f64() * s > MAX_SIDE { return 0u64 }
+    let k = Canvas {
+        tag: TAG
+        width: physical(width, s)
+        height: physical(height, s)
+        scale: s
+        clock: 1
+        font_key: constant(c"kCTFontAttributeName")
+        tint_key: constant(c"kCTForegroundColorFromContextAttributeName")
+        yes: constant(c"kCFBooleanTrue")
+        key_calls: Native.symbol(-2, c"kCFTypeDictionaryKeyCallBacks")
+        value_calls: Native.symbol(-2, c"kCFTypeDictionaryValueCallBacks")
+    }
+    let srgb = constant(c"kCGColorSpaceSRGB")
+    if srgb == 0 || k.font_key == 0 || k.tint_key == 0 || k.yes == 0 || k.key_calls == 0 || k.value_calls == 0 {
+        return 0u64
+    }
+    k.space = Native.space(srgb)
+    k.pixels = Native.alloc(k.width * k.height, 4)
+    k.slots = Native.alloc(SETS * WAYS, std.mem.size_of<Slot>())
+    if k.space != 0 && k.pixels != 0 {
+        k.ctx = Native.bitmap(k.pixels, k.width, k.height, 8, k.width * 4, k.space, BGRA)
+    }
+    let c = Native.alloc(1, std.mem.size_of<Canvas>())
+    if k.ctx == 0 || k.slots == 0 || c == 0 {
+        close(k)
+        Native.free(c)
+        return 0u64
+    }
+    Native.translate(k.ctx, 0.0, k.height.to_f64())
+    Native.scale(k.ctx, s, 0.0 - s)
+    Native.fill_space(k.ctx, k.space)
+    Native.stroke_space(k.ctx, k.space)
+    Native.line_cap(k.ctx, 1)
+    Native.interpolation(k.ctx, 3)
+    // Without a known opaque backdrop, font smoothing only thickens the glyphs.
+    Native.smooth_fonts(k.ctx, false)
+    Native.subpixel_fonts(k.ctx, true)
+    Native.quantize_fonts(k.ctx, false)
+    put(c, k)
+    c
+}
+
+priv fn put(c: u64, k: Canvas) needs { Native } {
+    let value: [Canvas; 1] = [k]
+    let _ = Native.save_canvas(c, value, std.mem.size_of<Canvas>())
+}
+
+priv fn close(k: Canvas) needs { Native } {
+    if k.slots != 0 { empty_slots(k.slots) }
+    if k.ctx != 0 { Native.release(k.ctx) }
+    if k.space != 0 { Native.release(k.space) }
+    Native.free(k.slots)
+    Native.free(k.pixels)
+}
+
+/// Frees the canvas and everything it cached. Do not use the handle afterwards.
+pub fn destroy(c: u64) needs { Native } {
+    let k = open(c)
+    if k.ctx == 0 { return }
+    put(c, Canvas {})
+    close(k)
+    Native.free(c)
+}
+
+/// Physical size, for sizing the slices given to `copy_pixels` and `replace_pixels`.
+pub fn pixel_width(c: u64) -> u32 needs { Native } { open(c).width.to_u32() }
+pub fn pixel_height(c: u64) -> u32 needs { Native } { open(c).height.to_u32() }
+
+/// Rows run top to bottom with no padding, as premultiplied 0xAARRGGBB words. If the slice
+/// and the canvas differ in length, only the shorter length is copied.
+pub fn copy_pixels(c: u64, mut pixels: [u32]) needs { Native } {
+    let k = open(c)
+    let n = std.num.min(pixels.len(), k.width * k.height)
+    if n > 0 { let _ = Native.load_pixels(mut pixels, k.pixels, n * 4) }
+}
+
+pub fn replace_pixels(c: u64, pixels: [u32]) needs { Native } {
+    let k = open(c)
+    let n = std.num.min(pixels.len(), k.width * k.height)
+    if n > 0 { let _ = Native.save_pixels(k.pixels, pixels, n * 4) }
+}
+
+/// Writes the canvas to `path`, replacing any file there.
+pub fn save_png(c: u64, path: str) -> bool needs { Native } {
+    let k = open(c)
+    let bytes: [u8] = path
+    if k.ctx == 0 || bytes.len() == 0 || path.contains("\0") { return false }
+    let pool = Native.pool()
+    defer Native.drain(pool)
+    let url = Native.file_url(0, bytes, bytes.len().to_i64(), false)
+    if url == 0 { return false }
+    defer Native.release(url)
+    let kind = text_object("public.png")
+    if kind == 0 { return false }
+    defer Native.release(kind)
+    let image = Native.bitmap_image(k.ctx)
+    if image == 0 { return false }
+    defer Native.release(image)
+    let file = Native.png(url, kind, 1, 0)
+    if file == 0 { return false }
+    defer Native.release(file)
+    Native.png_add(file, image, 0)
+    Native.png_finish(file)
+}

@@ -1,0 +1,293 @@
+// Kernel: melt joins spheres into a height field with a SIMD smooth maximum, four cells at a time.
+// Reference: liquid/liquid_tests.blood#melt_plain
+// Test: liquid/liquid_tests.blood#beads melt like the scalar smooth maximum
+namespace liquid
+
+// Signed squared height of an untouched cell.
+const EMPTY: f32 = -9999.0
+
+// How far a vessel shades the ones below it, in points past its edge.
+const SHADOW: f32 = 1.2
+
+// Sines per column: see wave_columns.
+const WAVES: u64 = 6
+
+fn splat(x: f32) -> simd<f32, 4> { std.simd.f32x4.splat(x) }
+
+// Melts a vessel's beads into the field. A cell holds r*r - d*d, so zero is
+// the silhouette and the square root is the height above the board.
+fn inflate(mut r: Renderer, f: Frame, vessel: Vessel) {
+    r.tiles.clear()
+    for i in vessel.from..vessel.to { inflate_bead(mut r, f, r.beads[i]) }
+}
+
+fn inflate_bead(mut r: Renderer, f: Frame, b: Bead) {
+    // Room for the antialiased edge and the shadow on vessels below.
+    let edge = b.r + 1.2 + SHADOW * f.scale
+    let most_x = f.right.to_f32() + 1.0
+    let most_y = f.bottom.to_f32() + 1.0
+    if b.x + edge < 1.0 || b.y + edge < 1.0 || b.x - edge > most_x || b.y - edge > most_y { return }
+    let x0 = std.f32.max(1.0, std.f32.floor(b.x - edge)).to_u64()
+    let x1 = std.f32.min(most_x, std.f32.ceil(b.x + edge)).to_u64()
+    let y0 = std.f32.max(1.0, std.f32.floor(b.y - edge)).to_u64()
+    let y1 = std.f32.min(most_y, std.f32.ceil(b.y + edge)).to_u64()
+    // Whole vectors are written, so every cell beside one must be claimed too.
+    let from = x0 / 4 * 4
+    claim(mut r, f, if from > 0 { from - 1 } else { 0 }, y0 - 1, x1 / 4 * 4 + 4, y1 + 1)
+    melt(mut r.field, f, b, edge, x0, x1, y0, y1)
+}
+
+// Takes the bare slice so the loop keeps its address in registers.
+fn melt(mut field: [f32], f: Frame, b: Bead, edge: f32, x0: u64, x1: u64, y0: u64, y1: u64) {
+    let cols = f.cols
+    let blend = std.f32.max(1.1, b.r * 0.61 * f.scale)
+    let vb = splat(blend)
+    let vk = splat(0.25 / blend)
+    let zero = splat(0.0)
+    let four = splat(4.0)
+    let ramp = std.simd.f32x4.from_array([0.0, 1.0, 2.0, 3.0])
+    let rr = b.r * b.r
+    let reach = edge * edge
+    let x0f = x0.to_f32()
+    let x1f = x1.to_f32()
+    for y in y0..=y1 {
+        let dy = y.to_f32() - b.y
+        let left = reach - dy * dy
+        if left <= 0.0 { continue }
+        let half = std.f32.sqrt(left)
+        let low = b.x - half
+        let high = b.x + half + 1.0
+        // Start on a multiple of four. Neighboring beads then load exactly what
+        // the last one stored, which the processor can forward without a stall.
+        let from = (if low > x0f { low } else { x0f }).to_u64() / 4 * 4
+        let to = (if high < x1f { high } else { x1f }).to_u64()
+        let row = splat(rr - dy * dy)
+        let dx = splat(from.to_f32() - b.x) + ramp
+        let at = y * cols + from
+        let end = y * cols + to
+        while at <= end {
+            let d = row - dx * dx
+            let old = std.simd.f32x4.load_slice(field, at)
+            let v = std.simd.f32x4.max(vb - std.simd.f32x4.abs(d - old), zero)
+            std.simd.f32x4.store_slice(std.simd.f32x4.max(d, old) + v * v * vk, mut field, at)
+            dx = dx + four
+            at += 4
+        }
+    }
+}
+
+// Clears the tiles in this rectangle that the vessel has not touched yet.
+fn claim(mut r: Renderer, f: Frame, x0: u64, y0: u64, x1: u64, y1: u64) {
+    let across = f.cols / TILE
+    let last_x = std.num.min(x1 / TILE, across - 1)
+    let last_y = std.num.min(y1 / TILE, f.rows / TILE - 1)
+    for ty in y0 / TILE..=last_y {
+        for tx in x0 / TILE..=last_x {
+            let tile = ty * across + tx
+            if r.field_marks[tile] == r.stamp { continue }
+            r.field_marks[tile] = r.stamp
+            r.tiles.push(tile.to_u32())
+            wipe(mut r.field, f, tx, ty, EMPTY)
+        }
+    }
+}
+
+fn wipe(mut cells: [f32], f: Frame, tx: u64, ty: u64, value: f32) {
+    let v = splat(value)
+    let at = ty * TILE * f.cols + tx * TILE
+    for _ in 0..TILE {
+        std.simd.f32x4.store_slice(v, mut cells, at)
+        std.simd.f32x4.store_slice(v, mut cells, at + 4)
+        std.simd.f32x4.store_slice(v, mut cells, at + 8)
+        std.simd.f32x4.store_slice(v, mut cells, at + 12)
+        at += f.cols
+    }
+}
+
+// Ripples are products of a column wave and a row wave, so the column part is
+// worked out once per vessel.
+fn wave_columns(mut waves: [f32], f: Frame, t: f32) {
+    for c in 0..f.cols {
+        let x = (c.to_f32() + 0.5 + f.left.to_f32()) / f.scale
+        let (s0, c0) = std.f32.sin_cos(x * 0.119 - t * 1.2)
+        let (s1, c1) = std.f32.sin_cos(x * 0.056 - t * 2.1)
+        waves[c] = s0
+        waves[f.cols + c] = c0
+        waves[2 * f.cols + c] = 0.014 * std.f32.sin(x * 0.34 + t)
+        waves[3 * f.cols + c] = s1
+        waves[4 * f.cols + c] = c1
+        waves[5 * f.cols + c] = 0.045 * std.f32.cos(x * 0.17 + t)
+    }
+}
+
+// Lights the field through the table and blends it over the image.
+fn shade(mut r: Renderer, f: Frame, vessel: Vessel, first: u32, mut pixels: [u32]) {
+    let t = f.t * 0.72 + vessel.ay * 0.0318
+    let power: f32 = if vessel.selected { 1.12 } else { 0.88 }
+    wave_columns(mut r.waves, f, t)
+    let across = f.cols / TILE
+    let guard = GUARD.to_u64()
+    for n in 0..r.tiles.len() {
+        let tile = r.tiles[n].to_u64()
+        let tx = tile % across
+        let ty = tile / across
+        if r.cover_marks[tile] < first { wipe(mut r.cover, f, tx, ty, 0.0) }
+        r.cover_marks[tile] = r.stamp
+        let box = Cells {
+            x0: std.num.max(tx * TILE, guard),
+            x1: std.num.min(tx * TILE + TILE, f.right),
+            y0: std.num.max(ty * TILE, guard),
+            y1: std.num.min(ty * TILE + TILE, f.bottom),
+        }
+        shade_tile(r.field, mut r.cover, r.waves, r.light, f, box, t, power, mut pixels)
+    }
+}
+
+@derive(Copy)
+struct Cells { x0: u64, y0: u64, x1: u64, y1: u64 }
+
+fn shade_tile(field: [f32], mut cover: [f32], waves: [f32], light: [u32], f: Frame, box: Cells, t: f32, power: f32, mut pixels: [u32]) {
+    let zero = splat(0.0)
+    let one = splat(1.0)
+    let quarter = splat(0.25)
+    let half = splat(0.5)
+    let tiny = splat(0.001)
+    let cliff = splat(900.0)
+    let dusk = splat(0.46)
+    let middle = splat(LIGHT_SIDE_F * 0.5)
+    let three = splat(3.0)
+    // Sample spacing: a sixth of a pixel, in light table texels.
+    let across_px = splat(0.16 * LIGHT_SIDE_F * 0.5)
+    let eight = std.simd.u32x4.splat(8)
+    let sixteen = std.simd.u32x4.splat(16)
+    let pairs = std.simd.u32x4.splat(0x00ff00ff)
+    let low = std.simd.u32x4.splat(0xffff)
+    let full = splat(255.0)
+    let soft = splat(1.0 / 2.2)
+    let hidden = splat(-9000.0)
+    let vpower = splat(power)
+    let fold_red = splat(105.0 * power)
+    let fold_rest = splat(9.0)
+    // Dim highlights redden, or they turn grey beside the bright ones.
+    let warm = splat(if power < 1.0 { power * 0.96 } else { power })
+    let shadow = splat(0.5 / (SHADOW * f.scale))
+    for row in box.y0..box.y1 {
+        let y = (row.to_f32() + 0.5 + f.top.to_f32()) / f.scale
+        let tilt = splat(std.f32.sin(y * 0.079 - t) * 0.039 + std.f32.sin(y * 0.23 + t * 0.66) * 0.014)
+        let (sb, cb) = std.f32.sin_cos(y * 0.054)
+        let (sd, cd) = std.f32.sin_cos(y * 0.022)
+        let start = row * f.cols
+        let image = (row.to_i64() + f.top.to_i64()).to_u64() * f.width + (f.left + GUARD).to_u64()
+        let x = box.x0
+        while x < box.x1 {
+            let at = start + x
+            let left = x
+            x += 4
+            let z = std.simd.f32x4.load_slice(field, at)
+            if !std.simd.boolx4.any(z > hidden) { continue }
+            let west = std.simd.f32x4.load_slice(field, at - 1)
+            let east = std.simd.f32x4.load_slice(field, at + 1)
+            let north = std.simd.f32x4.load_slice(field, at - f.cols)
+            let south = std.simd.f32x4.load_slice(field, at + f.cols)
+            let gx = (west - east) * quarter
+            let gy = (north - south) * quarter
+            let high = std.simd.f32x4.max(z, zero)
+            let len = std.simd.f32x4.sqrt(gx * gx + gy * gy + high) + tiny
+            let inv = one / len
+            // Cells beside an untouched one have no usable slope.
+            let known = std.simd.f32x4.select((len < cliff) | (z > zero), one, zero)
+            let depth = z * inv
+            let a = std.simd.f32x4.clamp(half + depth * soft, 0.0, 1.0) * known
+            let covered = std.simd.f32x4.load_slice(cover, at)
+            let near = std.simd.f32x4.clamp(one + depth * shadow, 0.0, 1.0) * known
+            let dim = covered * near * near * dusk
+            if !std.simd.boolx4.any((a > zero) | (dim > zero)) { continue }
+            std.simd.f32x4.store_slice(covered + a * (one - covered), mut cover, at)
+
+            let wob = std.simd.f32x4.load_slice(waves, left) * splat(cb * 0.046)
+                + std.simd.f32x4.load_slice(waves, f.cols + left) * splat(sb * 0.046)
+                + std.simd.f32x4.load_slice(waves, 2 * f.cols + left)
+            let glint = vpower
+                + std.simd.f32x4.load_slice(waves, 3 * f.cols + left) * splat(cd * 0.089)
+                + std.simd.f32x4.load_slice(waves, 4 * f.cols + left) * splat(sd * 0.089)
+                + std.simd.f32x4.load_slice(waves, 5 * f.cols + left)
+            let slope = high * inv * inv
+            // On a thin cable the reflections are narrower than a pixel. Average
+            // four samples across the slope, or they break into crawling dots.
+            let steep = std.simd.f32x4.sqrt(gx * gx + gy * gy + tiny)
+            let spread = inv * across_px / steep
+            let sx = gx * spread
+            let sy = gy * spread
+            let nx = (gx * inv + tilt * slope) * middle + middle
+            let ny = (gy * inv + wob * slope) * middle + middle
+            let t0 = sample(light, nx - sx * three, ny - sy * three)
+            let t1 = sample(light, nx - sx, ny - sy)
+            let t2 = sample(light, nx + sx, ny + sy)
+            let t3 = sample(light, nx + sx * three, ny + sy * three)
+            let odd = (t0 & pairs) + (t1 & pairs) + (t2 & pairs) + (t3 & pairs)
+            let even = ((t0 >> eight) & pairs) + ((t1 >> eight) & pairs) + ((t2 >> eight) & pairs) + ((t3 >> eight) & pairs)
+            let lit_red = std.simd.u32x4.to_f32(odd >> sixteen) * quarter
+            let lit_green = std.simd.u32x4.to_f32(even) * quarter
+            let lit_blue = std.simd.u32x4.to_f32(odd & low) * quarter
+
+            // Where branches part, the normal flips within a pixel. Weigh in the
+            // color of a deep fold by how much of the pixel the seam crosses.
+            let lift = std.simd.f32x4.max((west + east + north + south) * quarter - z, zero)
+            let seam = lift / (lift + steep)
+
+            let into = image + left - GUARD.to_u64()
+            let whole = left + 4 <= box.x1
+            let was = if whole { std.simd.u32x4.load_slice(pixels, into) } else { load_part(pixels, into, box.x1 - left) }
+            let keep = (one - dim) * (one - a)
+            let red = channel(was, 16) * keep + (std.simd.f32x4.min(lit_red * glint, full) * (one - seam) + fold_red * seam) * a
+            let green = channel(was, 8) * keep + (std.simd.f32x4.min(lit_green * warm, full) * (one - seam) + fold_rest * seam) * a
+            let blue = channel(was, 0) * keep + (std.simd.f32x4.min(lit_blue * warm, full) * (one - seam) + fold_rest * seam) * a
+            let now = pack(red, green, blue, half)
+            if whole {
+                std.simd.u32x4.store_slice(now, mut pixels, into)
+            } else {
+                store_part(now, mut pixels, into, box.x1 - left)
+            }
+        }
+    }
+}
+
+@inline(always)
+fn sample(light: [u32], x: simd<f32, 4>, y: simd<f32, 4>) -> simd<u32, 4> {
+    let ix = std.simd.f32x4.to_u32(std.simd.f32x4.clamp(x, 0.0, LIGHT_SIDE_F - 1.0))
+    let iy = std.simd.f32x4.to_u32(std.simd.f32x4.clamp(y, 0.0, LIGHT_SIDE_F - 1.0))
+    let at = (iy << std.simd.u32x4.splat(LIGHT_SHIFT)) | ix
+    std.simd.u32x4.from_array([
+        light[std.simd.u32x4.lane(at, 0).to_u64()],
+        light[std.simd.u32x4.lane(at, 1).to_u64()],
+        light[std.simd.u32x4.lane(at, 2).to_u64()],
+        light[std.simd.u32x4.lane(at, 3).to_u64()],
+    ])
+}
+
+@inline(always)
+fn channel(p: simd<u32, 4>, shift: u32) -> simd<f32, 4> {
+    std.simd.u32x4.to_f32((p >> std.simd.u32x4.splat(shift)) & std.simd.u32x4.splat(255))
+}
+
+// Channels must already lie in 0 to 255. `round` is added before truncating.
+@inline(always)
+fn pack(red: simd<f32, 4>, green: simd<f32, 4>, blue: simd<f32, 4>, round: simd<f32, 4>) -> simd<u32, 4> {
+    let hi = std.simd.f32x4.to_u32(red + round) << std.simd.u32x4.splat(16)
+    let mid = std.simd.f32x4.to_u32(green + round) << std.simd.u32x4.splat(8)
+    std.simd.u32x4.splat(0xff000000) | hi | mid | std.simd.f32x4.to_u32(blue + round)
+}
+
+// The last pixels of a row when the image is cut off mid-vector.
+@inline(never)
+fn load_part(pixels: [u32], at: u64, count: u64) -> simd<u32, 4> {
+    let lanes: [u32; 4] = [0, 0, 0, 0]
+    for i in 0..count { lanes[i] = pixels[at + i] }
+    std.simd.u32x4.from_array(lanes)
+}
+
+@inline(never)
+fn store_part(v: simd<u32, 4>, mut pixels: [u32], at: u64, count: u64) {
+    let lanes = std.simd.u32x4.to_array(v)
+    for i in 0..count { pixels[at + i] = lanes[i] }
+}

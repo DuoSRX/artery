@@ -1,0 +1,100 @@
+namespace artery
+
+// Brushed face, machined edge and fine ridges share the same fixed light.
+priv fn dial_pixel(x: f32, y: f32) -> u32 {
+    let r = std.f32.sqrt(x * x + y * y)
+    let a = std.f32.atan2(y, x)
+    let lit = 0.5 - 0.5 * std.f32.cos(a - 1.03)
+    if r > 40.0 {
+        let t = std.f32.sqrt(x * x + (y - 4.0) * (y - 4.0))
+        return rgba(0.0, 0.0, 0.0, 0.70 * unit((53.0 - t) * 0.081))
+    }
+    if r > 39.5 { return 0xff0d0909 }
+    if r > 38.3 {
+        let edge = 20.0 + 107.0 * lit
+        return rgba(edge + 7.0, edge + 1.0, edge, 1.0)
+    }
+    if r > 33.2 {
+        let k = std.f32.cos(a * 76.0)
+        let ridge = unit(k * 0.63 + 0.38)
+        let sheen = bell((r - 35.9) / 2.4)
+        let l = 9.0 + lit * 11.0 + (18.0 + lit * 73.0) * ridge * sheen
+        return rgba(l + 4.0, l, l, 1.0)
+    }
+    if r > 32.5 { return 0xff100e0e }
+    if r > 31.6 {
+        let edge = 43.0 + 120.0 * lit
+        return rgba(edge + 7.0, edge + 2.0, edge, 1.0)
+    }
+    let rings = std.f32.sin(r * 5.12) + 0.38 * std.f32.cos(r * 7.0)
+    let grain = std.f32.sin(r * 1.67 + std.f32.sin(a * 57.0)) * 1.6
+    let flare = std.f32.pow(unit(0.5 + 0.5 * std.f32.cos(a * 2.0 - 0.93)), 5.0)
+    let cone = 13.0 * std.f32.cos(a * 3.0 + 1.0) + 7.0 * std.f32.cos(6.0 * a - 1.9)
+    let glow = 0.69 + 0.31 * bell((r - 18.0) / 14.0)
+    let l = (33.0 + 33.0 * lit + cone + 36.0 * flare) * glow + 5.0 * rings + grain
+    rgba(l + 5.0, l + 1.0, l, 1.0)
+}
+
+priv fn dial_texture() -> Sprite {
+    let s = blank(232, 232)
+    for j in 0..232 {
+        for i in 0..232 {
+            let x = (i.to_f32() - 115.5) * 0.5
+            let y = (j.to_f32() - 115.5) * 0.5
+            s.data[j * 232 + i] = dial_pixel(x, y)
+        }
+    }
+    s
+}
+
+// The app icon uses the same material as the menu logo. The app bundle is
+// built from these pixels, including its smaller macOS icon representations.
+priv fn export_icon(path: str) -> bool needs { paint.Native } {
+    let canvas = paint.create(1024, 1024, 1.0)
+    if canvas == 0 { return false }
+    defer paint.destroy(canvas)
+    let pixels = Vec.filled<u32>(1_048_576, 0)
+    for iy in 0..1024 {
+        for ix in 0..1024 {
+            let x = (ix.to_f32() + 0.5) / 1024.0 - 0.5
+            let y = (iy.to_f32() + 0.5) / 1024.0 - 0.5
+            let a = std.f32.max(std.f32.abs(x) - 0.227, 0.0)
+            let b = std.f32.max(std.f32.abs(y) - 0.227, 0.0)
+            let d = 0.182 - std.f32.sqrt(a * a + b * b)
+            if d < -0.003 { continue }
+            let top = 0.5 - y
+            let halo = bell(x * 3.6) * bell((y - 0.129) * 3.7)
+            let key = bell(d * 170.0) * (0.3 + top * 0.7)
+            let base = rgba(22.0 + 32.0 * top + 62.0 * halo + key * 95.0,
+                            7.0 + 12.0 * top + key * 45.0, 11.0 + top * 16.0 + 6.0 * halo + key * 47.0, 0.5 + d * 1024.0)
+            let shape = drop_pixel(x / 0.648, (y + 0.339) / 0.648, 650.0)
+            pixels[iy * 1024 + ix] = blend(base, shape)
+        }
+    }
+    paint.replace_pixels(canvas, pixels)
+    let points: [f32; 18] = [361.0, 583.0, 432.0, 583.0, 469.0, 530.0, 508.0, 664.0,
+                              556.0, 470.0, 590.0, 597.0, 619.0, 562.0, 635.0, 583.0, 669.0, 583.0]
+    for pass in 0..2 {
+        for i in 0..8 {
+            let k = i * 2
+            let l = if pass == 0 { 32.0 } else { 20.0 }
+            let tint: u32 = if pass == 0 { 0x6f75000c } else { 0xfffff2db }
+            paint.line(canvas, points[k], points[k + 1], points[k + 2], points[k + 3], l, tint)
+        }
+    }
+    paint.save_png(canvas, path)
+}
+
+test "premultiplied glass pixels preserve an opaque desktop" {
+    let a: u32 = 0xff101112
+    assert blend(a, 0) == a
+    assert blend(a, 0xffaabbcc) == 0xffaabbcc
+    for i in 0..256 {
+        let k = i.to_f32() / 255.0
+        let color = rgba(255.0, 20.0, 10.0, k)
+        assert (blend(a, color) >> 24) == 255
+        assert blend(0xffffffff, rgba(255.0, 255.0, 255.0, k)) == 0xffffffff
+    }
+    assert drop_pixel(0.49, 0.5, 128.0) == 0
+    assert (drop_pixel(0.0, 0.68, 128.0) >> 24) == 255
+}

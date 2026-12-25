@@ -31,6 +31,7 @@ pub struct Settings {
     pub active: u64 = 0
     pub scenes: Vec<Scene>
     pub reduce_motion: bool = false
+    pub shortcuts: u32 = 0
 }
 
 pub struct Session {

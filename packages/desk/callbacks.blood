@@ -1,0 +1,167 @@
+/// Functions AppKit and Carbon call. Each runs on the main thread, inside `poll` or a `desk` call.
+namespace desk
+
+priv fn host_of(view_ref: u64) -> u64 needs { Native } {
+    let out: [u64; 1] = [0]
+    let _ = Native.ivar_get(view_ref, c"_desk", mut out)
+    out[0]
+}
+
+/// Queues `e` from outside the event stream, and ends a `poll` that is waiting for an NSEvent.
+priv fn wake(host: u64, e: Event) needs { Native } {
+    push(host, e)
+    let note = Native.make_event(
+        cls(c"NSEvent"),
+        sel(c"otherEventWithType:location:modifierFlags:timestamp:windowNumber:context:subtype:data1:data2:"),
+        15, Point { x: 0.0, y: 0.0 }, 0, 0.0, 0, 0, 0, 0, 0,
+    )
+    Native.post_event(get(host, APP), sel(c"postEvent:atStart:"), note, false)
+}
+
+/// Whether the pointer is on the status item, whose own click decides what the panel does.
+priv fn over_icon(host: u64) -> bool needs { Native } {
+    let window = call(get(host, BUTTON), c"window")
+    if window == 0 { return false }
+    contains(Native.rect(window, sel(c"frame")), Native.point(cls(c"NSEvent"), sel(c"mouseLocation")))
+}
+
+/// The user put the current view away.
+priv fn dismiss(host: u64) needs { Native } {
+    if get(host, SHOWN) == 0 { return }
+    hide(host)
+    wake(host, Event { kind: DISMISSED })
+}
+
+/// A click on the open panel's icon closes it, so `STATUS` always asks for the panel to open.
+priv fn status_click(host: u64) needs { Native } {
+    if get(host, SHOWN) == 1 { dismiss(host) } else { wake(host, Event { kind: STATUS }) }
+}
+
+@c_fn("artery_desk_yes")
+priv fn on_yes(_this: u64, _cmd: u64) -> bool { true }
+
+@c_fn("artery_desk_input")
+priv fn on_input(this: u64, _cmd: u64, event: u64) {
+    provide { Native } {
+        let host = host_of(this)
+        // A view on its way out still reports the pointer leaving, or a button coming up.
+        if host == 0 || this != shown_view(host) { return }
+        let kind = match call(event, c"type") {
+            1 => DOWN
+            2 => UP
+            5 | 8 | 9 => HOVER
+            6 => DRAG
+            10 => KEY
+            22 => SCROLL
+            _ => return
+        }
+        let e = Event { kind, mods: (call(event, c"modifierFlags") & 0xffff_ffff).to_u32() }
+        if kind == KEY {
+            push(host, Event { key: Native.code(event, sel(c"keyCode")).to_u32(), ..e })
+            return
+        }
+        if call(event, c"type") == 9 {
+            push(host, Event { x: -1.0, y: -1.0, ..e })
+            return
+        }
+        let at = Native.point_from(this, sel(c"convertPoint:fromView:"), Native.point(event, sel(c"locationInWindow")), 0)
+        let height = Native.rect(this, sel(c"bounds")).h
+        let delta: f64 = 0.0
+        if kind == SCROLL {
+            delta = Native.num(event, sel(c"scrollingDeltaY"))
+            // A wheel reports lines, a trackpad points.
+            if !Native.ask(event, sel(c"hasPreciseScrollingDeltas")) { delta = delta * 10.0 }
+            if delta == 0.0 { return }
+        }
+        push(host, Event { x: at.x.to_f32(), y: (height - at.y).to_f32(), delta: delta.to_f32(), ..e })
+    }
+}
+
+@c_fn("artery_desk_status")
+priv fn on_status(this: u64, _cmd: u64, _sender: u64) {
+    provide { Native } {
+        let host = host_of(this)
+        if host != 0 { status_click(host) }
+    }
+}
+
+@c_fn("artery_desk_close_key")
+priv fn on_close_key(this: u64, _cmd: u64, _sender: u64) {
+    provide { Native } {
+        let host = host_of(this)
+        if host != 0 { dismiss(host) }
+    }
+}
+
+@c_fn("artery_desk_should_close")
+priv fn on_should_close(this: u64, _cmd: u64, _window: u64) -> bool {
+    provide { Native } {
+        let host = host_of(this)
+        if host != 0 { dismiss(host) }
+    }
+    false
+}
+
+@c_fn("artery_desk_resign")
+priv fn on_resign(this: u64, _cmd: u64, note: u64) {
+    provide { Native } {
+        let host = host_of(this)
+        if host == 0 || get(host, SHOWN) != 1 || get(host, PENDING) != 0 { return }
+        if call(note, c"object") != get(host, PANEL) { return }
+        // The pointer often rests on the icon, so only a press there leaves the panel to its click.
+        let pressed = call(cls(c"NSEvent"), c"pressedMouseButtons") != 0
+        if !(pressed && over_icon(host)) { dismiss(host) }
+    }
+}
+
+// `terminate:` would exit before the caller could stop its audio, so cancel it and report it.
+@c_fn("artery_desk_terminate")
+priv fn on_terminate(this: u64, _cmd: u64, _app: u64) -> u64 {
+    provide { Native } {
+        let host = host_of(this)
+        if host == 0 { return 1 }
+        wake(host, Event { kind: TERMINATE })
+    }
+    0
+}
+
+// The Quit Apple event, from the Dock, logout or shutdown. Accepting it here, instead of letting
+// NSApplication cancel its `terminate:`, keeps Artery from blocking a logout.
+@c_fn("artery_desk_quit")
+priv fn on_quit(this: u64, _cmd: u64, _event: u64, _reply: u64) {
+    provide { Native } {
+        let host = host_of(this)
+        if host != 0 { wake(host, Event { kind: TERMINATE }) }
+    }
+}
+
+// Opening the app again is the way in when a crowded menu bar hides the icon.
+@c_fn("artery_desk_reopen")
+priv fn on_reopen(this: u64, _cmd: u64, _app: u64, _visible: bool) -> bool {
+    provide { Native } {
+        let host = host_of(this)
+        if host != 0 && get(host, SHOWN) == 0 { wake(host, Event { kind: STATUS }) }
+    }
+    false
+}
+
+// The global monitor's block. Its captured host sits after the four words of the block header.
+@c_fn("artery_desk_outside")
+priv fn on_outside(block: u64, _event: u64) {
+    provide { Native } {
+        let host = get(block, 4)
+        if host != 0 && get(host, SHOWN) == 1 && !over_icon(host) { dismiss(host) }
+    }
+}
+
+@c_fn("artery_desk_hotkey")
+priv fn on_hotkey(_next: u64, event: u64, host: u64) -> i32 {
+    provide { Native } {
+        let id: [u32; 2] = [0, 0]
+        // '----' as 'hkid'
+        if Native.key_id(event, 0x2d2d2d2d, 0x686b6964, .None, 8, .None, mut id) == 0 && id[1] < 3 {
+            wake(host, Event { kind: BALANCE_LEFT + id[1] })
+        }
+    }
+    0i32
+}

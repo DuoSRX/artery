@@ -1,0 +1,128 @@
+namespace artery
+
+priv fn popover_base(c: u64, p: Popup) needs { paint.Native } {
+    for i in 1..9 {
+        let d = i.to_f32()
+        paint.rect(c, p.x - d, p.y - 0.3 * d, p.width + 2.0 * d, p.height + 1.9 * d, 11.0 + d, 0x0d000000)
+    }
+    paint.gradient(c, p.x, p.y, p.width, p.height, 12.0, 0xff372c2e, 0xff231c1e)
+    paint.stroke(c, p.x, p.y, p.width, p.height, 12.0, 0.85, 0x54ffffff)
+}
+
+priv fn draw_list(c: u64, m: Model) needs { paint.Native } {
+    let p = m.menu
+    popover_base(c, p)
+    let count = option_count(m, p.kind)
+    let end = std.num.min(count, p.first + MAX_OPTIONS)
+    for i in p.first..end {
+        let item = choice(m, p.kind, i)
+        let y = p.y + 6.0 + (i - p.first).to_f32() * OPTION_H
+        let active = p.cursor == i
+        if active { paint.rect(c, p.x + 5.0, y + 1.0, p.width - 10.0, OPTION_H - 2.0, 7.0, 0xff783036) }
+        let cy = y + 15.0
+        if item.checked { glyph(c, p.x + 21.0, cy, 14.0, "checkmark", if active { INK } else { 0xffff7969 }) }
+        else if item.symbol != "" { glyph(c, p.x + 21.0, cy, 15.0, item.symbol, if active { INK } else { SUB }) }
+        label(c, p.x + 37.0, cy, p.width - 53.0, item.label, 13.0, 0, INK)
+    }
+    if p.first > 0 { glyph(c, p.x + p.width - 15.0, p.y + 14.0, 10.0, "chevron.up", SUB) }
+    if end < count { glyph(c, p.x + p.width - 15.0, p.y + p.height - 14.0, 10.0, "chevron.down", SUB) }
+}
+
+priv fn armed_names(m: Model) -> str {
+    let names = ""
+    for a in m.sources {
+        if !mixer.channel(m.mix, a.id).record || a.health != .Live { continue }
+        if names != "" { names.push(", ") }
+        names.push(a.name)
+    }
+    names
+}
+
+priv fn draw_sheet(c: u64, m: Model) needs { paint.Native } {
+    let p = m.menu
+    let x = p.x
+    let y = p.y
+    let title = match p.kind {
+        .Send => "Recording level",
+        .Record => "Start recording?",
+        .Reset => "Reset ${mixer.scene(m.mix).name}?",
+        _ => "Enable the mixer?",
+    }
+    let action = match p.kind {
+        .Send => "Done",
+        .Record => "Start recording",
+        .Reset => "Reset scene",
+        _ => "Enable",
+    }
+    let symbol = match p.kind {
+        .Record => "record.circle",
+        .Reset => "arrow.uturn.backward",
+        .Send => "slider.horizontal.3",
+        _ => "waveform",
+    }
+    paint.rect(c, 0.0, 0.0, width(m).to_f32(), height(m).to_f32(), 0.0, 0x85030001)
+    popover_base(c, p)
+    glyph(c, x + 32.0, y + 32.0, 23.0, symbol, HOT)
+    label(c, x + 55.0, y + 32.0, 260.0, title, 17.0, 1, INK)
+    let left = x + 21.0
+    if p.kind == .Send {
+        let ch = current(m)
+        if m.selected < m.sources.len() { label(c, left, y + 67.0, 211.0, m.sources[m.selected].name, 13.0, 1, INK) }
+        right(c, x + 321.0, y + 67.0, 70.0, "${ch.send}%", 13.0, 3, INK)
+        label(c, left, y + 91.0, 306.0, "Independent of chat balance, solo and master.", 12.0, 0, SUB)
+        tube(c, x + 26.0, x + 320.0, y + 123.0, ch.send, true, true)
+    } else {
+        let line1 = match p.kind {
+            .Record => "The following apps will go to a stereo WAV.",
+            .Reset => "Clear this scene’s faders, mutes, output pins",
+            _ => "Allow system audio recording so Artery can",
+        }
+        let line2 = match p.kind {
+            .Record => armed_names(m),
+            .Reset => "and recording sends. This cannot be undone.",
+            _ => "mix the apps on this Mac as they play.",
+        }
+        let line3 = match p.kind {
+            .Record => "Saved locally in Music/Artery. No microphone.",
+            .Reset => "Your other scenes will stay as they are.",
+            _ => "No files are saved until you start a recording.",
+        }
+        label(c, left, y + 72.0, 305.0, line1, 13.0, 0, INK)
+        label(c, left, y + 94.0, 305.0, line2, 13.0, if p.kind == .Record { 1 } else { 0 }, INK)
+        label(c, left, y + 131.0, 305.0, line3, 12.0, 0, SUB)
+        chip(c, x + 20.0, y + 166.0, 146.0, 38.0, inside(m.x, m.y, x + 20.0, y + 166.0, 146.0, 38.0), false)
+        center(c, x + 93.0, y + 185.0, 125.0, "Cancel", 13.0, 1, INK)
+    }
+    let hot = inside(m.x, m.y, x + 183.0, y + 166.0, 143.0, 38.0)
+    paint.gradient(c, x + 183.0, y + 166.0, 143.0, 38.0, 9.0,
+                   if hot { 0xffeb4239 } else { 0xffca322d }, 0xff9d1519)
+    paint.stroke(c, x + 183.0, y + 166.0, 143.0, 38.0, 9.0, 0.85, 0x77ffb1ac)
+    center(c, x + 254.5, y + 185.0, 134.0, action, 13.0, 1, INK)
+}
+
+priv fn overlay(mut s: Surface, m: Model) needs { paint.Native } {
+    let c = s.canvas
+    if m.menu.kind == .None && !has_banner(m) { return }
+    paint.replace_pixels(c, s.frame)
+    if m.menu.kind != .None {
+        if option_count(m, m.menu.kind) == 0 { draw_sheet(c, m) }
+        else { draw_list(c, m) }
+    } else if has_banner(m) {
+        let w = std.f32.min(width(m).to_f32() - 30.0, 470.0)
+        let cx = width(m).to_f32() * 0.5
+        let y = height(m).to_f32() - 76.0
+        let p = Popup { x: cx - w * 0.5, y: y - 18.0, width: w, height: 36.0 }
+        popover_base(c, p)
+        center(c, cx, y, w - 24.0, m.banner, 12.0, 1, INK)
+    }
+    paint.copy_pixels(c, mut s.frame)
+    if m.menu.kind == .Send {
+        thumb(mut s, m.menu.x + 26.0, m.menu.x + 320.0, m.menu.y + 123.0, current(m).send, true, true)
+    }
+}
+
+priv fn draw(mut s: Surface, m: Model, seconds: f32) needs { paint.Native } {
+    if m.view_id == PATCH { board(mut s, m, seconds) }
+    else { panel(mut s, m) }
+    overlay(mut s, m)
+}

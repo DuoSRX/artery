@@ -1,0 +1,143 @@
+namespace artery
+
+priv fn clock_label(m: Model) -> str {
+    let time = if m.now > m.rec_start { (m.now - m.rec_start) / 1000 } else { 0 }
+    let a = time / 60
+    let b = time % 60
+    "${a / 10}${a % 10}:${b / 10}${b % 10}"
+}
+
+priv fn heading(c: u64, m: Model) needs { paint.Native } {
+    let board = m.view_id == PATCH
+    let scene_x: f32 = if board { 493.0 } else { 266.0 }
+    let power_x: f32 = if board { 265.0 } else { 165.0 }
+    let cy: f32 = if board { 32.0 } else { 31.0 }
+    label(c, if board { 54.0 } else { 51.0 }, cy, 122.0, "Artery", 34.0, 2, INK)
+    let status = if m.preview { "Preview" } else if m.enabled { "Bypass" } else { "Enable" }
+    let live = m.enabled && !m.preview
+    chip(c, power_x, cy - 14.0, 91.0, 28.0, over(m, power_x, cy - 14.0, 91.0, 28.0), !live && !m.preview)
+    if m.preview { glyph(c, power_x + 16.0, cy, 14.0, "eye", SUB) }
+    else {
+        glyph(c, power_x + 16.0, cy, 15.0, "power", if live { HOT } else { INK })
+    }
+    center(c, power_x + 55.0, cy, 65.0, status, 12.0, 1, INK)
+
+    chip(c, scene_x, cy - 15.0, 110.0, 30.0, over(m, scene_x, cy - 15.0, 110.0, 30.0), false)
+    glyph(c, scene_x + 16.0, cy, 14.0, "slider.horizontal.3", INK)
+    center(c, scene_x + 57.0, cy, 66.0, mixer.scene(m.mix).name, 12.0, 1, INK)
+    chevron(c, scene_x + 97.0, cy, SUB)
+    if board {
+        let recording = m.recording
+        chip(c, 367.0, cy - 15.0, 116.0, 30.0, over(m, 367.0, 17.0, 116.0, 30.0), recording)
+        if recording { paint.rect(c, 379.0, cy - 5.0, 10.0, 10.0, 2.0, HOT) }
+        else { paint.circle(c, 384.0, cy, 5.2, HOT) }
+        center(c, 435.0, cy, 84.0, if recording { clock_label(m) } else { "Record" }, 12.0, 1, INK)
+        chip(c, 613.0, cy - 15.0, 80.0, 30.0, over(m, 613.0, 17.0, 80.0, 30.0), false)
+        glyph(c, 629.0, cy, 16.0, "slider.vertical.3", SUB)
+        label(c, 643.0, cy, 49.0, "Mixer", 12.0, 1, INK)
+    }
+}
+
+priv fn draw_master(c: u64, m: Model) needs { paint.Native } {
+    let sc = mixer.scene(m.mix)
+    let device = device_index(m.outputs, sc.output)
+    let name = if device is .Some(i) { m.outputs[i].name.clone() }
+        else if sc.output == "" { "No output" } else { "Unavailable" }
+    paint.gradient(c, 13.0, 60.0, 370.0, 72.0, 14.0, 0xff402023, 0xff2a1d1e)
+    paint.stroke(c, 13.0, 60.0, 370.0, 72.0, 14.0, 0.85, 0x32ffd4ce)
+    if over(m, 21.0, 64.0, 261.0, 33.0) { paint.rect(c, 19.0, 66.0, 252.0, 29.0, 8.0, 0x12ffffff) }
+    glyph(c, 35.0, 82.0, 19.0, output_symbol(name), INK)
+    label(c, 54.0, 82.0, 202.0, name, 14.0, 1, INK)
+    let chevron_x = 67.0 + paint.measure(c, name, 14.0, 1, 202.0)
+    chevron(c, chevron_x, 82.0, SUB)
+    right(c, 338.0, 82.0, 65.0, "${sc.master}%", 15.0, 1, if m.mix.quiet { FAINT } else { INK })
+    speaker(c, 361.0, 82.0, m.mix.quiet, over(m, 345.0, 67.0, 30.0, 30.0))
+    tube(c, MASTER_LEFT, MASTER_RIGHT, 113.0, sc.master, true, !m.mix.quiet)
+}
+
+priv fn bars(c: u64, x: f32, y: f32, peak: f32) needs { paint.Native } {
+    let pattern: [f32; 5] = [0.69, 0.98, 0.53, 0.83, 0.46]
+    for i in 0..5 {
+        let h = 2.0 + 11.0 * pattern[i] * std.f32.sqrt(unit(peak * 1.3))
+        paint.rect(c, x + 3.6 * i.to_f32(), y - 0.5 * h, 2.0, h, 0.8, if peak > 0.001 { HOT } else { 0xff604f4d })
+    }
+}
+
+priv fn draw_pages(c: u64, x: f32, y: f32, back: bool, next: bool) needs { paint.Native } {
+    glyph(c, x, y, 14.0, "chevron.up", if back { INK } else { 0x50d7c6c3 })
+    glyph(c, x + 24.0, y, 14.0, "chevron.down", if next { INK } else { 0x50d7c6c3 })
+}
+
+priv fn app_row(c: u64, m: Model, i: u64) needs { paint.Native } {
+    let a = m.sources[i]
+    let ch = mixer.channel(m.mix, a.id)
+    let top = row_y(i - m.first)
+    let y = top + 17.0
+    let fy = top + 45.0
+    let active = !ch.muted && ch.listen && (m.mix.solo == "" || m.mix.solo == ch.id)
+    if over(m, 13.0, top, 370.0, 64.0) {
+        paint.rect(c, 13.0, top + 2.0, 370.0, 60.0, 10.0, 0x0affffff)
+    }
+    if i > m.first { paint.line(c, 22.0, top, 374.0, top, 0.65, DIM) }
+    source_icon(c, a, 22.0, top + 13.0, 38.0)
+    let name_w = paint.measure(c, a.name, 14.0, 1, 110.0)
+    label(c, 73.0, y, 110.0, a.name, 14.0, 1, INK)
+    if source_error(m, i) { glyph(c, 195.0, y, 14.0, "exclamationmark.triangle.fill", 0xffffb360) }
+    else if a.health == .Opening { glyph(c, 195.0, y, 14.0, "clock", SUB) }
+    else if ch.exempt { glyph(c, 194.0, y, 13.0, "equal.circle", SUB) }
+    else { bars(c, 81.0 + name_w, y, if active { a.peak } else { 0.0 }) }
+    right(c, 354.0, y, 137.0, resolved_name(m, ch), 12.0, 0, if source_error(m, i) { 0xffffb897 } else { SUB })
+    chevron(c, 368.0, y, SUB)
+    tube(c, APP_LEFT, APP_RIGHT, fy, ch.level, false, active)
+    let level = gain_label(m, ch)
+    let compact = level.len() > 5
+    right(c, 317.0, fy, 67.0, level, if compact { 9.7 } else { 11.5 }, 3,
+          if !active { FAINT } else if compact { 0xffffab99 } else { INK })
+    solo_badge(c, 336.0, fy, m.mix.solo == ch.id, over(m, 322.0, fy - 14.0, 27.0, 28.0))
+    speaker(c, 365.0, fy, ch.muted, over(m, 351.0, fy - 14.0, 29.0, 28.0))
+}
+
+priv fn empty_state(c: u64, x: f32, y: f32) needs { paint.Native } {
+    glyph(c, x, y - 31.0, 39.0, "waveform", HOT)
+    center(c, x, y + 9.0, 320.0, "Waiting for playback", 16.0, 1, INK)
+    center(c, x, y + 34.0, 335.0, "Apps appear here when they play audio.", 12.0, 0, SUB)
+}
+
+priv fn panel(mut s: Surface, m: Model) needs { paint.Native } {
+    let c = s.canvas
+    paint.replace_pixels(c, s.base.data)
+    heading(c, m)
+    draw_master(c, m)
+    draw_dial(c, m)
+    paint.line(c, 22.0, 309.0, 374.0, 309.0, 0.8, DIM)
+    let count = m.sources.len()
+    label(c, 22.0, 328.0, 190.0, "APPLICATIONS", 11.0, 3, SUB)
+    if m.mix.solo != "" { right(c, 327.0, 328.0, 122.0, "Clear solo", 11.5, 1, 0xffffb778) }
+    else if count > PAGE { right(c, 325.0, 328.0, 124.0, "${m.first + 1}–${m.first + PAGE} of $count", 10.5, 3, FAINT) }
+    if count > PAGE { draw_pages(c, 347.0, 328.0, m.first > 0, m.first + PAGE < count) }
+    if count == 0 { empty_state(c, 198.0, 469.0) }
+    let end = std.num.min(count, m.first + PAGE)
+    for i in m.first..end { app_row(c, m, i) }
+    paint.rect(c, 0.0, 610.0, 396.0, 48.0, 0.0, 0x0bffffff)
+    paint.line(c, 0.0, 610.0, 396.0, 610.0, 0.7, DIM)
+    if over(m, 13.0, 615.0, 234.0, 37.0) { paint.rect(c, 13.0, 615.0, 188.0, 37.0, 8.0, 0x11ffffff) }
+    glyph(c, 32.0, 634.0, 20.0, "point.3.connected.trianglepath.dotted", HOT)
+    label(c, 51.0, 634.0, 128.0, "Open patchbay", 13.0, 1, INK)
+    glyph(c, 171.0, 634.0, 13.0, "arrow.up.right", SUB)
+    if m.recording {
+        paint.circle(c, 227.0, 634.0, 4.5, HOT)
+        label(c, 239.0, 634.0, 65.0, clock_label(m), 11.0, 3, INK)
+    }
+    if over(m, 296.0, 611.0, 50.0, 46.0) { paint.circle(c, 321.0, 634.0, 15.0, 0x16ffffff) }
+    if over(m, 347.0, 611.0, 43.0, 46.0) { paint.circle(c, 365.0, 634.0, 15.0, 0x16ffffff) }
+    glyph(c, 321.0, 634.0, 17.0, "power", if m.enabled { HOT } else { SUB })
+    glyph(c, 365.0, 634.0, 19.0, "gearshape", SUB)
+    paint.stroke(c, 0.0, 0.0, 396.0, 658.0, PANEL_RADIUS, 1.0, 0x37ffffff)
+    paint.copy_pixels(c, mut s.frame)
+    thumb(mut s, MASTER_LEFT, MASTER_RIGHT, 113.0, mixer.scene(m.mix).master, true, !m.mix.quiet)
+    for i in m.first..end {
+        let ch = mixer.channel(m.mix, m.sources[i].id)
+        let active = ch.listen && !ch.muted && (m.mix.solo == "" || m.mix.solo == ch.id)
+        thumb(mut s, APP_LEFT, APP_RIGHT, row_y(i - m.first) + 45.0, ch.level, false, active)
+    }
+}

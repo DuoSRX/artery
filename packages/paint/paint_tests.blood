@@ -1,0 +1,204 @@
+namespace paint
+
+priv fn shot(c: u64) -> Vec<u32> needs { Native } {
+    let out: Vec<u32> = [0u32 for _ in 0..pixel_width(c).to_u64() * pixel_height(c).to_u64()]
+    copy_pixels(c, mut out)
+    out
+}
+
+// Painted columns as (first, last + 1), or (0, 0) for a blank canvas.
+priv fn columns(pixels: Vec<u32>, width: u64) -> (u64, u64) {
+    let first = width
+    let last: u64 = 0
+    for i in 0..pixels.len() {
+        if pixels[i] != 0 {
+            first = std.num.min(first, i % width)
+            last = std.num.max(last, i % width + 1)
+        }
+    }
+    if last == 0 { (0, 0) } else { (first, last) }
+}
+
+priv fn rows(pixels: Vec<u32>, width: u64) -> (u64, u64) {
+    let first = pixels.len()
+    let last: u64 = 0
+    for i in 0..pixels.len() {
+        if pixels[i] != 0 {
+            first = std.num.min(first, i / width)
+            last = i / width + 1
+        }
+    }
+    if last == 0 { (0, 0) } else { (first, last) }
+}
+
+test "a rect lands on exact pixels from the top left" {
+    provide { Native } {
+        let c = create(10, 8, 2.0)
+        assert c != 0 && pixel_width(c) == 20 && pixel_height(c) == 16
+        rect(c, 1.0, 2.0, 3.0, 1.0, 0.0, 0xff336699)
+        let p = shot(c)
+        assert p[4 * 20 + 2] == 0xff336699 && p[5 * 20 + 7] == 0xff336699
+        assert columns(p, 20) == (2, 8) && rows(p, 20) == (4, 6)
+        destroy(c)
+    }
+}
+
+test "translucent color is stored premultiplied" {
+    provide { Native } {
+        let c = create(4, 4, 1.0)
+        rect(c, 0.0, 0.0, 4.0, 4.0, 0.0, 0x80ff0000)
+        let p = shot(c)
+        assert p[0] == 0x80800000
+        destroy(c)
+    }
+}
+
+test "pixels round trip and odd lengths are safe" {
+    provide { Native } {
+        let c = create(6, 5, 1.0)
+        let want: Vec<u32> = [0xff000000u32 | (i.to_u32() * 7) for i in 0..30u64]
+        replace_pixels(c, want)
+        assert shot(c) == want
+        let few: Vec<u32> = [1u32, 2, 3]
+        copy_pixels(c, mut few)
+        assert few[2] == want[2]
+        let many: Vec<u32> = [9u32 for _ in 0..40u64]
+        copy_pixels(c, mut many)
+        assert many[29] == want[29] && many[30] == 9
+        destroy(c)
+    }
+}
+
+test "a gradient runs downward and keeps its corners clear" {
+    provide { Native } {
+        let c = create(40, 40, 1.0)
+        gradient(c, 0.0, 0.0, 40.0, 40.0, 12.0, 0xffff0000, 0xff0000ff)
+        let p = shot(c)
+        assert p[0] == 0 && p[39] == 0 && p[40 * 39] == 0
+        assert (p[20] >> 16) & 255 > 240 && p[20] & 255 < 16
+        assert (p[39 * 40 + 20] >> 16) & 255 < 16 && p[39 * 40 + 20] & 255 > 240
+        destroy(c)
+    }
+}
+
+test "a stroke stays inside its box" {
+    provide { Native } {
+        let c = create(30, 30, 2.0)
+        stroke(c, 5.0, 5.0, 20.0, 20.0, 0.0, 2.0, 0xffffffff)
+        let p = shot(c)
+        assert columns(p, 60) == (10, 50) && rows(p, 60) == (10, 50)
+        assert p[10 * 60 + 10] == 0xffffffff && p[30 * 60 + 30] == 0
+        destroy(c)
+    }
+}
+
+test "text honors its anchor, its width limit and the optical center" {
+    provide { Native } {
+        for align in 0..3u32 {
+            let c = create(200, 40, 2.0)
+            text(c, 100.0, 20.0, 60.0, "HHHHHHHHHHHHHHHHHHHHHHHH", 14.0, 0, 0xffffffff, align)
+            let p = shot(c)
+            let (first, last) = columns(p, 400)
+            let least: u64 = if align == 0 { 200 } else if align == 1 { 140 } else { 80 }
+            assert last > first && first >= least && last <= least + 121
+            destroy(c)
+        }
+        for style in 0..5u32 {
+            let c = create(60, 40, 2.0)
+            text(c, 10.0, 20.0, 50.0, "H", 20.0, style, 0xffffffff, 0)
+            let (upper, lower) = rows(shot(c), 120)
+            assert upper + lower >= 78 && upper + lower <= 82
+            destroy(c)
+        }
+    }
+}
+
+test "one line of text can change color" {
+    provide { Native } {
+        let c = create(60, 30, 2.0)
+        text(c, 5.0, 15.0, 50.0, "HHH", 16.0, 1, 0xffff0000, 0)
+        let red: u64 = 0
+        for p in shot(c) { if p == 0xffff0000 { red = red + 1 } }
+        text(c, 5.0, 15.0, 50.0, "HHH", 16.0, 1, 0xff00ff00, 0)
+        let green: u64 = 0
+        for p in shot(c) { if p == 0xff00ff00 { green = green + 1 } }
+        assert red > 20 && green == red
+        destroy(c)
+    }
+}
+
+test "symbols are tinted, stay in their square and report unknown names" {
+    provide { Native } {
+        let c = create(40, 40, 2.0)
+        assert symbol(c, 10.0, 10.0, 20.0, "speaker.wave.3.fill", 0xff00ff00)
+        let p = shot(c)
+        let (first, last) = columns(p, 80)
+        assert first >= 20 && last <= 60 && last > first + 20
+        let full: u64 = 0
+        for q in p {
+            assert (q >> 16) & 255 == 0 && q & 255 == 0
+            if q == 0xff00ff00 { full = full + 1 }
+        }
+        assert full > 50
+        assert !symbol(c, 0.0, 0.0, 20.0, "no.such.symbol", 0xffffffff)
+        assert !symbol(c, 0.0, 0.0, 20.0, "", 0xffffffff)
+        destroy(c)
+    }
+}
+
+test "bad input draws nothing" {
+    provide { Native } {
+        assert create(0, 10, 2.0) == 0 && create(10, 10, 0.0) == 0 && create(60000, 60000, 2.0) == 0
+        let c = create(20, 20, 2.0)
+        let nan = 0.0f32 / 0.0f32
+        for h in [0u64, c] {
+            rect(h, nan, 0.0, 5.0, 5.0, 2.0, 0xffffffff)
+            rect(h, 0.0, 0.0, -5.0, 5.0, 2.0, 0xffffffff)
+            gradient(h, 0.0, nan, 5.0, 5.0, 2.0, 0xffffffff, 0xffffffff)
+            stroke(h, 0.0, 0.0, 5.0, 5.0, 2.0, 0.0, 0xffffffff)
+            line(h, 0.0, 0.0, 5.0, 5.0, nan, 0xffffffff)
+            circle(h, 5.0, 5.0, -1.0, 0xffffffff)
+            text(h, 0.0, 10.0, 0.0, "hello", 12.0, 0, 0xffffffff, 0)
+            text(h, 0.0, 10.0, 2.0, "hello", 12.0, 0, 0xffffffff, 0)
+            text(h, 0.0, 10.0, 20.0, "", 12.0, 0, 0xffffffff, 0)
+            assert !app_icon(h, -1, 0.0, 0.0, 16.0) && !app_icon(h, 0, 0.0, 0.0, 16.0)
+        }
+        assert columns(shot(c), 40) == (0, 0)
+        assert !save_png(0, "x.png") && !save_png(c, "") && !save_png(c, "/no/such/folder/x.png")
+        destroy(c)
+        destroy(0)
+    }
+}
+
+test "the cache survives far more keys than it holds" {
+    provide { Native } {
+        let c = create(100, 30, 1.0)
+        for i in 0..3000u64 {
+            text(c, 0.0, 15.0, 30.0, "Channel number $i", 9.0 + (i % 40).to_f32() / 4.0, (i % 5).to_u32(), 0xffffffff, 0)
+            if i % 50 == 0 { assert symbol(c, 0.0, 0.0, 10.0 + (i / 50).to_f32(), "mic.fill", 0xffffffff) }
+        }
+        let (_, last) = columns(shot(c), 100)
+        assert last > 0
+        destroy(c)
+    }
+}
+
+test "a one-color gradient has the same edges as a rect" {
+    provide { Native } {
+        for radius in [0.0f32, 9.0] {
+            let a = create(60, 40, 2.0)
+            let b = create(60, 40, 2.0)
+            gradient(a, 5.3, 4.7, 41.2, 28.1, radius, 0xffffffff, 0xffffffff)
+            rect(b, 5.3, 4.7, 41.2, 28.1, radius, 0xffffffff)
+            let p = shot(a)
+            let q = shot(b)
+            for i in 0..p.len() {
+                let x = (p[i] >> 24).to_i64()
+                let y = (q[i] >> 24).to_i64()
+                assert x - y <= 3 && y - x <= 3
+            }
+            destroy(a)
+            destroy(b)
+        }
+    }
+}

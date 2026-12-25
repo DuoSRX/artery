@@ -1,0 +1,112 @@
+namespace paint
+
+// Every platform call the package makes. Callers name this one service in `needs`
+// and provide it once at the program root.
+//
+// Blood 0.0.19 passes a C struct parameter of four doubles by address, but Apple's arm64
+// ABI wants CGRect and CGPoint in d0..d7. Separate f64 parameters land in those same
+// registers, so geometry is flattened here. Struct returns are correct as they are.
+// CGAffineTransform has six doubles, which C passes by address, hence `@ptr`.
+pub extern service Native {
+    priv fn alloc(count: u64, width: u64) -> u64 = "calloc"
+    priv fn free(p: u64) = "free"
+    priv fn symbol(handle: i64, name: std.ffi.CStr) -> u64 = "dlsym"
+    priv fn same(p: u64, @ptr bytes: [u8], n: u64) -> i32 = "memcmp"
+    priv fn load_word(@ptr mut out: [u64], from: u64, n: u64) -> u64 = "memcpy"
+    priv fn load_canvas(@ptr mut out: [Canvas], from: u64, n: u64) -> u64 = "memcpy"
+    priv fn save_canvas(to: u64, @ptr value: [Canvas], n: u64) -> u64 = "memcpy"
+    priv fn load_slots(@ptr mut out: [Slot], from: u64, n: u64) -> u64 = "memcpy"
+    priv fn save_slot(to: u64, @ptr value: [Slot], n: u64) -> u64 = "memcpy"
+    priv fn load_bytes(to: u64, @ptr from: [u8], n: u64) -> u64 = "memcpy"
+    priv fn load_pixels(@ptr mut out: [u32], from: u64, n: u64) -> u64 = "memcpy"
+    priv fn save_pixels(to: u64, @ptr from: [u32], n: u64) -> u64 = "memcpy"
+
+    priv fn retain(o: u64) -> u64 = "CFRetain"
+    priv fn release(o: u64) = "CFRelease"
+    priv fn release_later(o: u64) -> u64 = "CFAutorelease"
+    priv fn string(allocator: u64, @ptr bytes: [u8], n: i64, encoding: u32, bom: bool) -> u64 = "CFStringCreateWithBytes"
+    priv fn data(allocator: u64, bytes: u64, n: i64) -> u64 = "CFDataCreate"
+    priv fn dictionary(allocator: u64, @ptr keys: [u64], @ptr values: [u64], n: i64, key_calls: u64, value_calls: u64) -> u64 = "CFDictionaryCreate"
+    priv fn attributed(allocator: u64, text: u64, attributes: u64) -> u64 = "CFAttributedStringCreate"
+    priv fn file_url(allocator: u64, @ptr path: [u8], n: i64, folder: bool) -> u64 = "CFURLCreateFromFileSystemRepresentation"
+
+    priv fn space(name: u64) -> u64 = "CGColorSpaceCreateWithName"
+    priv fn bitmap(data: u64, w: u64, h: u64, bits: u64, stride: u64, space: u64, info: u32) -> u64 = "CGBitmapContextCreate"
+    priv fn bitmap_image(ctx: u64) -> u64 = "CGBitmapContextCreateImage"
+    priv fn save(ctx: u64) = "CGContextSaveGState"
+    priv fn restore(ctx: u64) = "CGContextRestoreGState"
+    priv fn translate(ctx: u64, x: f64, y: f64) = "CGContextTranslateCTM"
+    priv fn scale(ctx: u64, x: f64, y: f64) = "CGContextScaleCTM"
+    priv fn smooth_fonts(ctx: u64, on: bool) = "CGContextSetShouldSmoothFonts"
+    priv fn subpixel_fonts(ctx: u64, on: bool) = "CGContextSetShouldSubpixelPositionFonts"
+    priv fn quantize_fonts(ctx: u64, on: bool) = "CGContextSetShouldSubpixelQuantizeFonts"
+    priv fn interpolation(ctx: u64, quality: i32) = "CGContextSetInterpolationQuality"
+    priv fn fill_space(ctx: u64, space: u64) = "CGContextSetFillColorSpace"
+    priv fn stroke_space(ctx: u64, space: u64) = "CGContextSetStrokeColorSpace"
+    priv fn fill_color(ctx: u64, @ptr rgba: [f64]) = "CGContextSetFillColor"
+    priv fn stroke_color(ctx: u64, @ptr rgba: [f64]) = "CGContextSetStrokeColor"
+    priv fn line_width(ctx: u64, w: f64) = "CGContextSetLineWidth"
+    priv fn line_cap(ctx: u64, cap: i32) = "CGContextSetLineCap"
+    priv fn rounded(x: f64, y: f64, w: f64, h: f64, rx: f64, ry: f64, @ptr transform: Option<[f64]>) -> u64 = "CGPathCreateWithRoundedRect"
+    priv fn path_release(p: u64) = "CGPathRelease"
+    priv fn add_path(ctx: u64, p: u64) = "CGContextAddPath"
+    priv fn add_rect(ctx: u64, x: f64, y: f64, w: f64, h: f64) = "CGContextAddRect"
+    priv fn move_to(ctx: u64, x: f64, y: f64) = "CGContextMoveToPoint"
+    priv fn line_to(ctx: u64, x: f64, y: f64) = "CGContextAddLineToPoint"
+    priv fn fill_path(ctx: u64) = "CGContextFillPath"
+    priv fn stroke_path(ctx: u64) = "CGContextStrokePath"
+    priv fn clip(ctx: u64) = "CGContextClip"
+    priv fn fill_rect(ctx: u64, x: f64, y: f64, w: f64, h: f64) = "CGContextFillRect"
+    priv fn fill_ellipse(ctx: u64, x: f64, y: f64, w: f64, h: f64) = "CGContextFillEllipseInRect"
+    priv fn draw_image(ctx: u64, x: f64, y: f64, w: f64, h: f64, image: u64) = "CGContextDrawImage"
+    priv fn provider(data: u64) -> u64 = "CGDataProviderCreateWithCFData"
+    priv fn mask(w: u64, h: u64, bits: u64, pixel_bits: u64, stride: u64, provider: u64, @ptr decode: [f64], smooth: bool) -> u64 = "CGImageMaskCreate"
+
+    priv fn font(name: u64, size: f64, @ptr transform: Option<[f64]>) -> u64 = "CTFontCreateWithName"
+    priv fn cap_height(font: u64) -> f64 = "CTFontGetCapHeight"
+    priv fn line(text: u64) -> u64 = "CTLineCreateWithAttributedString"
+    priv fn truncated(line: u64, width: f64, kind: u32, token: u64) -> u64 = "CTLineCreateTruncatedLine"
+    priv fn line_size(line: u64, @ptr ascent: Option<[f64]>, @ptr descent: Option<[f64]>, @ptr leading: Option<[f64]>) -> f64 = "CTLineGetTypographicBounds"
+    priv fn text_matrix(ctx: u64, @ptr m: [f64]) = "CGContextSetTextMatrix"
+    priv fn text_position(ctx: u64, x: f64, y: f64) = "CGContextSetTextPosition"
+    priv fn draw_line(line: u64, ctx: u64) = "CTLineDraw"
+
+    priv fn png(url: u64, kind: u64, count: u64, options: u64) -> u64 = "CGImageDestinationCreateWithURL"
+    priv fn png_add(d: u64, image: u64, properties: u64) = "CGImageDestinationAddImage"
+    priv fn png_finish(d: u64) -> bool = "CGImageDestinationFinalize"
+
+    priv fn pool() -> u64 = "objc_autoreleasePoolPush"
+    priv fn drain(pool: u64) = "objc_autoreleasePoolPop"
+    priv fn class(name: std.ffi.CStr) -> u64 = "objc_getClass"
+    priv fn sel(name: std.ffi.CStr) -> u64 = "sel_registerName"
+    // One declaration per message signature: arm64 needs exact, non-variadic calls.
+    priv fn send(o: u64, s: u64) -> u64 = "objc_msgSend"
+    priv fn send_id(o: u64, s: u64, a: u64) -> u64 = "objc_msgSend"
+    priv fn send_ids(o: u64, s: u64, a: u64, b: u64) -> u64 = "objc_msgSend"
+    priv fn send_flag(o: u64, s: u64, a: u64, b: bool) -> u64 = "objc_msgSend"
+    priv fn send_pid(o: u64, s: u64, pid: i32) -> u64 = "objc_msgSend"
+    priv fn send_reals(o: u64, s: u64, a: f64, b: f64) -> u64 = "objc_msgSend"
+    priv fn send_rect(o: u64, s: u64, x: f64, y: f64, w: f64, h: f64) = "objc_msgSend"
+    priv fn send_test(o: u64, s: u64, a: u64) -> bool = "objc_msgSend"
+    priv fn send_size(o: u64, s: u64) -> Size = "objc_msgSend"
+}
+
+@repr(C)
+@derive(Copy)
+priv struct Size { w: f64, h: f64 }
+
+// Autorelease pools wrap every call that reaches AppKit or CoreText, because the drawing
+// thread may not have a pool of its own.
+priv fn text_object(s: str) -> u64 needs { Native } {
+    let bytes: [u8] = s
+    Native.string(0, bytes, bytes.len().to_i64(), 0x08000100, false) // UTF-8
+}
+
+// The value of an exported framework constant such as kCTFontAttributeName, or 0.
+priv fn constant(name: std.ffi.CStr) -> u64 needs { Native } {
+    let at = Native.symbol(-2, name) // RTLD_DEFAULT
+    if at == 0 { return 0u64 }
+    let out: [u64; 1] = [0]
+    let _ = Native.load_word(mut out, at, 8)
+    out[0]
+}

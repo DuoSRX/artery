@@ -1,0 +1,158 @@
+namespace artery
+
+priv fn wire_strength(m: Model, ch: mixer.Channel, idx: u64) -> f32 {
+    if !routed(m, idx, ch) { return 0.0 }
+    if idx == m.outputs.len() { return mixer.recording(ch) }
+    mixer.monitor(m.mix, ch)
+}
+
+priv fn wire_list(m: Model) -> Vec<liquid.Cable> {
+    let cables: Vec<liquid.Cable> = []
+    let last = std.num.min(m.first + RACK, m.sources.len())
+    let ports = std.num.min(RACK - 1, m.outputs.len())
+    for i in m.first..last {
+        let a = m.sources[i]
+        let ch = mixer.channel(m.mix, a.id)
+        let y = rack_y(i - m.first)
+        for port in 0..(ports + 1) {
+            let idx = if port == ports { m.outputs.len() } else { m.out_first + port }
+            if !routed(m, idx, ch) { continue }
+            let gain = wire_strength(m, ch, idx)
+            // Preserve a thin cable for a connected but muted route.
+            cables.push(liquid.Cable {
+                ax: FROM_X, ay: y, bx: TO_X, by: out_y(m, port),
+                amount: std.f32.max(0.07, gain), level: if gain > 0.0 { a.peak } else { 0.0 },
+                seed: (i * 257 + idx).to_u32(), selected: i == m.selected
+            })
+        }
+        if m.drag == .Cable && m.selected == i && m.x > FROM_X + 2.0 {
+            let bx = std.f32.clamp(m.x, FROM_X + 2.5, TO_X)
+            let by = std.f32.clamp(m.y, 99.0, 475.0)
+            cables.push(liquid.Cable {
+                ax: FROM_X, ay: y, bx, by, amount: 0.75, level: 0.25, seed: 0x0fffffff, selected: true
+            })
+        }
+    }
+    cables
+}
+
+priv fn led_meter(c: u64, x: f32, y: f32, peak: f32) needs { paint.Native } {
+    let lit = std.f32.round(std.f32.sqrt(unit(peak)) * 30.0).to_u64()
+    for i in 0..30 {
+        let ink: u32 = if i >= lit { 0xff493a39 }
+            else if i > 25 { 0xffffa168 } else if i > 18 { 0xffff4e34 } else { 0xfffc1813 }
+        paint.rect(c, x + 5.0 * i.to_f32(), y, 3.1, 6.0, 0.5, ink)
+    }
+}
+
+priv fn node(c: u64, x: f32, y: f32, hot: bool, focused: bool, hover: bool) needs { paint.Native } {
+    let top: u32 = if focused { 0xff6c191b } else if hot { 0xff422020 } else if hover { 0xff382e2e } else { 0xff292325 }
+    let bottom: u32 = if focused { 0xff451415 } else if hot { 0xff2d1517 } else { 0xff1c1719 }
+    let edge: u32 = if focused { HOT } else if hot { 0xff8e4843 } else if hover { 0xffa58b85 } else { 0xff554445 }
+    paint.rect(c, x, y - 26.0, 183.0, 59.0, 12.0, 0x4a000000)
+    paint.gradient(c, x, y - 29.0, 183.0, 58.0, 12.0, top, bottom)
+    paint.stroke(c, x, y - 29.0, 183.0, 58.0, 12.0, 0.9, edge)
+}
+
+priv fn socket(c: u64, x: f32, y: f32, active: bool) needs { paint.Native } {
+    paint.circle(c, x, y + 1.0, 8.5, 0xc6050404)
+    paint.circle(c, x, y, 8.0, if active { 0xffa24541 } else { 0xff654b47 })
+    paint.circle(c, x, y, 6.6, 0xff120707)
+    if active { paint.circle(c, x, y, 12.0, 0x22ff0b0b) }
+}
+
+priv fn pulse_line(c: u64) needs { paint.Native } {
+    let x: [f32; 10] = [329.0, 344.0, 347.0, 350.0, 354.0, 358.0, 362.0, 365.0, 367.0, 387.0]
+    let y: [f32; 10] = [88.0, 88.0, 84.0, 91.0, 80.0, 96.0, 85.0, 89.0, 88.0, 88.0]
+    for i in 0..9 { paint.line(c, x[i], y[i], x[i + 1], y[i + 1], 1.1, 0xffeb3933) }
+}
+
+priv fn rack_source(c: u64, m: Model, i: u64) needs { paint.Native } {
+    let a = m.sources[i]
+    let ch = mixer.channel(m.mix, a.id)
+    let y = rack_y(i - m.first)
+    let connected = ch.record || (ch.listen && destination(m, ch).is_some())
+    node(c, 24.0, y, false, m.selected == i, over(m, 22.0, y - 31.0, 195.0, 62.0))
+    source_icon(c, a, 36.0, y - 18.0, 20.0)
+    label(c, 63.0, y - 7.5, 90.0, a.name, 13.5, 1, INK)
+    let value = if source_error(m, i) { "!" } else if ch.muted { "Off" } else { "${ch.level}%" }
+    right(c, 190.0, y - 7.5, 42.0, value, 10.5, 3, if source_error(m, i) { HOT } else { SUB })
+    led_meter(c, 37.0, y + 11.0, if ch.muted { 0.0 } else { a.peak })
+    socket(c, FROM_X, y, connected)
+}
+
+priv fn rack_output(c: u64, m: Model, row: u64, idx: u64) needs { paint.Native } {
+    let y = out_y(m, row)
+    let recorder = idx == m.outputs.len()
+    let ch = current(m)
+    let selected = ch.id != "" && routed(m, idx, ch)
+    let hot = over(m, 493.0, y - 30.0, 206.0, 60.0)
+    let name = if recorder { "Recording" } else { m.outputs[idx].name.clone() }
+    let symbol = if recorder { "record.circle" } else { output_symbol(name) }
+    let peak: f32 = 0.0
+    let linked = false
+    for a in m.sources {
+        let chan = mixer.channel(m.mix, a.id)
+        if !routed(m, idx, chan) { continue }
+        linked = true
+        peak = std.f32.max(peak, a.peak)
+    }
+    if recorder && !m.preview { peak = m.record_peak }
+    node(c, TO_X, y, selected, hot && m.drag == .Cable, hot)
+    glyph(c, 536.0, y - 7.0, 18.0, symbol, if selected || (recorder && m.recording) { HOT } else { SUB })
+    label(c, 552.0, y - 7.0, 111.0, name, 13.0, 1, INK)
+    if selected { glyph(c, 676.0, y - 7.0, 14.0, "checkmark", 0xffff8372) }
+    led_meter(c, 526.0, y + 11.0, peak)
+    socket(c, TO_X, y, linked)
+}
+
+priv fn board(mut s: Surface, m: Model, seconds: f32) needs { paint.Native } {
+    let c = s.canvas
+    let wires = wire_list(m)
+    let t = if m.mix.prefs.reduce_motion { 0.0 } else { seconds }
+    paint.replace_pixels(c, s.base.data)
+    paint.copy_pixels(c, mut s.frame)
+    liquid.render(mut s.vessels, mut s.frame, s.base.w, s.base.h, 2.0, wires, t)
+    paint.replace_pixels(c, s.frame)
+    heading(c, m)
+    paint.line(c, 0.0, 64.0, 716.0, 64.0, 0.75, DIM)
+    label(c, 24.0, 88.0, 150.0, "SOURCES", 11.0, 3, SUB)
+    right(c, 692.0, 88.0, 151.0, "OUTPUTS", 11.0, 3, SUB)
+    pulse_line(c)
+    if m.sources.len() > RACK { draw_pages(c, 170.0, 88.0, m.first > 0, m.first + RACK < m.sources.len()) }
+    if m.outputs.len() >= RACK { draw_pages(c, 528.0, 88.0, m.out_first > 0, m.out_first + RACK - 1 < m.outputs.len()) }
+    let end = std.num.min(m.first + RACK, m.sources.len())
+    for i in m.first..end { rack_source(c, m, i) }
+    let count = std.num.min(m.outputs.len(), RACK - 1)
+    for j in 0..count { rack_output(c, m, j, m.out_first + j) }
+    rack_output(c, m, count, m.outputs.len())
+    if m.sources.len() == 0 { empty_state(c, 252.0, 277.0) }
+    let guide = if m.recording { "Recording selected sources  ·  Listening controls only change what you hear" }
+        else if m.drag == .Cable { "Release on an output to toggle the connection" }
+        else { "Drag a source to an output, or select both to toggle a route" }
+    center(c, 358.0, 491.5, 680.0, guide, 12.0, 0, SUB)
+    paint.line(c, 0.0, 514.0, 716.0, 514.0, 0.75, DIM)
+    let ch = current(m)
+    let active = ch.listen && !ch.muted && (m.mix.solo == "" || m.mix.solo == ch.id)
+    if ch.id != "" {
+        label(c, 24.0, 548.0, 115.0, m.sources[m.selected].name, 14.0, 1, INK)
+        chevron(c, 147.0, 548.0, SUB)
+        tube(c, BUS_LEFT, BUS_RIGHT, 548.0, ch.level, true, active)
+        right(c, 633.0, 548.0, 65.0, gain_label(m, ch), 10.5, 3, if active { INK } else { FAINT })
+        solo_badge(c, 652.0, 548.0, ch.id == m.mix.solo, over(m, 635.0, 531.0, 34.0, 34.0))
+        speaker(c, 684.0, 548.0, ch.muted, over(m, 669.0, 531.0, 32.0, 34.0))
+    } else { label(c, 24.0, 548.0, 620.0, "No source selected", 13.0, 0, SUB) }
+    paint.copy_pixels(c, mut s.frame)
+    if ch.id != "" { thumb(mut s, BUS_LEFT, BUS_RIGHT, 548.0, ch.level, true, active) }
+    let seen: [bool; 5] = [false; 5]
+    for cable in wires {
+        stamp(mut s.frame, s.base.w, s.port, cable.ax - 6.5, cable.ay - 6.5)
+        if cable.bx != TO_X { continue }
+        for j in 0..(count + 1) {
+            if !seen[j] && cable.by == out_y(m, j) {
+                stamp(mut s.frame, s.base.w, s.port, TO_X - 6.5, cable.by - 6.5)
+                seen[j] = true
+            }
+        }
+    }
+}

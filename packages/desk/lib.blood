@@ -1,0 +1,196 @@
+/// A menu bar host for one software-rendered interface: a status item, a panel under it and a
+/// titled window. Call everything on the main thread, under `provide { desk.Native }`.
+namespace desk
+
+pub const NONE: u32 = 0
+pub const STATUS: u32 = 1
+pub const DOWN: u32 = 2
+pub const DRAG: u32 = 3
+pub const UP: u32 = 4
+pub const HOVER: u32 = 5
+pub const SCROLL: u32 = 6
+pub const KEY: u32 = 7
+pub const DISMISSED: u32 = 8
+pub const TERMINATE: u32 = 9
+pub const BALANCE_LEFT: u32 = 10
+pub const BALANCE_RESET: u32 = 11
+pub const BALANCE_RIGHT: u32 = 12
+
+/// `x` and `y` are points from the view's top left; a `HOVER` at (-1, -1) means the pointer left.
+/// `delta` is a scroll in points, positive up. `key` is a virtual key code, `mods` NSEvent flags.
+@derive(Copy)
+@repr(C)
+pub struct Event {
+    pub kind: u32 = 0
+    pub x: f32 = 0.0
+    pub y: f32 = 0.0
+    pub delta: f32 = 0.0
+    pub key: u32 = 0
+    pub mods: u32 = 0
+}
+
+priv const MAX_SIDE: u32 = 16384
+
+/// Starts the app and puts its icon in the menu bar. 0 off the main thread or without a desktop session.
+pub fn open() -> u64 needs { Native } {
+    if Native.on_main() == 0 { return 0 }
+    let session = Native.session()
+    if session == 0 { return 0 }
+    Native.cf_release(session)
+
+    let pool = Native.pool_push()
+    defer Native.pool_pop(pool)
+    let app = call(cls(c"NSApplication"), c"sharedApplication")
+    let views = view_class()
+    let panels = panel_class()
+    let host = host_alloc()
+    if app == 0 || views == 0 || panels == 0 || host == 0 {
+        if host != 0 { Native.free(host) }
+        return 0
+    }
+    set(host, APP, app)
+    set(host, MODE, Native.retain(text(c"kCFRunLoopDefaultMode")))
+    set(host, SPACE, Native.retain(call(cls(c"NSColorSpace"), c"sRGBColorSpace")))
+    set(host, TINT, 1 << 32) // no pixel is this wide
+
+    tell1(app, c"setActivationPolicy:", 1) // accessory: no Dock icon, no menu bar of its own
+    make_panel(host, panels, views)
+    make_board(host, views)
+    let target = get(host, PANEL_VIEW)
+    tell1(app, c"setMainMenu:", key_menu(target))
+    tell1(app, c"setDelegate:", target)
+    if !Native.ask(call(cls(c"NSRunningApplication"), c"currentApplication"), sel(c"isFinishedLaunching")) {
+        tell(app, c"finishLaunching")
+    }
+    // After finishLaunching, which installs NSApplication's own handler. 'aevt', 'quit'
+    Native.on_apple_event(
+        call(cls(c"NSAppleEventManager"), c"sharedAppleEventManager"),
+        sel(c"setEventHandler:andSelector:forEventClass:andEventID:"),
+        target, sel(c"deskQuit:reply:"), 0x61657674, 0x71756974,
+    )
+    make_item(host, target)
+    host
+}
+
+/// Shows view 1 (the panel) or 2 (the window) at `width` by `height` points, or hides both with 0.
+/// It appears with its first `present`, or at the next `poll`. Repeating a call does nothing.
+pub fn show(host: u64, view_id: u32, width: u32, height: u32) needs { Native } {
+    if host == 0 || Native.on_main() == 0 || view_id > 2 { return }
+    let pool = Native.pool_push()
+    defer Native.pool_pop(pool)
+    let wanted = view_id.to_u64()
+    let shown = get(host, SHOWN)
+    if wanted == 0 {
+        if shown != 0 {
+            hide(host)
+            drop_input(host)
+        }
+        return
+    }
+    if width == 0 || height == 0 || width > MAX_SIDE || height > MAX_SIDE { return }
+    let same_size = get(host, WIDTH) == width.to_u64() && get(host, HEIGHT) == height.to_u64()
+    if shown == wanted && same_size { return }
+    if shown != wanted {
+        put_away(host)
+        drop_input(host)
+        set(host, PENDING, 1)
+    }
+    set(host, SHOWN, wanted)
+    set(host, WIDTH, width.to_u64())
+    set(host, HEIGHT, height.to_u64())
+    let size = Size { w: width.to_f64(), h: height.to_f64() }
+    if wanted == 1 { size_panel(host, size) } else { size_board(host, size) }
+}
+
+/// Copies `pixels` (0xAARRGGBB, drawn opaque) onto the shown view. Ignored when nothing is shown
+/// or when there are fewer than `width * height` of them.
+pub fn present(host: u64, pixels: [u32], width: u32, height: u32) needs { Native } {
+    if host == 0 || Native.on_main() == 0 || width == 0 || height == 0 { return }
+    if width > MAX_SIDE || height > MAX_SIDE { return }
+    let w = width.to_u64()
+    let h = height.to_u64()
+    let shown = get(host, SHOWN)
+    if shown == 0 || pixels.len() < w * h { return }
+    let pool = Native.pool_push()
+    defer Native.pool_pop(pool)
+
+    let image = picture(host, pixels, w, h, 0x2006) // little-endian words, first byte skipped
+    if image == 0 { return }
+    defer Native.cf_release(image)
+    let changes = cls(c"CATransaction")
+    tell(changes, c"begin")
+    tell1(call(shown_view(host), c"layer"), c"setContents:", image)
+    tell(changes, c"commit")
+
+    if shown == 2 { tint_board(host, pixels[0]) }
+    reveal(host)
+    if shown == 1 && get(host, RESHADOW) != 0 {
+        set(host, RESHADOW, 0)
+        tell(changes, c"flush")
+        tell(get(host, PANEL), c"invalidateShadow")
+    }
+}
+
+/// Runs AppKit until there is an event or `wait_ms` passes. Returns kind 0 when nothing happened.
+pub fn poll(host: u64, wait_ms: u32) -> Event needs { Native } {
+    if host == 0 || Native.on_main() == 0 { return Event {} }
+    let pool = Native.pool_push()
+    defer Native.pool_pop(pool)
+    reveal(host)
+    let app = get(host, APP)
+    let dates = cls(c"NSDate")
+    let now = call(dates, c"distantPast")
+    let until = if wait_ms == 0 || queued(host) { now } else {
+        Native.from_num(dates, sel(c"dateWithTimeIntervalSinceNow:"), wait_ms.to_f64() / 1000.0)
+    }
+    // Wait for the first event worth reporting, then take what else has arrived, so that moves
+    // merge. The limit keeps a long drag from holding the caller.
+    let after: u64 = 0
+    while after < 32 {
+        let event = Native.next_event(
+            app, sel(c"nextEventMatchingMask:untilDate:inMode:dequeue:"), std.u64.MAX,
+            if queued(host) { now } else { until }, get(host, MODE), true,
+        )
+        if event == 0 { break }
+        dispatch(host, app, event)
+        if queued(host) { after = after + 1 }
+    }
+    tell(app, c"updateWindows")
+    pop(host)
+}
+
+/// Removes the icon, windows and hot keys. `host` is invalid afterwards.
+pub fn close(host: u64) needs { Native } {
+    if host == 0 || Native.on_main() == 0 { return }
+    let pool = Native.pool_push()
+    defer Native.pool_pop(pool)
+    hide(host)
+    remove_keys(host)
+    let app = get(host, APP)
+    Native.off_apple_event(
+        call(cls(c"NSAppleEventManager"), c"sharedAppleEventManager"),
+        sel(c"removeEventHandlerForEventClass:andEventID:"), 0x61657674, 0x71756974,
+    )
+    tell1(app, c"setDelegate:", 0)
+    tell1(app, c"setMainMenu:", 0)
+    tell1(get(host, BUTTON), c"setTarget:", 0)
+    tell1(call(cls(c"NSStatusBar"), c"systemStatusBar"), c"removeStatusItem:", get(host, ITEM))
+    for slot in [PANEL, BOARD] {
+        tell1(get(host, slot), c"setDelegate:", 0)
+        tell(get(host, slot), c"close")
+    }
+    // A view can outlive this pool, so make its callbacks inert before the host goes.
+    for slot in [PANEL_VIEW, BOARD_VIEW] { let _ = Native.ivar_set(get(host, slot), c"_desk", 0) }
+    for slot in [PANEL_VIEW, BOARD_VIEW, PANEL, BOARD, ITEM, MODE, SPACE] { Native.release(get(host, slot)) }
+    Native.free(host)
+}
+
+/// Reveal the recording destination only in response to the user's menu action.
+pub fn reveal_recordings() -> bool needs { Native } {
+    let pool = Native.pool_push()
+    defer Native.pool_pop(pool)
+    let path = call(text(c"~/Music/Artery"), c"stringByExpandingTildeInPath")
+    let url = call1(cls(c"NSURL"), c"fileURLWithPath:" , path)
+    let ws = call(cls(c"NSWorkspace"), c"sharedWorkspace")
+    (call1(ws, c"openURL:", url) & 1) == 1
+}

@@ -1,0 +1,137 @@
+namespace artery
+
+priv const INK: u32 = 0xfffff4ee
+priv const SUB: u32 = 0xffc8b9b5
+priv const FAINT: u32 = 0xffa99794
+priv const HOT: u32 = 0xffff5146
+priv const DIM: u32 = 0x22ffddd7
+priv const PANEL_RADIUS: f32 = 19.0
+
+priv struct Surface {
+    canvas: u64
+    base: Sprite
+    frame: Vec<u32>
+    ruby: Sprite
+    onyx: Sprite
+    knob: Sprite
+    dark_knob: Sprite
+    port: Sprite
+    vessels: liquid.Renderer
+}
+
+priv fn create_surface(board: bool) -> Surface needs { paint.Native } {
+    let base = background(board)
+    let c = paint.create(base.w / SCALE, base.h / SCALE, 2.0)
+    let logo = drop(65)
+    stamp(mut base.data, base.w, logo, if board { 19.0 } else { 16.0 }, 14.0)
+    if !board { stamp(mut base.data, base.w, dial_texture(), DIAL_X - 58.0, DIAL_Y - 58.0) }
+    let frame = Vec.filled<u32>(base.data.len(), 0)
+    Surface { canvas: c, base, frame, ruby: bead(30, true), onyx: bead(30, false),
+              knob: bead(40, true), dark_knob: bead(40, false), port: bead(26, true), vessels: liquid.create() }
+}
+
+priv fn label(c: u64, x: f32, y: f32, w: f32, value: str, size: f32, style: u32, color: u32)
+        needs { paint.Native } {
+    paint.text(c, x, y, w, value, size, style, color, 0)
+}
+
+priv fn center(c: u64, x: f32, y: f32, w: f32, value: str, size: f32, style: u32, color: u32)
+        needs { paint.Native } {
+    paint.text(c, x, y, w, value, size, style, color, 1)
+}
+
+priv fn right(c: u64, x: f32, y: f32, w: f32, value: str, size: f32, style: u32, color: u32)
+        needs { paint.Native } {
+    paint.text(c, x, y, w, value, size, style, color, 2)
+}
+
+priv fn glyph(c: u64, cx: f32, cy: f32, d: f32, name: str, tint: u32) needs { paint.Native } {
+    let _ = paint.symbol(c, cx - d * 0.5, cy - d * 0.5, d, name, tint)
+}
+
+priv fn chevron(c: u64, cx: f32, cy: f32, tint: u32) needs { paint.Native } {
+    paint.line(c, cx - 3.3, cy - 1.35, cx, cy + 1.35, 1.25, tint)
+    paint.line(c, cx, cy + 1.35, cx + 3.3, cy - 1.35, 1.25, tint)
+}
+
+priv fn chip(c: u64, x: f32, y: f32, w: f32, h: f32, hot: bool, selected: bool) needs { paint.Native } {
+    let top: u32 = if selected { 0xff563035 } else if hot { 0xff453737 } else { 0xff312727 }
+    let end: u32 = if selected { 0xff3c2023 } else if hot { 0xff332829 } else { 0xff241d1e }
+    paint.rect(c, x, y + 1.5, w, h, 9.0, 0x33000000)
+    paint.gradient(c, x, y, w, h, 9.0, top, end)
+    paint.stroke(c, x, y, w, h, 9.0, 0.8, if selected { 0x99fa645e } else { 0x31ffffff })
+}
+
+priv fn output_symbol(name: str) -> str {
+    let n = name.lower()
+    if n.contains("airpods") { return "airpodspro" }
+    if n.contains("head") || n.contains("buds") || n.contains("beats") { return "headphones" }
+    if n.contains("blackhole") || n.contains("loopback") { return "waveform" }
+    if n.contains("macbook") { return "laptopcomputer" }
+    if n.contains("display") { return "display" }
+    "hifispeaker.fill"
+}
+
+priv fn source_icon(c: u64, a: Source, x: f32, y: f32, d: f32) needs { paint.Native } {
+    if a.pid != 0 && paint.app_icon(c, a.pid, x - d * 0.08, y - d * 0.08, d * 1.16) { return }
+    let n = a.name.lower()
+    let background_color: u32 = if n.contains("discord") { 0xff5865f2 }
+        else if n == "game" { 0xffde3715 } else if n == "spotify" { 0xff101613 }
+        else if n == "safari" { 0xff267dd8 } else { 0xff4a424a }
+    let symbol = if n.contains("discord") { "bubble.left.and.bubble.right.fill" }
+        else if n == "game" { "gamecontroller.fill" } else if n == "spotify" { "music.note" }
+        else if n == "safari" { "safari.fill" } else { "waveform" }
+    let accent: u32 = if n == "spotify" { 0xff1ed760 } else { 0xfffff4ed }
+    paint.rect(c, x, y, d, d, d * 0.26, background_color)
+    paint.gradient(c, x, y, d, d, d * 0.26, 0x27ffffff, 0x00ffffff)
+    paint.stroke(c, x, y, d, d, d * 0.26, 0.7, 0x34ffffff)
+    glyph(c, x + d * 0.5, y + d * 0.5, d * 0.73, symbol, accent)
+}
+
+priv fn speaker(c: u64, x: f32, y: f32, muted: bool, hot: bool) needs { paint.Native } {
+    if muted || hot { paint.rect(c, x - 13.0, y - 13.0, 26.0, 26.0, 7.0, if muted { 0x31ff5045 } else { 0x1affffff }) }
+    glyph(c, x, y, 18.0, if muted { "speaker.slash.fill" } else { "speaker.wave.2.fill" }, if muted { HOT } else { INK })
+}
+
+priv fn solo_badge(c: u64, x: f32, y: f32, active: bool, hot: bool) needs { paint.Native } {
+    if active || hot { paint.rect(c, x - 10.5, y - 10.5, 21.0, 21.0, 6.0, if active { 0xfff5bb72 } else { 0x30ffffff }) }
+    paint.stroke(c, x - 10.5, y - 10.5, 21.0, 21.0, 6.0, 0.75, 0x4effffff)
+    center(c, x, y, 16.0, "S", 10.0, 1, if active { 0xff351f09 } else { SUB })
+}
+
+priv fn tube(c: u64, l: f32, r: f32, y: f32, percent: u32, large: bool, active: bool) needs { paint.Native } {
+    let w = r - l
+    let fill = w * percent.to_f32() / 100.0
+    let t: f32 = if large { 5.0 } else { 3.8 }
+    let top = y - t
+    paint.rect(c, l - 1.0, top, w + 2.0, 2.0 * t + 1.5, t, 0x1effffff)
+    paint.gradient(c, l, top, w, 2.0 * t, t, 0xff040304, 0xff170f10)
+    if fill > 0.3 {
+        if active {
+            paint.rect(c, l - 1.0, top - 1.8, fill + 2.0, 2.0 * t + 3.6, t + 2.0, 0x24ff1514)
+            paint.gradient(c, l, top, fill, t * 2.0, t, 0xffff6952, 0xff8e0008)
+            paint.rect(c, l, top + t * 0.49, fill, t * 0.92, t * 0.47, 0xeffd130e)
+            paint.rect(c, l + 1.2, top + 1.1, std.f32.max(0.0, fill - 1.2), 1.0, 0.5, 0xd1ffe5c9)
+            paint.rect(c, l + 1.5, y + t - 1.2, std.f32.max(0.0, fill - 1.5), 0.8, 0.4, 0x8bff5f50)
+        } else {
+            paint.gradient(c, l, top, fill, 2.0 * t, t, 0xff615b5a, 0xff252222)
+            paint.rect(c, l + 1.0, top + 1.2, std.f32.max(0.0, fill - 1.0), 0.75, 0.4, 0x7fffffff)
+        }
+    }
+    let rad: f32 = if large { 10.0 } else { 7.5 }
+    paint.circle(c, l + fill, y + 1.4, rad + 1.0, 0x7d000000)
+    if active {
+        paint.circle(c, l + fill, y, rad + 4.0, 0x12ff160e)
+        paint.circle(c, l + fill, y, rad + 2.0, 0x1dff160e)
+    }
+}
+
+priv fn thumb(mut s: Surface, l: f32, r: f32, y: f32, percent: u32, large: bool, active: bool) {
+    let x = l + (r - l) * percent.to_f32() / 100.0
+    let stride = s.base.w
+    if large {
+        if active { stamp(mut s.frame, stride, s.knob, x - 10.0, y - 10.0) }
+        else { stamp(mut s.frame, stride, s.dark_knob, x - 10.0, y - 10.0) }
+    } else if active { stamp(mut s.frame, stride, s.ruby, x - 7.5, y - 7.5) }
+    else { stamp(mut s.frame, stride, s.onyx, x - 7.5, y - 7.5) }
+}

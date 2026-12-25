@@ -1,0 +1,92 @@
+namespace artery
+
+priv fn dial_point(angle: f32, r: f32) -> (f32, f32) {
+    (DIAL_X + r * std.f32.sin(angle), DIAL_Y - r * std.f32.cos(angle))
+}
+
+priv fn spoke(c: u64, a: f32, r1: f32, r2: f32, t: f32, ink: u32) needs { paint.Native } {
+    let p = dial_point(a, r1)
+    let q = dial_point(a, r2)
+    paint.line(c, p.0, p.1, q.0, q.1, t, ink)
+}
+
+priv fn track(c: u64, end: f32, t: f32, color: u32) needs { paint.Native } {
+    let steps = std.f32.max(1.0, std.f32.abs(end) * 26.0).to_u64()
+    let p = dial_point(0.0, 44.0)
+    for i in 0..steps {
+        let next = dial_point(end * (i + 1).to_f32() / steps.to_f32(), 44.0)
+        paint.line(c, p.0, p.1, next.0, next.1, t, color)
+        p = next
+    }
+}
+
+priv fn side_change(m: Model, chat_side: bool) -> str {
+    if !can_balance(m) && chat_side { return "Unavailable" }
+    let pos = m.mix.position.to_f32() * (if chat_side { -0.01 } else { 0.01 })
+    let lift = mixer.scene(m.mix).lift
+    if lift && pos > 0.0 {
+        let n = std.f32.round(60.0 * pos).to_i32()
+        return "+${n / 10}.${n % 10} dB"
+    }
+    if lift || pos >= 0.0 { return "0 dB" }
+    if pos <= -1.0 { return "Muted" }
+    let n = std.f32.round(0.0 - (200.0 * std.f32.log10(1.0 + pos))).to_i32()
+    "−${n / 10}.${n % 10} dB"
+}
+
+priv fn draw_dial(c: u64, m: Model) needs { paint.Native } {
+    let sc = mixer.scene(m.mix)
+    label(c, 22.0, 154.0, 170.0, "CHAT BALANCE", 11.0, 3, SUB)
+    paint.rect(c, 259.0, 141.0, 115.0, 28.0, 9.0, 0xff0e0a0a)
+    paint.stroke(c, 259.0, 141.0, 115.0, 28.0, 9.0, 0.6, 0x1affffff)
+    let sx = if sc.lift { 331.0 } else { 261.0 }
+    let sw = if sc.lift { 41.0 } else { 68.0 }
+    paint.gradient(c, sx, 143.0, sw, 24.0, 7.5, 0xff4e3536, 0xff332223)
+    paint.stroke(c, sx, 143.0, sw, 24.0, 7.5, 0.8, 0x65ffc7bc)
+    center(c, 295.0, 155.0, 64.0, "Headset", 11.5, 0, if sc.lift { SUB } else { INK })
+    center(c, 351.0, 155.0, 40.0, "Lift", 11.5, 0, if sc.lift { INK } else { SUB })
+
+    let angle = m.mix.position.to_f32() * 0.023561945
+    for i in 0..41 {
+        let a = (i.to_f32() - 20.0) * 0.11780972
+        let major = i % 5 == 0
+        let lit = if angle < 0.0 { a >= angle && a <= 0.0 } else { a <= angle && a >= 0.0 }
+        let tint: u32 = if lit { 0xffffa18d } else if major { 0xffd6b7ad } else { 0xff8b7471 }
+        spoke(c, a, 49.5, if major { 56.5 } else { 53.0 }, if major { 1.35 } else { 1.0 }, tint)
+    }
+    track(c, -2.35619, 5.4, 0xff080506)
+    track(c, 2.35619, 5.4, 0xff080506)
+    if m.mix.position != 0 {
+        track(c, angle, 6.3, 0x36fd2014)
+        track(c, angle, 4.0, 0xffea251e)
+        track(c, angle, 1.1, 0xffffad86)
+    }
+    paint.line(c, 194.5, 173.4, 201.5, 173.4, 1.5, 0xffffd6c2)
+    paint.line(c, 195.7, 174.9, 200.3, 174.9, 1.5, 0xffffd6c2)
+    paint.line(c, 197.2, 176.4, 198.8, 176.4, 1.5, 0xffffd6c2)
+    spoke(c, angle, 14.0, 29.0, 13.0, 0x29ff150b)
+    spoke(c, angle, 14.0, 29.0, 8.0, 0xdd430406)
+    spoke(c, angle, 14.0, 29.0, 5.7, 0xffff2416)
+    spoke(c, angle - 0.028, 14.0, 29.0, 2.3, 0xffff7b59)
+    spoke(c, angle - 0.055, 16.0, 28.0, 0.9, 0xffffe8ca)
+    let pos = m.mix.position
+    let value = if pos == 0 { "Center" } else if pos < 0 { "← ${0 - pos}" } else { "$pos →" }
+    if over(m, 146.0, 278.0, 104.0, 26.0) {
+        paint.rect(c, 150.0, 279.0, 96.0, 23.0, 6.0, 0x11ffffff)
+    }
+    center(c, DIAL_X, 290.0, 99.0, value, 11.5, 3, if pos == 0 { SUB } else { HOT })
+
+    if over(m, 12.0, 190.0, 123.0, 96.0) { paint.rect(c, 17.0, 193.0, 112.0, 89.0, 10.0, 0x0cffffff) }
+    if chat_index(m) is .Some(i) { source_icon(c, m.sources[i], 58.0, 202.0, 31.0) }
+    else {
+        paint.rect(c, 58.0, 202.0, 31.0, 31.0, 8.0, 0xff362d32)
+        glyph(c, 73.5, 217.5, 21.0, "bubble.left.and.bubble.right.fill", SUB)
+    }
+    center(c, 68.0, 248.0, 88.0, sc.chat_name, 13.0, 1, INK)
+    chevron(c, 118.0, 248.0, SUB)
+    let ldb = side_change(m, true)
+    center(c, 73.5, 268.5, 119.0, ldb, 11.0, 3, if pos < 0 { HOT } else { SUB })
+    glyph(c, 320.0, 217.5, 36.0, "gamecontroller", INK)
+    center(c, 320.0, 248.0, 132.0, "Everything else", 13.0, 1, INK)
+    center(c, 320.0, 268.5, 116.0, side_change(m, false), 11.0, 3, if pos > 0 { HOT } else { SUB })
+}

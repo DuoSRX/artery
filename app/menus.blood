@@ -36,9 +36,17 @@ priv fn choice(m: Model, kind: Menu, i: u64) -> Choice {
             1 => Choice { label: "Refresh audio devices", symbol: "arrow.clockwise" },
             2 => Choice { label: "Reduce motion", checked: m.mix.prefs.reduce_motion },
             3 => Choice { label: "Center chat balance", symbol: "dial.medium" },
-            4 => Choice { label: "Reset this scene", symbol: "arrow.uturn.backward" },
+            4 => Choice { label: "Global balance shortcuts…", symbol: "keyboard" },
+            5 => Choice { label: "Show recordings", symbol: "folder" },
+            6 => Choice { label: "Reset this scene…", symbol: "arrow.uturn.backward" },
             _ => Choice { label: "Quit Artery", symbol: "xmark.circle" },
         },
+        .Keys => Choice { label: match i {
+            1 => "⌃⌥⌘  J   K   L",
+            2 => "⌃⌥⌘  ←   ↑   →",
+            3 => "⌃⌥⌘  1   2   3",
+            _ => "Shortcuts off",
+        }, checked: m.mix.prefs.shortcuts.to_u64() == i },
         .Details => match i {
             0 => Choice { label: "Use as chat", checked: sc.chat == ch.id },
             1 => Choice { label: "Exclude from balance", checked: ch.exempt && sc.chat != ch.id },
@@ -137,20 +145,15 @@ priv fn choose(mut m: Model, i: u64) {
             1 => { m.retry = true; m.rebuild = true; notify(mut m, "Refreshing audio devices") },
             2 => { m.mix.prefs.reduce_motion = !m.mix.prefs.reduce_motion; m.changed = true },
             3 => { mixer.tilt(mut m.mix, 0) },
-            4 => {
+            4 => popup(mut m, .Keys, 122.0, 364.0),
+            5 => { m.reveal_recordings = true },
+            6 => {
                 if m.recording { notify(mut m, "Stop recording to reset a scene"); return }
-                let idx = m.mix.prefs.active
-                let name = mixer.scene(m.mix).name.clone()
-                m.mix.prefs.scenes[idx] = mixer.Scene { name }
-                m.mix.solo = ""
-                m.mix.position = 0
-                m.mix.quiet = false
-                m.changed = true
-                m.rebuild = true
-                notify(mut m, "Scene reset to system playback")
+                popup(mut m, .Reset, 0.0, 0.0)
             },
             _ => { m.quit = true },
         },
+        .Keys => { m.mix.prefs.shortcuts = i.to_u32(); m.changed = true },
         .Details => choose_detail(mut m, i),
         _ => {},
     }
@@ -159,7 +162,7 @@ priv fn choose(mut m: Model, i: u64) {
 priv fn menu_press(mut m: Model, x: f32, y: f32) {
     m.dirty = true
     let kind = m.menu.kind
-    if kind == .Access || kind == .Record || kind == .Send {
+    if kind == .Reset || kind == .Access || kind == .Record || kind == .Send {
         let dx = x - m.menu.x
         let dy = y - m.menu.y
         if kind == .Send && inside(dx, dy, 14.0, 100.0, 318.0, 44.0) {
@@ -170,6 +173,17 @@ priv fn menu_press(mut m: Model, x: f32, y: f32) {
             return
         }
         if inside(dx, dy, 183.0, 166.0, 143.0, 38.0) {
+            if kind == .Reset {
+                let idx = m.mix.prefs.active
+                let name = mixer.scene(m.mix).name.clone()
+                m.mix.prefs.scenes[idx] = mixer.Scene { name }
+                m.mix.solo = ""
+                m.mix.position = 0
+                m.mix.quiet = false
+                m.changed = true
+                m.rebuild = true
+                notify(mut m, "Scene reset to system playback")
+            }
             if kind == .Access { toggle_enabled(mut m) }
             if kind == .Record { m.request_record = true }
         }

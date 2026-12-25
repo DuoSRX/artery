@@ -1,0 +1,323 @@
+/// Building, placing and hiding the panel, the window and the status item.
+namespace desk
+
+priv fn contains(r: Rect, p: Point) -> bool {
+    p.x >= r.x && p.x <= r.x + r.w && p.y >= r.y && p.y <= r.y + r.h
+}
+
+/// Where a `size` panel hangs from `icon`, inside `screen`'s visible frame. AppKit's y points up.
+priv fn place(icon: Rect, screen: Rect, size: Size) -> Rect {
+    let ceiling = screen.y + screen.h - 4.0
+    let top = icon.y - 4.0
+    // An icon hidden by a crowded menu bar can report a frame anywhere.
+    if top > ceiling || top < screen.y + screen.h / 2.0 { top = ceiling }
+    let left = screen.x + 8.0
+    let right = std.num.max(left, screen.x + screen.w - size.w - 8.0)
+    Rect { x: std.num.clamp(icon.x + icon.w / 2.0 - size.w / 2.0, left, right), y: top - size.h, w: size.w, h: size.h }
+}
+
+priv fn method(target: u64, name: std.ffi.CStr, imp: u64, types: std.ffi.CStr) needs { Native } {
+    let _ = Native.class_method(target, sel(name), imp, types)
+}
+
+/// The content view, which is also the delegate and target of everything else here.
+priv fn view_class() -> u64 needs { Native } {
+    let known = cls(c"ArteryDeskView")
+    if known != 0 { return known }
+    let made = Native.class_new(cls(c"NSView"), c"ArteryDeskView", 0)
+    if made == 0 || !Native.class_ivar(made, c"_desk", 8, 3, c"Q") { return 0 }
+    let yes = Native.imp_yes().raw()
+    method(made, c"acceptsFirstResponder", yes, c"B@:")
+    method(made, c"acceptsFirstMouse:", yes, c"B@:@")
+    let input = Native.imp_input().raw()
+    for name in [
+        c"mouseDown:", c"mouseUp:", c"mouseDragged:", c"mouseMoved:", c"mouseEntered:",
+        c"mouseExited:", c"scrollWheel:", c"keyDown:",
+    ] { method(made, name, input, c"v@:@") }
+    method(made, c"deskStatus:", Native.imp_status().raw(), c"v@:@")
+    method(made, c"deskClose:", Native.imp_close_key().raw(), c"v@:@")
+    method(made, c"deskQuit:reply:", Native.imp_quit().raw(), c"v@:@@")
+    method(made, c"windowShouldClose:", Native.imp_should_close().raw(), c"B@:@")
+    method(made, c"windowDidResignKey:", Native.imp_resign().raw(), c"v@:@")
+    method(made, c"applicationShouldTerminate:", Native.imp_terminate().raw(), c"Q@:@")
+    method(made, c"applicationShouldHandleReopen:hasVisibleWindows:", Native.imp_reopen().raw(), c"B@:@B")
+    Native.class_ready(made)
+    made
+}
+
+/// A borderless panel refuses the keyboard unless a subclass says otherwise.
+priv fn panel_class() -> u64 needs { Native } {
+    let known = cls(c"ArteryDeskPanel")
+    if known != 0 { return known }
+    let made = Native.class_new(cls(c"NSPanel"), c"ArteryDeskPanel", 0)
+    if made == 0 { return 0 }
+    method(made, c"canBecomeKeyWindow", Native.imp_yes().raw(), c"B@:")
+    Native.class_ready(made)
+    made
+}
+
+priv fn make_window(class: u64, style: u64) -> u64 needs { Native } {
+    let window = Native.init_window(
+        call(class, c"alloc"), sel(c"initWithContentRect:styleMask:backing:defer:"),
+        Rect { x: 0.0, y: 0.0, w: 320.0, h: 320.0 }, style, 2, true,
+    )
+    flag(window, c"setReleasedWhenClosed:", false)
+    window
+}
+
+/// A view that hosts its own layer, so AppKit never redraws over what `present` puts there.
+priv fn make_view(host: u64, views: u64, window: u64) -> u64 needs { Native } {
+    let made = Native.with_rect(call(views, c"alloc"), sel(c"initWithFrame:"), Rect { x: 0.0, y: 0.0, w: 320.0, h: 320.0 })
+    let _ = Native.ivar_set(made, c"_desk", host)
+    let layer = call(cls(c"CALayer"), c"layer")
+    tell1(layer, c"setContentsGravity:", text(c"resize"))
+    // Core Animation would otherwise fade each frame into the next, and stretch on every resize.
+    let still = call(cls(c"NSMutableDictionary"), c"dictionary")
+    let none = call(cls(c"NSNull"), c"null")
+    for key in [c"contents", c"bounds", c"position"] { let _ = Native.msg2(still, sel(c"setObject:forKey:"), none, text(key)) }
+    tell1(layer, c"setActions:", still)
+    tell1(made, c"setLayer:", layer)
+    flag(made, c"setWantsLayer:", true)
+    // Enter, exit and move, whether or not Artery is the active app, over the visible rect.
+    let area = Native.init_area(
+        call(cls(c"NSTrackingArea"), c"alloc"), sel(c"initWithRect:options:owner:userInfo:"),
+        Rect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 }, 0x283, made, 0,
+    )
+    tell1(made, c"addTrackingArea:", area)
+    Native.release(area)
+    tell1(window, c"setContentView:", made)
+    tell1(window, c"setDelegate:", made)
+    let _ = call1(window, c"makeFirstResponder:", made)
+    made
+}
+
+priv fn make_panel(host: u64, panels: u64, views: u64) needs { Native } {
+    let panel = make_window(panels, 128) // borderless, non-activating
+    let view_ref = make_view(host, views, panel)
+    set(host, PANEL, panel)
+    set(host, PANEL_VIEW, view_ref)
+    tell1(panel, c"setLevel:", 25) // status bar
+    tell1(panel, c"setAnimationBehavior:", 2) // none, like a menu
+    tell1(panel, c"setCollectionBehavior:", 0x14a) // follows Spaces, over full screen, not cycled
+    flag(panel, c"setHidesOnDeactivate:", false)
+    flag(panel, c"setOpaque:", false)
+    flag(panel, c"setHasShadow:", true)
+    tell1(panel, c"setBackgroundColor:", call(cls(c"NSColor"), c"clearColor"))
+    tell1(panel, c"setTitle:", text(c"Artery"))
+    let layer = call(view_ref, c"layer")
+    let _ = Native.from_num(layer, sel(c"setCornerRadius:"), 18.0)
+    tell1(layer, c"setCornerCurve:", text(c"continuous"))
+    flag(layer, c"setMasksToBounds:", true)
+}
+
+priv fn make_board(host: u64, views: u64) needs { Native } {
+    let board = make_window(cls(c"NSWindow"), 3) // titled, closable
+    set(host, BOARD, board)
+    set(host, BOARD_VIEW, make_view(host, views, board))
+    flag(board, c"setTitlebarAppearsTransparent:", true)
+    tell1(board, c"setCollectionBehavior:", 2) // opens in the current Space
+    tell1(board, c"setTitle:", text(c"Artery Patchbay"))
+}
+
+/// An accessory app shows no menu bar, but AppKit still looks here for Command-W and Command-Q.
+priv fn key_menu(target: u64) -> u64 needs { Native } {
+    let menu = call(call(call(cls(c"NSMenu"), c"alloc"), c"init"), c"autorelease")
+    let holder = call(call(call(cls(c"NSMenuItem"), c"alloc"), c"init"), c"autorelease")
+    let app_menu = call(call(call(cls(c"NSMenu"), c"alloc"), c"init"), c"autorelease")
+    let add = sel(c"addItemWithTitle:action:keyEquivalent:")
+    let shut = Native.msg3(app_menu, add, text(c"Close"), sel(c"deskClose:"), text(c"w"))
+    tell1(shut, c"setTarget:", target)
+    let _ = Native.msg3(app_menu, add, text(c"Quit Artery"), sel(c"terminate:"), text(c"q"))
+    tell1(menu, c"addItem:", holder)
+    tell1(holder, c"setSubmenu:", app_menu)
+    menu
+}
+
+priv fn make_item(host: u64, target: u64) needs { Native } {
+    let bar = call(cls(c"NSStatusBar"), c"systemStatusBar")
+    let item = Native.retain(Native.from_num(bar, sel(c"statusItemWithLength:"), -2.0)) // square
+    let button = call(item, c"button")
+    set(host, ITEM, item)
+    set(host, BUTTON, button)
+    let raster = picture(host, icon_pixels(), ICON, ICON, 0x2002) // premultiplied alpha
+    if raster != 0 {
+        let icon = Native.init_image(call(cls(c"NSImage"), c"alloc"), sel(c"initWithCGImage:size:"), raster, Size { w: 18.0, h: 18.0 })
+        Native.cf_release(raster)
+        flag(icon, c"setTemplate:", true)
+        tell1(icon, c"setAccessibilityDescription:", text(c"Artery"))
+        tell1(button, c"setImage:", icon)
+        Native.release(icon)
+    }
+    tell1(button, c"setToolTip:", text(c"Artery"))
+    tell1(button, c"setTarget:", target)
+    tell1(button, c"setAction:", sel(c"deskStatus:"))
+}
+
+priv fn remove_keys(host: u64) needs { Native } {
+    for i in 0..3u64 {
+        let key = get(host, KEYS + i)
+        if key != 0 { let _ = Native.key_remove(key); set(host, KEYS + i, 0) }
+    }
+    let old = get(host, HANDLER)
+    if old != 0 { let _ = Native.handler_remove(old); set(host, HANDLER, 0) }
+}
+
+/// Global shortcuts are opt-in. Never leave a partial registration on conflict.
+/// The modifier set is Control-Option-Command, and key positions are physical.
+pub fn shortcuts(host: u64, preset: u32) -> bool needs { Native } {
+    if host == 0 || Native.on_main() == 0 { return false }
+    remove_keys(host)
+    if preset == 0 { return true }
+    let codes: [u32; 3] = match preset {
+        1 => [38, 40, 37],    // J K L
+        2 => [123, 126, 124], // left up right
+        3 => [18, 19, 20],    // 1 2 3
+        _ => { return false },
+    }
+    let target = Native.key_target()
+    let spec: [u32; 2] = [0x6b657962, 5]
+    let handler: [u64; 1] = [0]
+    if Native.handler_add(target, Native.imp_hotkey().raw(), 1, spec, host, mut handler) != 0 { return false }
+    set(host, HANDLER, handler[0])
+    for i in 0..3u64 {
+        let key: [u64; 1] = [0]
+        if Native.key_add(codes[i], 0x1900, 0x41727472 | (i << 32), target, 0, mut key) != 0 {
+            remove_keys(host)
+            return false
+        }
+        set(host, KEYS + i, key[0])
+    }
+    true
+}
+
+/// Reports clicks in other apps, which a non-activating panel would not hear about.
+priv fn watch_outside(host: u64, on: bool) needs { Native } {
+    let events = cls(c"NSEvent")
+    let monitor = get(host, MONITOR)
+    if !on {
+        set(host, MONITOR, 0)
+        if monitor != 0 {
+            tell1(events, c"removeMonitor:", monitor)
+            Native.release(monitor)
+        }
+        return
+    }
+    if monitor != 0 { return }
+    // A global block: class, flags, function, descriptor { 0, size }, then our captured host.
+    set(host, BLOCK, Native.block_class().raw())
+    set(host, BLOCK + 1, 1 << 28)
+    set(host, BLOCK + 2, Native.imp_outside().raw())
+    set(host, BLOCK + 3, host + (BLOCK + 5) * 8)
+    set(host, BLOCK + 4, host)
+    set(host, BLOCK + 6, 40)
+    // Left, right and other mouse buttons going down.
+    let made = Native.msg2(events, sel(c"addGlobalMonitorForEventsMatchingMask:handler:"), 0x200000a, host + BLOCK * 8)
+    if made != 0 { set(host, MONITOR, Native.retain(made)) }
+}
+
+priv fn size_panel(host: u64, size: Size) needs { Native } {
+    let panel = get(host, PANEL)
+    let icon = Rect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 }
+    let screen: u64 = 0
+    let window = call(get(host, BUTTON), c"window")
+    if window != 0 {
+        icon = Native.rect(window, sel(c"frame"))
+        screen = call(window, c"screen")
+    }
+    if screen == 0 { screen = call(cls(c"NSScreen"), c"mainScreen") }
+    if screen == 0 { return }
+    let frame = place(icon, Native.rect(screen, sel(c"visibleFrame")), size)
+    Native.set_frame(panel, sel(c"setFrame:display:"), frame, false)
+    set(host, RESHADOW, 1)
+}
+
+/// Resizes the window under its title bar, and centers it the first time.
+priv fn size_board(host: u64, size: Size) needs { Native } {
+    let board = get(host, BOARD)
+    let old = Native.rect(board, sel(c"frame"))
+    let frame = Native.rect_from(board, sel(c"frameRectForContentRect:"), Rect { x: 0.0, y: 0.0, w: size.w, h: size.h })
+    frame.x = old.x
+    frame.y = old.y + old.h - frame.h
+    Native.set_frame(board, sel(c"setFrame:display:"), frame, false)
+    if get(host, CENTERED) == 0 {
+        set(host, CENTERED, 1)
+        tell(board, c"center")
+    }
+}
+
+/// Carries the image's top left color into the title bar, with buttons and title to suit it.
+priv fn tint_board(host: u64, pixel: u32) needs { Native } {
+    let rgb = pixel.to_u64() & 0xffffff
+    if get(host, TINT) == rgb { return }
+    set(host, TINT, rgb)
+    let r = (rgb >> 16).to_f64() / 255.0
+    let g = ((rgb >> 8) & 255).to_f64() / 255.0
+    let b = (rgb & 255).to_f64() / 255.0
+    let board = get(host, BOARD)
+    let name = if 0.2126 * r + 0.7152 * g + 0.0722 * b < 0.5 { c"NSAppearanceNameDarkAqua" } else { c"NSAppearanceNameAqua" }
+    tell1(board, c"setAppearance:", call1(cls(c"NSAppearance"), c"appearanceNamed:", text(name)))
+    tell1(board, c"setBackgroundColor:", Native.color(cls(c"NSColor"), sel(c"colorWithSRGBRed:green:blue:alpha:"), r, g, b, 1.0))
+}
+
+/// The content view on screen, or 0.
+priv fn shown_view(host: u64) -> u64 needs { Native } {
+    match get(host, SHOWN) {
+        1 => get(host, PANEL_VIEW)
+        2 => get(host, BOARD_VIEW)
+        _ => 0
+    }
+}
+
+/// Orders in a view that `show` prepared.
+priv fn reveal(host: u64) needs { Native } {
+    if get(host, PENDING) == 0 { return }
+    let app = get(host, APP)
+    if Native.ask(app, sel(c"isHidden")) { tell(app, c"unhideWithoutActivation") }
+    if get(host, SHOWN) == 1 {
+        let panel = get(host, PANEL)
+        tell(panel, c"orderFrontRegardless")
+        tell(panel, c"makeKeyWindow")
+        watch_outside(host, true)
+        flag(get(host, BUTTON), c"highlight:", true)
+    } else {
+        flag(app, c"activateIgnoringOtherApps:", true)
+        tell1(get(host, BOARD), c"makeKeyAndOrderFront:", 0)
+    }
+    // Last, so that a key change on the way in doesn't read as a dismissal.
+    set(host, PENDING, 0)
+}
+
+/// Takes the current view off screen and forgets its picture.
+priv fn put_away(host: u64) needs { Native } {
+    let shown = get(host, SHOWN)
+    if shown == 0 { return }
+    let layer = call(shown_view(host), c"layer")
+    // First, because ordering out resigns the keyboard, which would read as a dismissal.
+    set(host, SHOWN, 0)
+    set(host, PENDING, 0)
+    watch_outside(host, false)
+    flag(get(host, BUTTON), c"highlight:", false)
+    tell1(get(host, if shown == 1 { PANEL } else { BOARD }), c"orderOut:", 0)
+    tell1(layer, c"setContents:", 0)
+}
+
+/// Hides everything and, if the window had made Artery active, gives the keyboard back.
+priv fn hide(host: u64) needs { Native } {
+    put_away(host)
+    let app = get(host, APP)
+    if Native.ask(app, sel(c"isActive")) { tell1(app, c"hide:", 0) }
+}
+
+priv fn dispatch(host: u64, app: u64, event: u64) needs { Native } {
+    let kind = call(event, c"type")
+    // Take a press on the icon here: the button would hold `poll` until the mouse came up.
+    // Command-drag still goes through, to move the icon.
+    if (kind == 1 || kind == 3) && (call(event, c"modifierFlags") & 0x100000) == 0 {
+        let window = call(event, c"window")
+        if window != 0 && window == call(get(host, BUTTON), c"window") {
+            status_click(host)
+            return
+        }
+    }
+    tell1(app, c"sendEvent:", event)
+}

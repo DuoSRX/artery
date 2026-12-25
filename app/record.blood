@@ -1,0 +1,145 @@
+namespace artery
+
+// The raw rings are filled by Core Audio. The UI/control thread consumes
+// bounded, common blocks. archive enqueues the resulting Float32 interleaved
+// WAV to the kernel asynchronously. No filesystem calls in the IOProc.
+priv const BLOCK_SAMPLES: u64 = 32768
+
+priv struct Feed {
+    id: str
+    handle: u64
+    dropped: u64
+    gain: balance.Ramp
+    samples: Vec<f32>
+    used: u64 = 0
+}
+
+priv struct Tape {
+    file: u64 = 0
+    rate: u32 = 0
+    feeds: Vec<Feed> = []
+    mix: Vec<f32> = []
+    frames: u64 = 0
+    last_progress: u64 = 0
+}
+
+priv fn prepare_tape(mut tape: Tape, r: Audio, mut m: Model, folder: str)
+        needs { archive.System, transport.Engine, std.sys.Clock } {
+    if m.preview || !m.enabled || m.recording || folder == "" { return }
+    let rate: u32 = 0
+    let feeds: Vec<Feed> = []
+    for link in r.links {
+        if link.handle == 0 || link.meter { continue }
+        let ch = mixer.channel(m.mix, link.target.id)
+        if !ch.record { continue }
+        let src = transport.sample_rate(link.handle)
+        if rate != 0 && rate != src {
+            notify(mut m, "Use the same sample rate for all recorded apps")
+            return
+        }
+        rate = src
+        feeds.push(Feed { id: link.target.id.clone(), handle: link.handle, dropped: 0,
+                          samples: Vec.filled(BLOCK_SAMPLES, 0.0), gain: balance.at_gain(mixer.recording(ch)) })
+    }
+    if feeds.len() == 0 { notify(mut m, "No active recording sends"); return }
+    if (try std.sys.Fs.make_dir_all(folder)) is .Err(_) {
+        notify(mut m, "Can’t create the Music/Artery folder")
+        return
+    }
+    let wall = std.sys.Clock.wall()
+    let local = std.time.local(wall) ?? std.time.utc(wall)
+    let stamp_text = std.time.format_civil(local, "%Y-%m-%d %H.%M.%S")
+    let path = std.path.join(folder, "Artery $stamp_text.wav")
+    let file = archive.open(path, rate)
+    if file == 0 { notify(mut m, "Can’t create a new WAV in Music/Artery"); return }
+    for f in mut feeds {
+        transport.discard(f.handle)
+        f.dropped = transport.dropped(f.handle)
+    }
+    tape = Tape { file, rate, feeds, last_progress: m.now, mix: Vec.filled(BLOCK_SAMPLES, 0.0) }
+    m.recording = true
+    m.rec_start = m.now
+    notify(mut m, "Recording to Music/Artery")
+}
+
+priv fn sum_feeds(mut t: Tape, s: mixer.Session, count: u64) -> f32 {
+    let peak: f32 = 0.0
+    for i in 0..count { t.mix[i] = 0.0 }
+    for f in mut t.feeds {
+        let level = mixer.recording(mixer.channel(s, f.id))
+        balance.retarget(mut f.gain, level, t.rate / 100)
+        for frame in 0..(count / 2) {
+            let gain = balance.next_gain(mut f.gain)
+            let i = frame * 2
+            t.mix[i] += f.samples[i] * gain
+            t.mix[i + 1] += f.samples[i + 1] * gain
+        }
+        f.used -= count
+        if f.used > 0 { f.samples.copy_within(0, count, f.used) }
+    }
+    for i in 0..count { peak = std.f32.max(peak, std.f32.abs(t.mix[i])) }
+    peak
+}
+
+priv fn write_tape(mut t: Tape, mut m: Model, r: Audio) -> bool needs { archive.System, transport.Engine } {
+    if t.file == 0 { return false }
+    let loud: f32 = 0.0
+    for _ in 0..8 {
+        let shared = BLOCK_SAMPLES
+        for f in mut t.feeds {
+            let .Some(i) = link_index(r, f.id) else { return false }
+            if r.links[i].handle != f.handle || transport.dropped(f.handle) != f.dropped { return false }
+            let offset = f.used
+            let received = transport.read(f.handle, mut f.samples[offset..])
+            f.used += received * 2
+            shared = std.num.min(shared, f.used)
+        }
+        if shared == 0 { break }
+        loud = std.f32.max(loud, sum_feeds(mut t, m.mix, shared))
+        if !archive.write(t.file, t.mix[..shared]) { return false }
+        t.frames += shared / 2
+        t.last_progress = m.now
+        if shared < BLOCK_SAMPLES { break }
+    }
+    m.record_peak = std.f32.max(unit(loud), m.record_peak * 0.86)
+    m.now <= t.last_progress + 1300
+}
+
+priv fn close_tape(mut t: Tape, mut m: Model, success: bool) needs { archive.System } {
+    if t.file == 0 { return }
+    let saved = archive.close(t.file)
+    t = Tape {}
+    m.recording = false
+    m.record_peak = 0.0
+    if !saved { notify(mut m, "Disk error · check the WAV in Music/Artery") }
+    else if !success { notify(mut m, "Recording interrupted · partial WAV saved") }
+    else { notify(mut m, "WAV saved in Music/Artery") }
+}
+
+priv fn run_tape(mut t: Tape, mut m: Model, r: Audio, folder: str)
+        needs { archive.System, transport.Engine, std.sys.Clock } {
+    let requested = m.request_record
+    m.request_record = false
+    if t.file != 0 {
+        let ok = write_tape(mut t, mut m, r)
+        if !ok || requested || !m.enabled || m.quit { close_tape(mut t, mut m, ok) }
+    } else if requested && !m.quit { prepare_tape(mut t, r, mut m, folder) }
+}
+
+test "recorded stereo samples and channel order survive listen mute and chat balance" {
+    let s = mixer.defaults()
+    mixer.chat(mut s, "chat", "Chat")
+    mixer.set(mut s, mixer.Channel { id: "chat", record: true, send: 50 })
+    mixer.set(mut s, mixer.Channel { id: "game", record: true, send: 25 })
+    mixer.isolate(mut s, "game")
+    mixer.tilt(mut s, -100)
+    s.quiet = true
+    let t = Tape { rate: 48000, mix: [0.0, 0.0, 0.0, 0.0], feeds: [
+        Feed { id: "chat", handle: 1, dropped: 0, gain: balance.at_gain(0.5), samples: [0.5, -0.25, 0.25, 0.5], used: 4 },
+        Feed { id: "game", handle: 2, dropped: 0, gain: balance.at_gain(0.25), samples: [-0.5, 1.0, 0.25, 0.0, 1.0, 0.25], used: 6 },
+    ] }
+    let peak = sum_feeds(mut t, s, 4)
+    assert t.mix[0] == 0.125 && t.mix[1] == 0.125
+    assert t.mix[2] == 0.1875 && t.mix[3] == 0.25
+    assert t.feeds[1].used == 2 && t.feeds[1].samples[0] == 1.0 && peak == 0.25
+}

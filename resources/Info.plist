@@ -6,6 +6,7 @@
     <key>CFBundleExecutable</key><string>Artery</string>
     <key>CFBundleName</key><string>Artery</string>
     <key>CFBundleDisplayName</key><string>Artery</string>
+    <key>CFBundleIconFile</key><string>Artery.icns</string>
     <key>CFBundleIdentifier</key><string>com.duosrx.artery</string>
     <key>CFBundlePackageType</key><string>APPL</string>
     <key>CFBundleVersion</key><string>1</string>

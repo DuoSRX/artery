@@ -1,0 +1,242 @@
+namespace artery
+
+// Application and device identifiers cross this boundary by value. Only the
+// control thread owns live handles. Render callbacks use transport's atomics.
+priv struct Target {
+    id: str
+    objects: Vec<u32>
+    output: str
+    device: u32
+    rate: u32
+}
+
+priv struct Link {
+    target: Target
+    ticket: u64
+    handle: u64 = 0
+    last_count: u64 = 0
+    progress: u64 = 0
+    last_gain: f32 = -1.0
+    error: str = ""
+    meter: bool = true
+    pending: bool = false
+    verified: bool = false
+}
+
+priv struct Audio {
+    links: Vec<Link> = []
+    serial: u64 = 0
+    busy: bool = false
+    next_health: u64 = 0
+    next_meter: u64 = 0
+}
+
+priv struct Job {
+    ticket: u64
+    objects: Vec<u32>
+    output: str
+    gain: f32
+    meter: bool
+}
+
+@derive(Copy)
+priv struct Answer {
+    ticket: u64
+    opened: transport.Opened
+}
+
+priv fn worker(jobs: std.sync.Channel<Job>, results: std.sync.Channel<Answer>) needs { transport.Engine } {
+    while (try jobs.recv()).ok() is .Some(job) {
+        let opened = transport.start(job.objects, job.output, job.gain, job.meter)
+        if results.send(Answer { ticket: job.ticket, opened }) is .Err(_) {
+            transport.stop(opened.handle)
+            return
+        }
+    }
+}
+
+priv fn same_target(a: Target, b: Target) -> bool {
+    a.id == b.id && a.output == b.output && a.device == b.device && a.rate == b.rate
+        && std.slice.eq(a.objects, b.objects)
+}
+
+priv fn link_index(r: Audio, id: str) -> Option<u64> {
+    for i in 0..r.links.len() {
+        if r.links[i].target.id == id { return .Some(i) }
+    }
+    .None
+}
+
+priv fn should_manage(m: Model, a: Source) -> bool {
+    if !m.enabled || m.preview || !a.online || a.objects.len() == 0 { return false }
+    if a.playing { return true }
+    // Quiet speech never changes membership. While the app still has a HAL
+    // client keep its current session ready briefly across a pause.
+    a.participated && (a.id == mixer.scene(m.mix).chat || m.recording || m.now < a.played_at + 10000)
+}
+
+priv fn target_for(m: Model, a: Source) -> Option<Target> {
+    if !should_manage(m, a) { return .None }
+    let ch = mixer.channel(m.mix, a.id)
+    let idx = if ch.listen { destination(m, ch) } else { device_index(m.outputs, "") }
+    let .Some(j) = idx else { return .None }
+    let o = m.outputs[j]
+    .Some(Target { id: a.id.clone(), objects: a.objects.clone(), output: o.uid.clone(), device: o.object, rate: o.rate })
+}
+
+priv fn shutdown(mut r: Audio) needs { transport.Engine } {
+    for link in r.links { transport.stop(link.handle) }
+    r.links.clear()
+}
+
+priv fn discard_link(mut link: Link, message: str) needs { transport.Engine } {
+    transport.stop(link.handle)
+    link.handle = 0
+    link.pending = false
+    link.verified = false
+    link.error = message.clone()
+}
+
+priv fn reflect(mut m: Model, r: Audio) {
+    for i in 0..m.sources.len() {
+        let state = Health.Idle
+        let message = ""
+        if link_index(r, m.sources[i].id) is .Some(j) {
+            let item = r.links[j]
+            state = if item.error != "" { Health.Failed }
+                else if item.handle != 0 && !item.meter { Health.Live }
+                else { Health.Opening }
+            message = item.error.clone()
+        } else if should_manage(m, m.sources[i]) {
+            state = .Missing
+            message = "Output missing · macOS playback restored"
+        }
+        if m.sources[i].health != state || m.sources[i].error != message {
+            m.sources[i].health = state
+            m.sources[i].error = message
+            if state != .Live { m.sources[i].peak = 0.0 }
+            m.dirty = true
+        }
+    }
+    // During a helper handoff, the old and new generations must not briefly
+    // overwrite the user's offset. A failed or missing route does center it.
+    if chat_index(m) is .Some(i) && m.sources[i].health == .Opening { return }
+    neutral_if_missing(mut m)
+}
+
+// Reconcile by application identity and the actual process group. Fader and
+// wheel edits call apply_gains instead, so dragging never rebuilds a tap.
+priv fn reconcile(mut r: Audio, mut m: Model) needs { transport.Engine } {
+    let desired: Vec<Target> = []
+    for a in m.sources {
+        if target_for(m, a) is .Some(t) { desired.push(t) }
+    }
+    let i: u64 = 0
+    while i < r.links.len() {
+        let keep = for target in desired {
+            if same_target(target, r.links[i].target) && (!m.retry || r.links[i].error == "") { break true }
+        } else { false }
+        if keep { i += 1; continue }
+        transport.stop(r.links[i].handle)
+        if (try r.links.swap_remove(i)) is .Err(_) { break }
+    }
+    for t in move desired {
+        if link_index(r, t.id).is_some() { continue }
+        r.serial += 1
+        r.links.push(Link { target: t, ticket: r.serial })
+    }
+    m.retry = false
+    m.rebuild = false
+    reflect(mut m, r)
+}
+
+priv fn next_job(mut r: Audio, m: Model) -> Option<Job> {
+    if r.busy || !m.enabled || m.preview { return .None }
+    for item in mut r.links {
+        if item.handle != 0 || item.error != "" || item.pending { continue }
+        let ch = mixer.channel(m.mix, item.target.id)
+        item.last_gain = mixer.monitor(m.mix, ch)
+        item.pending = true
+        item.meter = !item.verified
+        r.busy = true
+        return .Some(Job {
+            ticket: item.ticket, objects: item.target.objects.clone(), output: item.target.output.clone(),
+            gain: item.last_gain, meter: item.meter
+        })
+    }
+    .None
+}
+
+priv fn accepted(mut r: Audio, mut m: Model, answer: Answer) needs { transport.Engine } {
+    r.busy = false
+    let result = answer.opened
+    for item in mut r.links {
+        if item.ticket != answer.ticket || !item.pending { continue }
+        item.pending = false
+        item.handle = result.handle
+        item.progress = m.now
+        item.last_count = 0
+        if result.handle == 0 {
+            item.error = transport.explain(result)
+            notify(mut m, item.error)
+        }
+        reflect(mut m, r)
+        return
+    }
+    // A scene, hardware change or bypass invalidated the request while the
+    // OS was constructing it. No later generation can inherit this handle.
+    transport.stop(result.handle)
+}
+
+priv fn apply_gains(mut r: Audio, m: Model) needs { transport.Engine } {
+    for link in mut r.links {
+        if link.handle == 0 || link.meter { continue }
+        let level = mixer.monitor(m.mix, mixer.channel(m.mix, link.target.id))
+        if link.last_gain != level {
+            transport.set_gain(link.handle, level)
+            link.last_gain = level
+        }
+    }
+}
+
+priv fn observe(mut r: Audio, mut m: Model) needs { transport.Engine } {
+    let check = m.now >= r.next_health
+    if check { r.next_health = m.now + 260 }
+    let meters = m.view_id != 0 && m.now >= r.next_meter
+    if meters { r.next_meter = m.now + (if m.mix.prefs.reduce_motion { 150 } else { 34 }) }
+    if !meters && !check { return }
+    let changed = false
+    for link in mut r.links {
+        let h = link.handle
+        if h == 0 { continue }
+        if check || link.meter {
+            let calls = transport.calls(h)
+            if calls != link.last_count { link.progress = m.now; link.last_count = calls }
+            if transport.faults(h) > 5 || m.now > link.progress + 2500 {
+                discard_link(mut link, "Audio stalled · refresh devices to retry")
+                changed = true
+                continue
+            }
+        }
+        // The OS can report successful setup and only provide zeros when
+        // capture is denied. Never suppress the original until a real signal
+        // has made it through a non-muting tap on this exact process group.
+        if link.meter && transport.input_peak(h) > 0.0000001 {
+            transport.stop(h)
+            link.handle = 0
+            link.verified = true
+            link.last_count = 0
+            changed = true
+            continue
+        }
+        if !m.recording { transport.discard(h) }
+        if meters && index_of(m.sources, link.target.id) is .Some(i) {
+            let peak = unit(transport.peak(h))
+            if std.f32.abs(peak - m.sources[i].peak) > 0.001 || (m.sources[i].peak > 0.0 && peak == 0.0) {
+                m.sources[i].peak = peak
+                m.dirty = true
+            }
+        }
+    }
+    if changed { reflect(mut m, r) }
+}

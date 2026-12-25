@@ -1,0 +1,122 @@
+namespace paint
+
+priv fn channels(color: u32) -> [f64; 4] {
+    [
+        ((color >> 16) & 255).to_f64() / 255.0,
+        ((color >> 8) & 255).to_f64() / 255.0,
+        (color & 255).to_f64() / 255.0,
+        (color >> 24).to_f64() / 255.0,
+    ]
+}
+
+priv fn visible(color: u32) -> bool { color >> 24 != 0 }
+
+priv fn finite(a: f32, b: f32, c: f32, d: f32) -> bool {
+    std.f32.is_finite(a) && std.f32.is_finite(b) && std.f32.is_finite(c) && std.f32.is_finite(d)
+}
+
+// CoreGraphics aborts when a corner radius is more than half of either side.
+priv fn add_box(ctx: u64, x: f64, y: f64, w: f64, h: f64, radius: f64) needs { Native } {
+    let r = std.f64.min(radius, std.f64.min(w, h) / 2.0)
+    if !(r > 0.0) {
+        Native.add_rect(ctx, x, y, w, h)
+        return
+    }
+    let path = Native.rounded(x, y, w, h, r, r, .None)
+    if path == 0 { return }
+    Native.add_path(ctx, path)
+    Native.path_release(path)
+}
+
+pub fn rect(c: u64, x: f32, y: f32, w: f32, h: f32, radius: f32, color: u32) needs { Native } {
+    let k = open(c)
+    if k.ctx == 0 || !visible(color) || !finite(x, y, w, h) || w <= 0.0 || h <= 0.0 { return }
+    let rgba = channels(color)
+    Native.fill_color(k.ctx, rgba)
+    if radius > 0.0 {
+        add_box(k.ctx, x.to_f64(), y.to_f64(), w.to_f64(), h.to_f64(), radius.to_f64())
+        Native.fill_path(k.ctx)
+    } else {
+        Native.fill_rect(k.ctx, x.to_f64(), y.to_f64(), w.to_f64(), h.to_f64())
+    }
+}
+
+/// A vertical blend from `top` to `bottom`. To fade out, end on the same color with zero alpha.
+pub fn gradient(c: u64, x: f32, y: f32, w: f32, h: f32, radius: f32, top: u32, bottom: u32) needs { Native } {
+    let k = open(c)
+    if k.ctx == 0 || !finite(x, y, w, h) || w <= 0.0 || h <= 0.0 { return }
+    if !visible(top) && !visible(bottom) { return }
+    let a = channels(top)
+    let b = channels(bottom)
+    let left = x.to_f64()
+    let upper = y.to_f64()
+    Native.save(k.ctx)
+    defer Native.restore(k.ctx)
+    add_box(k.ctx, left, upper, w.to_f64(), h.to_f64(), radius.to_f64())
+    Native.clip(k.ctx)
+    // Each pixel row has one color, so filling rows gives the same picture as CGGradient.
+    // Rows that round to the same bytes are filled together. That makes a window-sized
+    // backdrop many times faster. The bands overshoot the sides and the clip trims them.
+    let tall = k.height.to_f64()
+    let first = std.f64.clamp(std.f64.floor(upper * k.scale), 0.0, tall).to_u64()
+    let last = std.f64.clamp(0.0 - std.f64.floor(0.0 - (upper + h.to_f64()) * k.scale), 0.0, tall).to_u64()
+    if last <= first { return }
+    let start = first
+    let shade = blend(a, b, ((first.to_f64() + 0.5) / k.scale - upper) / h.to_f64())
+    for r in first + 1..last + 1 {
+        let next = blend(a, b, ((r.to_f64() + 0.5) / k.scale - upper) / h.to_f64())
+        if r < last && next == shade { continue }
+        Native.fill_color(k.ctx, shade)
+        Native.fill_rect(k.ctx, left - 1.0, start.to_f64() / k.scale, w.to_f64() + 2.0, (r - start).to_f64() / k.scale)
+        start = r
+        shade = next
+    }
+}
+
+// The color `at` of the way from `a` to `b`, rounded to what eight bits can hold.
+priv fn blend(a: [f64; 4], b: [f64; 4], at: f64) -> [f64; 4] {
+    let t = std.f64.clamp(at, 0.0, 1.0)
+    let out: [f64; 4] = [0.0, 0.0, 0.0, 0.0]
+    for i in 0..4u64 { out[i] = std.f64.round((a[i] + (b[i] - a[i]) * t) * 255.0) / 255.0 }
+    out
+}
+
+/// The border lies inside the box, so it lines up with a `rect` of the same size.
+pub fn stroke(c: u64, x: f32, y: f32, w: f32, h: f32, radius: f32, thick: f32, color: u32) needs { Native } {
+    let k = open(c)
+    if k.ctx == 0 || !visible(color) || !finite(x, y, w, h) || !std.f32.is_finite(thick) { return }
+    if w <= 0.0 || h <= 0.0 || thick <= 0.0 { return }
+    let t = thick.to_f64()
+    let inner_w = w.to_f64() - t
+    let inner_h = h.to_f64() - t
+    if inner_w <= t || inner_h <= t {
+        rect(c, x, y, w, h, radius, color)
+        return
+    }
+    let rgba = channels(color)
+    Native.stroke_color(k.ctx, rgba)
+    Native.line_width(k.ctx, t)
+    add_box(k.ctx, x.to_f64() + t / 2.0, y.to_f64() + t / 2.0, inner_w, inner_h, radius.to_f64() - t / 2.0)
+    Native.stroke_path(k.ctx)
+}
+
+pub fn line(c: u64, x1: f32, y1: f32, x2: f32, y2: f32, thick: f32, color: u32) needs { Native } {
+    let k = open(c)
+    if k.ctx == 0 || !visible(color) || !finite(x1, y1, x2, y2) { return }
+    if !std.f32.is_finite(thick) || thick <= 0.0 { return }
+    let rgba = channels(color)
+    Native.stroke_color(k.ctx, rgba)
+    Native.line_width(k.ctx, thick.to_f64())
+    Native.move_to(k.ctx, x1.to_f64(), y1.to_f64())
+    Native.line_to(k.ctx, x2.to_f64(), y2.to_f64())
+    Native.stroke_path(k.ctx)
+}
+
+pub fn circle(c: u64, x: f32, y: f32, r: f32, color: u32) needs { Native } {
+    let k = open(c)
+    if k.ctx == 0 || !visible(color) || !finite(x, y, r, 0.0) || r <= 0.0 { return }
+    let rgba = channels(color)
+    Native.fill_color(k.ctx, rgba)
+    let side = r.to_f64() * 2.0
+    Native.fill_ellipse(k.ctx, x.to_f64() - r.to_f64(), y.to_f64() - r.to_f64(), side, side)
+}

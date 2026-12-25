@@ -1,0 +1,104 @@
+namespace paint
+
+// Styles: 0 SF regular, 1 SF semibold, 2 Times New Roman, 3 Menlo, 4 SF bold.
+// An unknown style draws as 0.
+priv fn make_font(style: u32, size: f64) -> u64 needs { Native } {
+    if style == 2 || style == 3 {
+        let name = text_object(if style == 2 { "TimesNewRomanPSMT" } else { "Menlo-Regular" })
+        if name == 0 { return 0u64 }
+        defer Native.release(name)
+        return Native.font(name, size, .None)
+    }
+    let weight = if style == 1 { 0.3 } else if style == 4 { 0.4 } else { 0.0 }
+    // NSFont is toll-free bridged to CTFont.
+    let font = Native.send_reals(Native.class(c"NSFont"), Native.sel(c"systemFontOfSize:weight:"), size, weight)
+    if font == 0 { 0u64 } else { Native.retain(font) }
+}
+
+priv fn font_for(c: u64, k: Canvas, style: u32, size: f32) -> u64 needs { Native } {
+    let none: [u8; 0] = []
+    let kind = FONT | (style.to_u64() << 32) | std.f32.to_bits(size).to_u64()
+    if find(c, k, kind, 0, none) is .Some(s) { return s.object }
+    let font = make_font(style, size.to_f64())
+    if font != 0 { keep(c, k, none, Slot { kind, object: font }) }
+    font
+}
+
+priv fn make_line(k: Canvas, font: u64, value: str) -> u64 needs { Native } {
+    let words = text_object(value)
+    if words == 0 { return 0u64 }
+    defer Native.release(words)
+    // Taking the color from the context lets one line serve every color.
+    let keys: [u64; 2] = [k.font_key, k.tint_key]
+    let values: [u64; 2] = [font, k.yes]
+    let look = Native.dictionary(0, keys, values, 2, k.key_calls, k.value_calls)
+    if look == 0 { return 0u64 }
+    defer Native.release(look)
+    let run = Native.attributed(0, words, look)
+    if run == 0 { return 0u64 }
+    defer Native.release(run)
+    Native.line(run)
+}
+
+// The full line has detail 0. A shortened one has the bits of its width limit, which is positive.
+priv fn layout(c: u64, k: Canvas, value: str, style: u32, size: f32, limit: f32) -> Option<Slot> needs { Native } {
+    let bytes: [u8] = value
+    let kind = LINE | (style.to_u64() << 32) | std.f32.to_bits(size).to_u64()
+    let full = Slot {}
+    if find(c, k, kind, 0, bytes) is .Some(s) {
+        full = s
+    } else {
+        let font = font_for(c, k, style, size)
+        if font == 0 { return .None }
+        let made = make_line(k, font, value)
+        if made == 0 { return .None }
+        full = Slot { kind, object: made, w: Native.line_size(made, .None, .None, .None), h: Native.cap_height(font) }
+        keep(c, k, bytes, full)
+    }
+    if full.w <= limit.to_f64() + 0.01 { return .Some(full) }
+    let detail = std.f32.to_bits(limit).to_u64()
+    if find(c, k, kind, detail, bytes) is .Some(s) { return .Some(s) }
+    let font = font_for(c, k, style, size)
+    if font == 0 { return .None }
+    let token = make_line(k, font, "…")
+    if token == 0 { return .None }
+    defer Native.release(token)
+    let short = Native.truncated(full.object, limit.to_f64(), 1, token)
+    if short == 0 { return .None } // not even the ellipsis fits
+    let cut = Slot { kind, detail, object: short, w: Native.line_size(short, .None, .None, .None), h: full.h }
+    keep(c, k, bytes, cut)
+    .Some(cut)
+}
+
+/// One line of text. `x` is its left edge, center or right edge for `align` 0, 1 or 2, and
+/// `y` is the middle of its capital letters. The baseline snaps to a whole pixel. Text wider
+/// than `max_width` ends in an ellipsis, and nothing is drawn if even that does not fit.
+pub fn text(c: u64, x: f32, y: f32, max_width: f32, value: str, size: f32, style: u32, color: u32, align: u32) needs { Native } {
+    let k = open(c)
+    if k.ctx == 0 || !visible(color) || value.is_empty() || !finite(x, y, size, 0.0) { return }
+    if size <= 0.0 || !(max_width > 0.0) { return }
+    let pool = Native.pool()
+    defer Native.drain(pool)
+    let face = if style > 4 { 0u32 } else { style }
+    let .Some(run) = layout(c, k, value, face, size, max_width) else { return }
+    let left = if align == 1 { x.to_f64() - run.w / 2.0 } else if align == 2 { x.to_f64() - run.w } else { x.to_f64() }
+    let base = std.f64.round((y.to_f64() + run.h / 2.0) * k.scale) / k.scale
+    let rgba = channels(color)
+    Native.fill_color(k.ctx, rgba)
+    let upright: [f64; 6] = [1.0, 0.0, 0.0, -1.0, 0.0, 0.0]
+    Native.text_matrix(k.ctx, upright)
+    Native.text_position(k.ctx, left, base)
+    Native.draw_line(run.object, k.ctx)
+}
+
+/// Width of a single shaped line in points, including truncation. Controls
+/// beside a label use the same typeface and glyph advances as the label.
+pub fn measure(c: u64, value: str, size: f32, style: u32, max_width: f32) -> f32 needs { Native } {
+    let k = open(c)
+    if k.ctx == 0 || value.is_empty() || !std.f32.is_finite(size) || size <= 0.0 || !(max_width > 0.0) { return 0.0 }
+    let pool = Native.pool()
+    defer Native.drain(pool)
+    let face = if style > 4 { 0u32 } else { style }
+    let .Some(run) = layout(c, k, value, face, size, max_width) else { return 0.0 }
+    run.w.to_f32()
+}

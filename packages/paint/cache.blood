@@ -1,0 +1,112 @@
+namespace paint
+
+// Fonts, laid-out lines, icons and symbol masks share one fixed-size table per canvas.
+// Each key maps to a set of four slots, and a full set drops its least recently used slot.
+// A slot owns one reference to `object`, one to `extra` and its copy of the key text.
+// Dropped objects are autoreleased, so whatever `find` returned or `keep` took stays valid
+// until the calling draw function drains its pool.
+@repr(C)
+@derive(Copy)
+priv struct Slot {
+    hash: u64 = 0
+    kind: u64 = 0
+    detail: u64 = 0
+    text: u64 = 0
+    len: u64 = 0
+    object: u64 = 0
+    extra: u64 = 0
+    w: f64 = 0.0
+    h: f64 = 0.0
+    used: u64 = 0
+    checked: u64 = 0 // icons only: when `extra` was last seen running, in nanoseconds
+}
+
+priv const SETS: u64 = 256
+priv const WAYS: u64 = 4
+
+priv const FONT: u64 = 0x0100000000000000
+priv const LINE: u64 = 0x0200000000000000
+priv const ICON: u64 = 0x0300000000000000
+priv const SYMBOL: u64 = 0x0400000000000000
+
+priv fn key(kind: u64, detail: u64, text: [u8]) -> u64 {
+    std.hash.mix64(std.hash.fnv1a_from(std.hash.mix64(kind ^ std.hash.mix64(detail)), text)) | 1
+}
+
+priv fn set_at(slots: u64, hash: u64) -> u64 {
+    slots + ((hash >> 1) & (SETS - 1)) * WAYS * std.mem.size_of<Slot>()
+}
+
+priv fn find(c: u64, k: Canvas, kind: u64, detail: u64, text: [u8]) -> Option<Slot> needs { Native } {
+    let hash = key(kind, detail, text)
+    let base = set_at(k.slots, hash)
+    let size = std.mem.size_of<Slot>()
+    let set: [Slot; 4] = [Slot {}, Slot {}, Slot {}, Slot {}]
+    let _ = Native.load_slots(mut set, base, size * WAYS)
+    for i in 0..WAYS {
+        let s = set[i]
+        if s.hash == hash && s.kind == kind && s.detail == detail && s.len == text.len()
+            && (s.len == 0 || Native.same(s.text, text, s.len) == 0) {
+            write_slot(base + i * size, Slot { used: tick(c), ..s })
+            return .Some(s)
+        }
+    }
+    .None
+}
+
+// Takes over the caller's references to `object` and `extra`.
+priv fn keep(c: u64, k: Canvas, text: [u8], slot: Slot) needs { Native } {
+    let hash = key(slot.kind, slot.detail, text)
+    let base = set_at(k.slots, hash)
+    let size = std.mem.size_of<Slot>()
+    let set: [Slot; 4] = [Slot {}, Slot {}, Slot {}, Slot {}]
+    let _ = Native.load_slots(mut set, base, size * WAYS)
+    let pick: u64 = 0
+    for i in 0..WAYS {
+        if set[i].hash == hash && set[i].kind == slot.kind && set[i].detail == slot.detail
+            && set[i].len == text.len() && (text.len() == 0 || Native.same(set[i].text, text, text.len()) == 0) {
+            pick = i
+            break
+        }
+        if set[i].used < set[pick].used { pick = i }
+    }
+    let copy: u64 = 0
+    if text.len() > 0 {
+        copy = Native.alloc(text.len(), 1)
+        if copy == 0 {
+            drop_slot(slot)
+            return
+        }
+        let _ = Native.load_bytes(copy, text, text.len())
+    }
+    drop_slot(set[pick])
+    write_slot(base + pick * size, Slot { hash, text: copy, len: text.len(), used: tick(c), ..slot })
+}
+
+priv fn write_slot(at: u64, slot: Slot) needs { Native } {
+    let value: [Slot; 1] = [slot]
+    let _ = Native.save_slot(at, value, std.mem.size_of<Slot>())
+}
+
+priv fn drop_slot(s: Slot) needs { Native } {
+    if s.object != 0 { let _ = Native.release_later(s.object) }
+    if s.extra != 0 { let _ = Native.release_later(s.extra) }
+    Native.free(s.text)
+}
+
+priv fn empty_slots(slots: u64) needs { Native } {
+    let pool = Native.pool()
+    defer Native.drain(pool)
+    let one: [Slot; 1] = [Slot {}]
+    for i in 0..SETS * WAYS {
+        let _ = Native.load_slots(mut one, slots + i * std.mem.size_of<Slot>(), std.mem.size_of<Slot>())
+        if one[0].hash != 0 { drop_slot(one[0]) }
+    }
+}
+
+priv fn tick(c: u64) -> u64 needs { Native } {
+    let k = open(c)
+    let now = k.clock + 1
+    put(c, Canvas { clock: now, ..k })
+    now
+}

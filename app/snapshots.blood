@@ -1,0 +1,21 @@
+namespace artery
+
+// Used for deterministic visual regression checks. Preview data never invokes
+// the audio transport or reads or writes personal mixer settings.
+priv fn snapshot(kind: str, path: str) -> bool needs { paint.Native, catalog.Native } {
+    let m = demo()
+    if kind == "inventory" {
+        m = Model { mix: mixer.defaults() }
+        refresh_catalog(mut m)
+    }
+    if kind == "tilt" { m.mix.position = -50 }
+    if kind == "patch" { switch_view(mut m, PATCH) }
+    let s = create_surface(m.view_id == PATCH)
+    if s.canvas == 0 { return false }
+    defer paint.destroy(s.canvas)
+    if kind == "access" { popup(mut m, .Access, 0.0, 0.0) }
+    if kind == "options" { popup(mut m, .Options, 136.0, 410.0) }
+    draw(mut s, m, 2.75)
+    paint.replace_pixels(s.canvas, s.frame)
+    paint.save_png(s.canvas, path)
+}
