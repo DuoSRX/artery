@@ -74,6 +74,7 @@ pub extern service Native {
     @c_symbol("_NSConcreteGlobalBlock") priv fn block_class() -> std.ffi.Ptr<u8>
     @c_symbol("artery_desk_yes") priv fn imp_yes() -> std.ffi.CFn<fn(u64, u64) -> bool>
     @c_symbol("artery_desk_input") priv fn imp_input() -> std.ffi.CFn<fn(u64, u64, u64) -> ()>
+    @c_symbol("artery_desk_key_equiv") priv fn imp_key_equiv() -> std.ffi.CFn<fn(u64, u64, u64) -> bool>
     @c_symbol("artery_desk_status") priv fn imp_status() -> std.ffi.CFn<fn(u64, u64, u64) -> ()>
     @c_symbol("artery_desk_close_key") priv fn imp_close_key() -> std.ffi.CFn<fn(u64, u64, u64) -> ()>
     @c_symbol("artery_desk_should_close") priv fn imp_should_close() -> std.ffi.CFn<fn(u64, u64, u64) -> bool>

@@ -123,3 +123,12 @@ test "every hotkey has an independent slot without overlapping the event queue" 
         assert get(host, PINS) == 0 && get(host, CAPTURE_KEY) == 0
     }
 }
+
+test "performKeyEquivalent matches only Artery's local Command shortcuts" {
+    for key in [11u32, 13, 15, 36, 43, 76] {
+        assert is_local_command(key, 0x100000)
+        assert !is_local_command(key, 0) && !is_local_command(key, 0x120000) && !is_local_command(key, 0x180000)
+    }
+    // Cmd-Q stays on the menu's terminate: action; system combos are untouched.
+    assert !is_local_command(12, 0x100000) && !is_local_command(4, 0x100000) && !is_local_command(48, 0x100000)
+}

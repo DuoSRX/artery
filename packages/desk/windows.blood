@@ -50,6 +50,7 @@ priv fn view_class() -> u64 needs { Native } {
         c"mouseDown:", c"mouseUp:", c"mouseDragged:", c"mouseMoved:", c"mouseEntered:",
         c"mouseExited:", c"scrollWheel:", c"keyDown:",
     ] { method(made, name, input, c"v@:@") }
+    method(made, c"performKeyEquivalent:", Native.imp_key_equiv().raw(), c"B@:@")
     method(made, c"deskStatus:", Native.imp_status().raw(), c"v@:@")
     method(made, c"deskClose:", Native.imp_close_key().raw(), c"v@:@")
     method(made, c"deskQuit:reply:", Native.imp_quit().raw(), c"v@:@@")

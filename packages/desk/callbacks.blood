@@ -93,6 +93,29 @@ priv fn on_input(this: u64, _cmd: u64, event: u64) {
     }
 }
 
+/// Command-key combinations Artery handles locally in `app/input.blood`.
+/// AppKit dispatches these through `performKeyEquivalent:`, not `keyDown:`.
+priv fn is_local_command(key: u32, mods: u32) -> bool {
+    if (mods & 0x1e0000) != 0x100000 { return false }
+    match key {
+        11 | 13 | 15 | 36 | 43 | 76 => true,
+        _ => false,
+    }
+}
+
+@c_fn("artery_desk_key_equiv")
+priv fn on_key_equiv(this: u64, _cmd: u64, event: u64) -> bool {
+    provide { Native } {
+        let host = host_of(this)
+        if host == 0 || this != shown_view(host) || call(event, c"type") != 10 { return false }
+        let key = Native.code(event, sel(c"keyCode")).to_u32()
+        let mods = (call(event, c"modifierFlags") & 0xffff_ffff).to_u32()
+        if !is_local_command(key, mods) { return false }
+        push(host, Event { kind: KEY, key, mods })
+        true
+    }
+}
+
 @c_fn("artery_desk_status")
 priv fn on_status(this: u64, _cmd: u64, _sender: u64) {
     provide { Native } {
@@ -105,7 +128,7 @@ priv fn on_status(this: u64, _cmd: u64, _sender: u64) {
 priv fn on_close_key(this: u64, _cmd: u64, _sender: u64) {
     provide { Native } {
         let host = host_of(this)
-        if host != 0 { push(host, Event { kind: KEY, key: 13, mods: 0x100000 }) }
+        if host != 0 && get(host, SHOWN) != 0 { push(host, Event { kind: KEY, key: 13, mods: 0x100000 }) }
     }
 }
 
