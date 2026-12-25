@@ -99,7 +99,13 @@ Run `make verify-offline` for the complete offline regression suite (lint, debug
 | `make clean` | Remove `.build/` and packaged `dist/` artifacts |
 
 - **Offline test coverage:** Unit tests use synthetic buffers, fake services, and temporary files. Callback tests exercise `render` directly at 44.1, 48, and 96 kHz across 64–512 frame blocks (verifying 10 ms stereo ramps and unchanged pre-fader sends). A worker test stalls the control loop for 1.65 s and verifies every frame of the resulting stereo WAV.
-- **Local signing & packaging:** Local builds are ad-hoc signed and unnotarized. Pass `SIGN_IDENTITY="Developer ID Application: ..."` to `make package` to sign archives locally (nothing is uploaded or submitted to Apple). Re-verify anytime with `(cd dist && shasum -a 256 -c SHA256SUMS)`.
+- **Local signing, notarization & packaging:** Local builds default to ad-hoc signing (`SIGN_IDENTITY=-`). Passing a Developer ID identity enables hardened runtime (`--options runtime --timestamp`); [`scripts/package.sh`](../scripts/package.sh) also supports notarizing and stapling both `Artery.app` (inside the ZIP) and `Artery-macOS-arm64.dmg`:
+  ```sh
+  make SIGN_IDENTITY="Developer ID Application: Your Name (TEAMID)" \
+       NOTARIZE=1 NOTARY_KEYCHAIN_PROFILE="artery-notary" package
+  ```
+  Re-verify checksums anytime with `(cd dist && shasum -a 256 -c SHA256SUMS)`.
+- **Automated CI & GitHub Releases:** [`.github/workflows/ci.yml`](../.github/workflows/ci.yml) runs `make verify-offline` and the virtual-output suite on `macos-15` for every push and PR. [`.github/workflows/release.yml`](../.github/workflows/release.yml) builds and publishes `Artery-macOS-arm64.dmg`, `Artery-macOS-arm64.zip`, and `SHA256SUMS` on `v*` tags (or manual dispatch). Without secrets it publishes ad-hoc releases with quarantine instructions; once `MACOS_CERTIFICATE_P12` (base64 `.p12`), `MACOS_CERTIFICATE_PASSWORD`, `MACOS_SIGN_IDENTITY`, `NOTARY_KEY_ID`, `NOTARY_ISSUER_ID`, and `NOTARY_PRIVATE_KEY` (App Store Connect `.p8`) are set in repository secrets, it automatically signs, notarizes, and staples every release.
 - **Live tap diagnostics:** Quit any running copy of Artery before running `make verify-tap` or `make verify-sustained`. The diagnostic targets only its own `ArteryProbe` child process — never a caller-supplied PID or another app.
 - **Virtual output experiment:** [`experiments/virtual-output/`](../experiments/virtual-output/README.md) is an isolated Blood workspace excluded from Artery’s app, tests, and packages, with its [own test and rehearsal targets](../experiments/virtual-output/README.md#run-it).
 

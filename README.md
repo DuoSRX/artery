@@ -24,7 +24,9 @@
 
 ## Try it
 
-**Requirements:** Apple silicon · macOS 15 or later · Xcode Command Line Tools · [Blood](https://blood-lang.org/) 0.0.19 (`Makefile` looks for `blood` on `PATH`, in `~/.blood/bin`, or via `BLOOD=/path/to/blood`).
+**Download:** Grab `Artery-macOS-arm64.dmg` from [GitHub Releases](https://github.com/DuoSRX/artery/releases), drag **Artery** to **Applications**, and launch it (macOS 15+ on Apple silicon).
+
+**Or build from source:** Apple silicon · macOS 15 or later · Xcode Command Line Tools · [Blood](https://blood-lang.org/) 0.0.19 (`Makefile` looks for `blood` on `PATH`, in `~/.blood/bin`, or via `BLOOD=/path/to/blood`).
 
 ```sh
 make demo    # Interactive preview with sample apps (touches no audio, settings, or shortcuts)
