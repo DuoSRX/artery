@@ -128,6 +128,8 @@ priv fn control_loop(host: u64, preview: bool, jobs: std.sync.Channel<Job>, resu
     defer paint.destroy(small.canvas)
     let large = create_surface(true)
     defer paint.destroy(large.canvas)
+    let hud_canvas = paint.create(324, 74, 2.0)
+    defer if hud_canvas != 0 { paint.destroy(hud_canvas) }
     if small.canvas == 0 || large.canvas == 0 {
         std.sys.Stdio.eprintln("Artery couldn’t create a drawing surface.")
         return 1
@@ -139,14 +141,13 @@ priv fn control_loop(host: u64, preview: bool, jobs: std.sync.Channel<Job>, resu
     let frames = Frames {}
     let scan = ScanState { next: m.now + 1500 }
     let save_at: u64 = 0
-    let hud_until: u64 = 0
     while !m.quit {
         let was_recording = m.recording
         let tape = take_back(m, slot)
         m.now = millis()
-        if hud_until != 0 && (m.now >= hud_until || m.view_id != 0) {
+        if m.hud_until != 0 && (m.now >= m.hud_until || m.view_id != 0) {
             desk.hide_overlay(host)
-            hud_until = 0
+            m.hud_until = 0
         }
         desk.keep_on_top(host, desk.Pins { mixer: m.mix.prefs.pin_mixer, patchbay: m.mix.prefs.pin_patchbay })
         if m.view_id != shown {
@@ -198,8 +199,8 @@ priv fn control_loop(host: u64, preview: bool, jobs: std.sync.Channel<Job>, resu
         handle(mut m, event)
         if event.kind >= desk.BALANCE_LEFT && event.kind <= desk.APP_MUTE && event.kind != desk.TOGGLE_MIXER
                 && m.view_id == 0 && m.mix.prefs.shortcut_overlay {
-            hud(host, m, event.kind)
-            hud_until = m.now + 1050
+            hud(host, hud_canvas, m, event.kind)
+            m.hud_until = m.now + 1050
         }
     }
     let tape = take_back(m, slot)

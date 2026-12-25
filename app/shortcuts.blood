@@ -108,6 +108,7 @@ priv fn conflict(mut m: Model, previous: [u32], failed: u64, restored: bool) {
         m.mix.prefs.shortcuts = mixer.CUSTOM
         key_error(mut m, "$action unavailable. Kept previous keys.")
     } else {
+        m.mix.prefs.bindings = mixer.keymap(m.mix.prefs)
         m.mix.prefs.shortcuts = 0
         key_error(mut m, "$action unavailable. Shortcuts off.")
     }

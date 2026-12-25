@@ -91,7 +91,10 @@ priv fn ingest_apps(mut m: Model, apps: [catalog.App]) {
         m.dirty = true
         m.selected = index_of(m.sources, id) ?? 0
         m.drag = .None
-        dismiss(mut m)
+        match m.menu.kind {
+            .Channel | .Details | .Send | .Chat | .Trouble | .Record => dismiss(mut m),
+            _ => {},
+        }
         neutral_if_missing(mut m)
         focus(mut m)
     }

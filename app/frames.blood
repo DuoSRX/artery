@@ -52,5 +52,6 @@ priv fn wait_ms(m: Model, r: Audio, f: Frames) -> u32 {
     if wants_frame(m, f) { delay = std.num.min(delay, f.next - std.num.min(f.next, m.now)) }
     if m.hint_at > m.now { delay = std.num.min(delay, m.hint_at - m.now) }
     if m.banner_until > m.now { delay = std.num.min(delay, m.banner_until - m.now) }
+    if m.hud_until > m.now { delay = std.num.min(delay, m.hud_until - m.now) }
     delay.to_u32()
 }

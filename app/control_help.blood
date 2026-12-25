@@ -33,7 +33,7 @@ priv fn channel_hint(m: Model, i: u64, action: u32) -> Option<Hint> {
         _ => {
             if a.health == .Opening { return hint("${a.name} · Connecting", "Waiting for an audio signal. Try playing sound.") }
             if direct(m, ch) { return hint("${a.name} · Direct", "Audio goes through macOS until you adjust it.") }
-            if ch.exempt { return hint("${a.name} · Excluded from balance", "Click to let the chat dial control this app again.") }
+            if ch.exempt { return hint("${a.name} · Excluded from balance", "Open app options to include in chat balance again.") }
             hint("${a.name} · App settings · I", "Choose chat, balance, recording send or bypass.")
         },
     }
@@ -84,10 +84,11 @@ priv fn panel_hint(m: Model) -> Option<Hint> {
             return hint("${m.sources[i].name} · Signal level", "Blood follows the peak after listening gain.")
         }
         if x < 65.0 { return channel_hint(m, i, 0) }
-        if y < row_y(i - m.first) + 31.0 { return channel_hint(m, i, if x < 204.0 { 0 } else { 1 }) }
+        if y < row_y(i - m.first) + 31.0 { return channel_hint(m, i, if x < 208.0 { 0 } else { 1 }) }
         if x >= 351.0 { return channel_hint(m, i, 4) }
         if x > 320.0 { return channel_hint(m, i, 3) }
-        return channel_hint(m, i, 2)
+        if x <= 259.0 { return channel_hint(m, i, 2) }
+        return .None
     }
     if inside(x, y, 13.0, 612.0, 181.0, 42.0) { return hint("Open patchbay · Tab", "See connections and drag apps to outputs.") }
     .None
@@ -118,7 +119,8 @@ priv fn patch_hint(m: Model) -> Option<Hint> {
         if x < 153.0 { return channel_hint(m, m.selected, 0) }
         if x >= 669.0 { return channel_hint(m, m.selected, 4) }
         if x > 635.0 { return channel_hint(m, m.selected, 3) }
-        return channel_hint(m, m.selected, 2)
+        if x <= 580.0 { return channel_hint(m, m.selected, 2) }
+        return .None
     }
     .None
 }

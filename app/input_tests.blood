@@ -746,3 +746,33 @@ test "preview, bypass and consent dialogs cannot start recording with Return" {
     key_down(mut m, 36, 0x100000)
     assert m.menu.kind == .Access && !m.enabled && !m.request_record
 }
+
+test "Command-W dismisses sheets before hiding, presets survive conflict, and background exits preserve Settings" {
+    let m = demo()
+    popup(mut m, .Options, 0.0, 0.0)
+    key_down(mut m, 13, 0x100000)
+    assert m.menu.kind == .None && m.view_id == PANEL
+    key_down(mut m, 13, 0x100000)
+    assert m.view_id == 0
+
+    let p = demo()
+    p.mix.prefs.shortcuts = 2
+    p.mix.prefs.bindings = []
+    conflict(mut p, [], 1, false)
+    assert p.mix.prefs.shortcuts == 0 && p.mix.prefs.bindings[0] == 0x197b
+
+    let d = demo()
+    d.now = 5000
+    d.sources[0].last_seen = 1000
+    popup(mut d, .Keys, 0.0, 0.0)
+    ingest_apps(mut d, [catalog.App { id: "com.hnc.Discord", name: "Discord", pid: 2, processes: [20], playing: true }])
+    assert d.menu.kind == .Keys
+
+    let k = demo()
+    key_down(mut k, 44, 0)
+    assert k.menu.kind == .None
+    key_down(mut k, 69, 0)
+    assert current(k).level == 65
+    key_down(mut k, 78, 0)
+    assert current(k).level == 60
+}

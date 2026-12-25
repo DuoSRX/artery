@@ -302,3 +302,30 @@ test "a quiet patchbay can rest after its levels, cables and droplets settle" {
     for i in 111..165 { advance(mut r, [c], i.to_f32() * 0.03) }
     assert !moving(r)
 }
+
+test "falling droplets stay inside the render frame and glow does not wrap rows" {
+    let r = create()
+    r.specks.push(Speck { ax: 20.0, ay: 40.0, selected: true, x: 150.0, y: 170.0, vx: 0.0, vy: 0.0, r: 4.0, life: 1.0 })
+    let .Some(f) = frame_for(r, 600, 400, 2.0, 0.0) else { assert false; return }
+    assert f.top <= 300 && f.top + f.bottom.to_i32() >= 340
+
+    let g = Grid { cell: 8, cols: 8, rows: 6 }
+    let src = std.Vec.filled(g.cols * g.rows, 0.0f32)
+    let dst = std.Vec.filled(g.cols * g.rows, 0.0f32)
+    src[1 * g.cols + 6] = 1.0
+    soften_x(src, mut dst, g)
+    assert dst[2 * g.cols] == 0.0 && dst[2 * g.cols + 1] == 0.0 && dst[2 * g.cols + 2] == 0.0
+
+    let tiny = Grid { cell: 40, cols: 6, rows: 3 }
+    let tsrc = std.Vec.filled(tiny.cols * tiny.rows, 1.0f32)
+    let tdst = std.Vec.filled(tiny.cols * tiny.rows, 1.0f32)
+    soften_y(tsrc, mut tdst, tiny)
+    assert tdst[0] == 0.0 && tdst[tiny.cols * tiny.rows - 1] == 0.0
+
+    let r2 = create()
+    let c = wire(0, 0)
+    advance(mut r2, [c], 0.0)
+    c.amount = -0.5
+    advance(mut r2, [c], 0.03)
+    assert moving(r2)
+}

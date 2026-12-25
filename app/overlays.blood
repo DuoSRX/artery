@@ -42,7 +42,7 @@ priv fn planned_recording(c: u64, m: Model) needs { paint.Native } {
         let cy = y + 98.0 + (i - first).to_f32() * RECORD_ROW
         let id = m.record_choices[i]
         let checked = m.record_plan.contains(id)
-        let active = if hover is .Some(j) { j == i } else { i == m.menu.cursor }
+        let active = if !m.menu.key_focus && hover is .Some(j) { j == i } else { i == m.menu.cursor }
         if active { paint.rect(c, x + 13.0, cy - 15.0, 320.0, 30.0, 6.0, 0x14ffffff) }
         glyph(c, x + 30.0, cy, 17.0, if checked { "checkmark.square.fill" } else { "square" }, if checked { HOT } else { SUB })
         if index_of(m.sources, id) is .Some(j) {

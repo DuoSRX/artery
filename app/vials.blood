@@ -37,6 +37,9 @@ priv struct Vials {
     glasses: Vec<Glass> = []
     flows: Vec<VialFlow> = []
     sources: Vec<str> = []
+    outputs: Vec<str> = []
+    out_first: u64 = 0
+    menu_first: u64 = 0
     ramp: Vec<u32>
     tide: Vec<i32> = []
     clock: f32 = -1.0
@@ -51,21 +54,36 @@ priv fn create_vials() -> Vials {
     Vials { ramp }
 }
 
-// Reset motion when a different app moves under a meter after a scroll
-// or a catalog change. Equal lists need no allocations on a steady frame.
+// Reset motion when a different app or output moves under a meter or fader
+// after a scroll or a catalog change. Equal lists need no allocations on a steady frame.
 priv fn sync_vials(mut v: Vials, m: Model) -> bool {
     let start = std.num.min(m.first, m.sources.len())
     let end = std.num.min(start + slots(m), m.sources.len())
-    let changed = v.sources.len() != end - start
-    if !changed {
+    let src_changed = v.sources.len() != end - start
+    if !src_changed {
         for i in start..end {
-            if v.sources[i - start] != m.sources[i].id { changed = true; break }
+            if v.sources[i - start] != m.sources[i].id { src_changed = true; break }
         }
     }
-    if !changed { return false }
-    v.flows.clear()
-    v.sources.clear()
-    for i in start..end { v.sources.push(m.sources[i].id.clone()) }
+    let out_changed = v.outputs.len() != m.outputs.len() || v.out_first != m.out_first
+        || (m.menu.kind == .Outputs && v.menu_first != m.menu.first)
+    if !out_changed {
+        for i in 0..m.outputs.len() {
+            if v.outputs[i] != m.outputs[i].uid { out_changed = true; break }
+        }
+    }
+    if !src_changed && !out_changed { return false }
+    if src_changed {
+        v.flows.clear()
+        v.sources.clear()
+        for i in start..end { v.sources.push(m.sources[i].id.clone()) }
+    }
+    if out_changed {
+        v.outputs.clear()
+        for o in m.outputs { v.outputs.push(o.uid.clone()) }
+        v.out_first = m.out_first
+        v.menu_first = if m.menu.kind == .Outputs { m.menu.first } else { 0 }
+    }
     true
 }
 
@@ -342,8 +360,9 @@ priv fn pour_vial(g: Glass, ramp: [u32], tide: [i32], f: VialFlow, t: f32, at: P
                         ink = blend(ink, faded(ramp[std.num.clamp(lit, 0, 255).to_u64()], byte(full * k0 * 255.0)))
                     }
                     if lens > 0.0 { ink = blend(ink, rgba(150.0, 6.0, 12.0, unit(lens) * 0.58 * k0)) }
-                    if x > rim && fresh > 0.0 && x < wet + 2.0 {
-                        let trail = unit((wet - x) + 0.5) * (0.42 - 0.20 * unit((x - rim) / (wet - rim + 1.0)))
+                    if x > rim && fresh > 0.0 && wet > rim && x < wet + 2.0 {
+                        let span = std.f32.max(1.0, wet - rim + 1.0)
+                        let trail = unit((wet - x) + 0.5) * (0.42 - 0.20 * unit((x - rim) / span))
                         let mark = if x > wet - 3.0 { 0.72 * bell((x - wet) / 0.9) } else { 0.0 }
                         ink = blend(ink, rgba(178.0, 12.0, 18.0, (trail + mark) * fresh * sag * k0))
                     }

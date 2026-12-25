@@ -90,15 +90,39 @@ fn paint_glow(mut r: Renderer, f: Frame, mut pixels: [u32]) {
         r.glow[at + g.cols + 1] += w * fx * fy
     }
     for _ in 0..3 {
-        soften(r.glow, mut r.blur, g, 1)
-        soften(r.blur, mut r.glow, g, g.cols)
+        soften_x(r.glow, mut r.blur, g)
+        soften_y(r.blur, mut r.glow, g)
     }
     stretch(r.glow, f, g, mut pixels)
 }
 
-// Five taps along one axis, `step` cells apart. The border stays dark.
-fn soften(from: [f32], mut to: [f32], g: Grid, step: u64) {
+// Five taps along rows. Each row's two-cell border stays dark so glow never wraps across rows.
+fn soften_x(from: [f32], mut to: [f32], g: Grid) {
+    for row in 0..g.rows {
+        let base = row * g.cols
+        if g.cols <= 4 {
+            for c in 0..g.cols { to[base + c] = 0.0 }
+            continue
+        }
+        to[base] = 0.0
+        to[base + 1] = 0.0
+        to[base + g.cols - 2] = 0.0
+        to[base + g.cols - 1] = 0.0
+        for c in 2..g.cols - 2 {
+            let i = base + c
+            to[i] = from[i] * 0.375 + (from[i - 1] + from[i + 1]) * 0.25 + (from[i - 2] + from[i + 2]) * 0.0625
+        }
+    }
+}
+
+// Five taps along columns. Top and bottom two-cell borders stay dark.
+fn soften_y(from: [f32], mut to: [f32], g: Grid) {
     let count = g.cols * g.rows
+    if g.rows <= 4 {
+        for i in 0..count { to[i] = 0.0 }
+        return
+    }
+    let step = g.cols
     let skip = 2 * step
     for i in 0..skip { to[i] = 0.0 }
     for i in count - skip..count { to[i] = 0.0 }

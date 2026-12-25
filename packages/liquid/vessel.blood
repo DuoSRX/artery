@@ -78,21 +78,22 @@ fn advance(mut r: Renderer, cables: [Cable], seconds: f32) {
     for c in cables {
         if !on_board(c) { continue }
         let amount = unit(c.amount)
+        let clean = Cable { amount, ..c }
         let at = strand_index(r.strands, known, c.seed)
         if at < known {
-            r.strands[at].cable = c
+            r.strands[at].cable = clean
             r.strands[at].seen = true
             // A muted cable recoils at the width it had.
             if amount > 0.0 { r.strands[at].amount = amount }
         } else {
             let live = amount > 0.0
             r.strands.push(Strand {
-                cable: c, amount,
+                cable: clean, amount,
                 open: if live && !running { 1.0 } else { 0.0 },
                 level: unit(c.level),
                 seen: true,
             })
-            if live && running { burst(mut r, c, c.bx, c.by) }
+            if live && running { burst(mut r, clean, clean.bx, clean.by) }
         }
     }
     if !running { return }

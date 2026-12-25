@@ -174,32 +174,36 @@ pub fn poll(host: u64, wait_ms: u32) -> Event needs { Native } {
 /// Removes the icon, windows and hot keys. `host` is invalid afterwards.
 pub fn close(host: u64) needs { Native } {
     if host == 0 || Native.on_main() == 0 { return }
-    let pool = Native.pool_push()
-    defer Native.pool_pop(pool)
-    hide(host)
-    remove_keys(host)
-    close_overlay(host)
-    let app = get(host, APP)
-    Native.off_apple_event(
-        call(cls(c"NSAppleEventManager"), c"sharedAppleEventManager"),
-        sel(c"removeEventHandlerForEventClass:andEventID:"), 0x61657674, 0x71756974,
-    )
-    tell1(app, c"setDelegate:", 0)
-    tell1(app, c"setMainMenu:", 0)
-    tell1(get(host, BUTTON), c"setTarget:", 0)
-    tell1(call(cls(c"NSStatusBar"), c"systemStatusBar"), c"removeStatusItem:", get(host, ITEM))
-    for slot in [PANEL, BOARD] {
-        tell1(get(host, slot), c"setDelegate:", 0)
-        tell(get(host, slot), c"close")
+    {
+        let pool = Native.pool_push()
+        defer Native.pool_pop(pool)
+        hide(host)
+        watch_outside(host, false)
+        remove_keys(host)
+        close_overlay(host)
+        let app = get(host, APP)
+        Native.off_apple_event(
+            call(cls(c"NSAppleEventManager"), c"sharedAppleEventManager"),
+            sel(c"removeEventHandlerForEventClass:andEventID:"), 0x61657674, 0x71756974,
+        )
+        tell1(app, c"setDelegate:", 0)
+        tell1(app, c"setMainMenu:", 0)
+        tell1(get(host, BUTTON), c"setTarget:", 0)
+        tell1(call(cls(c"NSStatusBar"), c"systemStatusBar"), c"removeStatusItem:", get(host, ITEM))
+        for slot in [PANEL, BOARD] {
+            tell1(get(host, slot), c"setDelegate:", 0)
+            tell(get(host, slot), c"close")
+        }
+        // A view can outlive this pool, so make its callbacks inert before the host goes.
+        for slot in [PANEL_VIEW, BOARD_VIEW] { let _ = Native.ivar_set(get(host, slot), c"_desk", 0) }
+        for slot in [PANEL_VIEW, BOARD_VIEW, PANEL, BOARD, ITEM, MODE, SPACE] { Native.release(get(host, slot)) }
     }
-    // A view can outlive this pool, so make its callbacks inert before the host goes.
-    for slot in [PANEL_VIEW, BOARD_VIEW] { let _ = Native.ivar_set(get(host, slot), c"_desk", 0) }
-    for slot in [PANEL_VIEW, BOARD_VIEW, PANEL, BOARD, ITEM, MODE, SPACE] { Native.release(get(host, slot)) }
     Native.free(host)
 }
 
 /// Reveal the recording destination only in response to the user's menu action.
 pub fn reveal_recordings() -> bool needs { Native } {
+    if Native.on_main() == 0 { return false }
     let pool = Native.pool_push()
     defer Native.pool_pop(pool)
     let path = call(text(c"~/Music/Artery"), c"stringByExpandingTildeInPath")

@@ -125,8 +125,8 @@ fn frame_for(r: Renderer, width: u32, height: u32, scale: f32, t: f32) -> Option
     for s in r.specks {
         x0 = std.f32.min(x0, s.x)
         x1 = std.f32.max(x1, s.x)
-        y0 = std.f32.min(y0, s.ay)
-        y1 = std.f32.max(y1, s.ay)
+        y0 = std.f32.min(y0, s.y)
+        y1 = std.f32.max(y1, s.y)
     }
     let w = width.to_f32()
     let h = height.to_f32()

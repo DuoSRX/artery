@@ -216,6 +216,8 @@ pub fn keep_on_top(host: u64, pins: Pins) needs { Native } {
     let pool = Native.pool_push()
     defer Native.pool_pop(pool)
     set(host, PINS, flags)
+    let panel = get(host, PANEL)
+    tell1(panel, c"setCollectionBehavior:", if pins.mixer { 0x149 } else { 0x14a })
     let board = get(host, BOARD)
     tell1(board, c"setLevel:", if pins.patchbay { 3 } else { 0 }) // NSFloatingWindowLevel, NSNormalWindowLevel
     if get(host, SHOWN) == 1 && get(host, PENDING) == 0 { watch_outside(host, !pins.mixer) }

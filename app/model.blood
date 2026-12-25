@@ -82,6 +82,7 @@ priv struct Model {
     hint_visible: bool = false
     banner: str = ""
     banner_until: u64 = 0
+    hud_until: u64 = 0
     enabled: bool = false
     preview: bool = false
     recording: bool = false
@@ -210,7 +211,7 @@ priv fn chat_index(m: Model) -> Option<u64> {
 
 priv fn trouble(m: Model) -> Option<u64> {
     for i in 0..m.sources.len() {
-        if m.sources[i].error != "" { return .Some(i) }
+        if source_error(m, i) { return .Some(i) }
     }
     .None
 }

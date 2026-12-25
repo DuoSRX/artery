@@ -110,7 +110,11 @@ priv fn app_row(c: u64, m: Model, i: u64) needs { paint.Native } {
     let y = top + 17.0
     let fy = top + 45.0
     let active = !ch.muted && ch.listen && (m.mix.solo == "" || m.mix.solo == ch.id)
-    if over(m, 13.0, top, 370.0, 64.0) {
+    let selected = m.selected == i
+    if selected {
+        paint.rect(c, 13.0, top + 2.0, 370.0, 60.0, 10.0, 0x16ff5249)
+        paint.stroke(c, 13.0, top + 2.0, 370.0, 60.0, 10.0, 0.9, 0x66ff8b76)
+    } else if over(m, 13.0, top, 370.0, 64.0) {
         paint.rect(c, 13.0, top + 2.0, 370.0, 60.0, 10.0, 0x0affffff)
     }
     if i > m.first { paint.line(c, 22.0, top, 374.0, top, 0.65, DIM) }

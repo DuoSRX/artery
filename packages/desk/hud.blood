@@ -29,7 +29,7 @@ priv fn get_overlay(host: u64) -> u64 needs { Native } {
 }
 
 pub fn hide_overlay(host: u64) needs { Native } {
-    if host == 0 || get(host, OVERLAY) == 0 { return }
+    if host == 0 || Native.on_main() == 0 || get(host, OVERLAY) == 0 { return }
     let pool = Native.pool_push()
     defer Native.pool_pop(pool)
     tell1(get(host, OVERLAY), c"orderOut:", 0)

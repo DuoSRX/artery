@@ -167,6 +167,7 @@ priv fn settings_press(mut m: Model, x: f32, y: f32) {
 }
 
 priv fn settings_key(mut m: Model, key: u32, mods: u32) {
+    if (mods & 0x1c0000) != 0 { return }
     let p = m.menu
     let n = settings_count(p.kind)
     if key == 48 {
@@ -177,7 +178,7 @@ priv fn settings_key(mut m: Model, key: u32, mods: u32) {
     else if key == 126 { m.menu.cursor = (p.cursor + n - 1) % n }
     else if (key == 123 || key == 124) && p.kind == .Playback && (p.cursor == 0 || p.cursor == 3) {
         setting_action(mut m, p.cursor, if key == 123 { -1 } else { 1 })
-    } else if key == 36 || key == 49 { setting_action(mut m, p.cursor, 1) }
+    } else if key == 36 || key == 76 || key == 49 { setting_action(mut m, p.cursor, 1) }
 }
 
 priv fn draw_toggle(c: u64, x: f32, y: f32, on: bool) needs { paint.Native } {

@@ -158,6 +158,7 @@ priv fn pour_fader(mut pixels: [u32], stride: u32, b: FaderBore, active: bool, f
     let x1 = std.f32.clamp(std.f32.ceil((b.r + reach) * 2.0), 0.0, stride.to_f32())
     let y0 = std.f32.clamp(std.f32.floor((b.y - reach) * 2.0), 0.0, rows).to_u64()
     let y1 = std.f32.clamp(std.f32.ceil((b.y + reach) * 2.0), 0.0, rows).to_u64()
+    if x1 <= x0 { return }
     let count = std.num.min((x1 - x0).to_u64(), FADER_COLS) / 4 * 4
     if count < 8 { return }
     let c = FaderColumns {

@@ -22,6 +22,7 @@ priv fn hover(mut m: Model, x: f32, y: f32) {
     m.y = y
     if m.mix.prefs.tooltips && x >= 0.0 && y >= 0.0 && m.drag == .None { m.hint_at = m.now + 480 }
     if settings_page(m.menu.kind) && m.menu.listening.is_none() && settings_row(m.menu, x, y) is .Some(k) { m.menu.cursor = k }
+    if m.menu.kind == .Record && record_row(m, x, y) is .Some(row) { m.menu.cursor = row; m.menu.key_focus = false }
     if m.menu.kind != .None && menu_index(m, x, y) is .Some(i) { m.menu.cursor = i }
     m.dirty = true
 }

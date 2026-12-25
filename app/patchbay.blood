@@ -123,8 +123,7 @@ priv fn board(mut s: Surface, m: Model, seconds: f32) needs { paint.Native } {
     let c = s.canvas
     let wires = wire_list(m)
     let t = if m.mix.prefs.reduce_motion { 0.0 } else { seconds }
-    paint.replace_pixels(c, s.base.data)
-    paint.copy_pixels(c, mut s.frame)
+    for i in 0..s.frame.len() { s.frame[i] = s.base.data[i] }
     liquid.render(mut s.vessels, mut s.frame, s.base.w, s.base.h, 2.0, wires, t)
     paint.replace_pixels(c, s.frame)
     heading(c, m)

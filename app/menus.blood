@@ -205,7 +205,11 @@ priv fn menu_press(mut m: Model, x: f32, y: f32) {
     if kind == .Trouble || kind == .Reset || kind == .Access || kind == .Record || kind == .Send {
         let dx = x - m.menu.x
         let dy = y - m.menu.y
-        if record_row(m, x, y) is .Some(row) { toggle_record_choice(mut m, row); return }
+        if record_row(m, x, y) is .Some(row) {
+            m.menu.key_focus = false
+            toggle_record_choice(mut m, row)
+            return
+        }
         if kind == .Send && inside(dx, dy, 14.0, 100.0, 318.0, 44.0) {
             m.drag = .Send
             let ch = current(m)
@@ -246,6 +250,7 @@ priv fn menu_step(mut m: Model, down: bool) {
     if m.menu.kind == .Record {
         if down && m.menu.cursor + 1 < m.record_choices.len() { m.menu.cursor += 1 }
         if !down && m.menu.cursor > 0 { m.menu.cursor -= 1 }
+        m.menu.key_focus = true
         if m.menu.cursor < m.menu.first { m.menu.first = m.menu.cursor }
         if m.menu.cursor >= m.menu.first + RECORD_ROWS { m.menu.first = m.menu.cursor + 1 - RECORD_ROWS }
         m.dirty = true
