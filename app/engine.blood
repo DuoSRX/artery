@@ -17,6 +17,7 @@ priv struct Link {
     handle: u64 = 0
     old: u64 = 0 // plays until the replacement is accepted
     old_output: str = ""
+    old_gain: f32 = 0.0
     last_count: u64 = 0
     last_faults: u64 = 0
     opened_at: u64 = 0
@@ -30,7 +31,7 @@ priv struct Link {
     pending: bool = false
 }
 
-priv struct Held { id: str, handle: u64, output: str }
+priv struct Held { id: str, handle: u64, output: str, gain: f32 }
 priv struct Proof { id: str, pid: i32 }
 
 priv struct Audio {
@@ -187,7 +188,8 @@ priv fn reconcile(mut r: Audio, mut m: Model) needs { transport.Engine } {
         if r.links[i].handle != working { transport.stop(r.links[i].handle) }
         if again && working != 0 {
             let output = if r.links[i].old != 0 { r.links[i].old_output.clone() } else { r.links[i].target.output.clone() }
-            held.push(Held { id, handle: working, output })
+            let gain = if r.links[i].old != 0 { r.links[i].old_gain } else { unit(r.links[i].last_gain) }
+            held.push(Held { id, handle: working, output, gain })
         } else { transport.stop(working) }
         if (try r.links.swap_remove(i)) is .Err(_) { break }
     }
@@ -196,10 +198,11 @@ priv fn reconcile(mut r: Audio, mut m: Model) needs { transport.Engine } {
         r.serial += 1
         let old: u64 = 0
         let old_output = ""
+        let old_gain: f32 = 0.0
         for h in held {
-            if h.id == t.id { old = h.handle; old_output = h.output.clone(); break }
+            if h.id == t.id { old = h.handle; old_output = h.output.clone(); old_gain = h.gain; break }
         }
-        r.links.push(Link { target: t, ticket: r.serial, old, old_output })
+        r.links.push(Link { target: t, ticket: r.serial, old, old_output, old_gain })
     }
     m.retry = false
     m.rebuild = false
@@ -257,8 +260,14 @@ priv fn accepted(mut r: Audio, mut m: Model, answer: Answer) needs { transport.E
 priv fn apply_gains(mut r: Audio, m: Model) needs { transport.Engine } {
     for link in mut r.links {
         if link.old != 0 {
-            // The old handle is still playing on the previous device.
-            transport.set_gain(link.old, mixer.monitor_at(m.mix, mixer.channel(m.mix, link.target.id), link.old_output))
+            // A parked or attenuated route must never get louder on the way
+            // out. Honor a mute on either device before the new callback runs.
+            let ch = mixer.channel(m.mix, link.target.id)
+            let limit = std.f32.min(mixer.monitor_at(m.mix, ch, link.old_output), mixer.monitor_at(m.mix, ch, link.target.output))
+            if limit < link.old_gain {
+                transport.set_gain(link.old, limit)
+                link.old_gain = limit
+            }
             continue
         }
         if link.handle == 0 || link.meter { continue }
@@ -298,6 +307,7 @@ priv fn observe(mut r: Audio, mut m: Model) needs { transport.Engine } {
                 transport.stop(link.old)
                 link.old = 0
                 link.old_output = ""
+                link.old_gain = 0.0
                 changed = true
             }
             if ran > bad && m.now >= link.opened_at + 5000 { link.tries = 0 }

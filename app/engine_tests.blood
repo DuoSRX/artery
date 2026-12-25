@@ -628,3 +628,50 @@ test "recording vials and cables follow the input and send independently of list
         assert recorded_peak(m) == 0.89
     }
 }
+
+test "connecting a recording-only app never unmutes its parked tap on system speakers" {
+    provide { TestAudio } {
+        let m = playing()
+        let r = Audio {}
+        mixer.master(mut m.mix, 100)
+        mixer.set(mut m.mix, mixer.Channel { id: "game", listen: false, record: true })
+        reconcile(mut r, mut m)
+        r.links[0].handle = 11
+        r.links[0].meter = false
+        apply_gains(mut r, m)
+        assert r.links[0].last_gain == 0.0 && r.links[0].target.output == "pods"
+        mixer.set(mut m.mix, mixer.Channel { id: "game", output: "display", record: true })
+        reconcile(mut r, mut m)
+        apply_gains(mut r, m)
+        assert r.links[0].old == 11 && r.links[0].old_gain == 0.0
+        assert r.links[0].target.output == "display" && listen_gain(m, current(m)) == 1.0
+    }
+}
+
+test "a scene switch preserves an outgoing fader cap through a second move and mute" {
+    provide { TestAudio } {
+        let m = playing()
+        let r = Audio {}
+        mixer.master(mut m.mix, 100)
+        set_level(mut m, 100)
+        mixer.set_output(mut m.mix, mixer.OutputLevel { uid: "pods", level: 20 })
+        reconcile(mut r, mut m)
+        r.links[0].handle = 11
+        r.links[0].meter = false
+        apply_gains(mut r, m)
+        assert r.links[0].last_gain == 0.2
+        mixer.select(mut m.mix, 1)
+        mixer.device(mut m.mix, "display")
+        reconcile(mut r, mut m)
+        apply_gains(mut r, m)
+        assert r.links[0].old == 11 && r.links[0].old_gain == 0.2
+        mixer.device(mut m.mix, "builtin")
+        mixer.set_output(mut m.mix, mixer.OutputLevel { uid: "builtin", muted: true })
+        reconcile(mut r, mut m)
+        apply_gains(mut r, m)
+        assert r.links[0].old == 11 && r.links[0].old_gain == 0.0
+        toggle_output(mut m, 1)
+        apply_gains(mut r, m)
+        assert r.links[0].old_gain == 0.0
+    }
+}
