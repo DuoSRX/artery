@@ -172,7 +172,9 @@ priv fn listen_gain(m: Model, ch: mixer.Channel) -> f32 {
 // there is an actual mix change. A saved send alone never starts a tap.
 priv fn direct(m: Model, ch: mixer.Channel) -> bool {
     if !m.enabled || m.preview || !m.mix.prefs.on_demand || ch.bypassed || !ch.listen { return false }
-    if ch.output != "" || mixer.scene(m.mix).output != "" || listen_gain(m, ch) != 1.0 { return false }
+    // Lift can bring an attenuated fader to unity for part of a gesture.
+    // Keep that tap until the underlying fader itself is at 100%.
+    if ch.level != 100 || ch.output != "" || mixer.scene(m.mix).output != "" || listen_gain(m, ch) != 1.0 { return false }
     if (m.menu.kind == .Record || m.recording || m.request_record) && m.record_plan.contains(ch.id) { return false }
     true
 }
@@ -201,11 +203,17 @@ priv fn trouble(m: Model) -> Option<u64> {
     .None
 }
 
+// A temporary pause is normal between voice packets. Participation is
+// scoped to the current PID and cleared on a relaunch.
+priv fn available_direct(m: Model, a: Source, ch: mixer.Channel) -> bool {
+    a.online && (a.playing || a.participated) && direct(m, ch)
+}
+
 priv fn ready(m: Model, i: u64) -> bool {
     if i >= m.sources.len() || !m.sources[i].online { return false }
     let ch = mixer.channel(m.mix, m.sources[i].id)
     if m.enabled && !m.preview && m.sources[i].health != .Live {
-        if !direct(m, ch) || !m.sources[i].playing { return false }
+        if !available_direct(m, m.sources[i], ch) { return false }
     }
     !ch.bypassed && ch.listen && destination(m, ch).is_some()
 }

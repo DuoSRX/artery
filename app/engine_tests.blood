@@ -763,3 +763,62 @@ test "a broken destination callback releases both devices on the final attempt" 
     }
     std.sync.Channel.release(move stops)
 }
+
+priv fn direct_chat() -> Model {
+    let m = direct_mix()
+    m.sources.push(Source { id: "com.hnc.Discord", name: "Discord", objects: [404], participated: true })
+    mixer.set(mut m.mix, mixer.Channel { id: "com.hnc.Discord", record: true })
+    m
+}
+
+test "a pause in Direct chat preserves balance, solo and the choice to record" {
+    provide { TestAudio } {
+        let m = direct_chat()
+        let r = Audio {}
+        adjust_dial(mut m, -50)
+        reconcile(mut r, mut m)
+        m.sources[1].playing = false
+        m.now += 20000
+        reconcile(mut r, mut m)
+        assert m.mix.position == -50 && can_balance(m) && m.sources[1].health == .Idle
+        assert listen_gain(m, current(m)) == 0.5
+        adjust_dial(mut m, 0)
+        adjust_dial(mut m, -30)
+        assert m.mix.position == -30
+        m.selected = 1
+        solo(mut m)
+        reconcile(mut r, mut m)
+        assert m.mix.solo == "com.hnc.Discord"
+        ask_record(mut m)
+        assert m.menu.kind == .Record && m.record_plan.contains("com.hnc.Discord") && !plan_ready(m)
+        reconcile(mut r, mut m)
+        let .Some(i) = link_index(r, "com.hnc.Discord") else { assert false; return }
+        r.links[i].handle = 10
+        m.now += 4200
+        observe(mut r, mut m)
+        assert !r.links[i].waiting && m.sources[1].error == "" && !plan_ready(m)
+    }
+}
+
+test "Lift at unity keeps the same attenuated link until the dial returns to center" {
+    provide { TestAudio } {
+        let m = direct_chat()
+        let r = Audio {}
+        mixer.lift(mut m.mix, true)
+        m.selected = 1
+        set_level(mut m, 70)
+        reconcile(mut r, mut m)
+        r.links[0].handle = 11
+        r.links[0].meter = false
+        reflect(mut m, r)
+        adjust_dial(mut m, -60)
+        assert listen_gain(m, current(m)) == 1.0 && !direct(m, current(m))
+        m.sources[1].playing = false
+        m.now += 20000
+        reconcile(mut r, mut m)
+        assert r.links.len() == 1 && r.links[0].handle == 11
+        adjust_dial(mut m, 0)
+        apply_gains(mut r, m)
+        assert r.links[0].last_gain == 0.7
+    }
+}

@@ -58,7 +58,7 @@ priv fn ask_record(mut m: Model) {
     for a in m.sources {
         let ch = mixer.channel(m.mix, a.id)
         if ch.bypassed { continue }
-        if !m.preview && a.health != .Live && !(a.playing && direct(m, ch)) { continue }
+        if !m.preview && (!a.online || (a.health != .Live && !available_direct(m, a, ch))) { continue }
         m.record_choices.push(a.id.clone())
         if ch.record { m.record_plan.push(a.id.clone()) }
     }
