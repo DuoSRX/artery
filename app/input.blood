@@ -106,12 +106,6 @@ priv fn press_panel(mut m: Model, x: f32, y: f32) {
         return
     }
     if y >= 309.0 && y < row_y(0) {
-        if x >= 110.0 && x <= 230.0 && trouble(m) is .Some(i) {
-            m.selected = i
-            focus(mut m)
-            popup(mut m, .Trouble, 0.0, 0.0)
-            return
-        }
         if x > 338.0 && m.sources.len() > PAGE { app_scroll(mut m, x > 359.0) }
         else if x > 215.0 && m.mix.solo != "" { m.mix.solo = "" }
         return
@@ -119,9 +113,7 @@ priv fn press_panel(mut m: Model, x: f32, y: f32) {
     if row_at(m, x, y) is .Some(i) {
         m.selected = i
         let top = row_y(i - m.first)
-        if source_error(m, i) && y < top + 31.0 && x >= 177.0 && x < 212.0 {
-            popup(mut m, .Trouble, 0.0, 0.0)
-        } else if x < 65.0 || (y < top + 31.0 && x < 204.0) {
+        if x < 65.0 || (y < top + 31.0 && x < 204.0) {
             popup(mut m, .Details, 20.0, top + 29.0)
         } else if y < top + 31.0 { popup(mut m, .Channel, 132.0, top + 29.0) }
         else if x >= 351.0 { mute(mut m) }
@@ -169,6 +161,7 @@ priv fn press_patch(mut m: Model, x: f32, y: f32) {
 }
 
 priv fn press(mut m: Model, x: f32, y: f32) {
+    cancel_hint(mut m)
     m.down_x = x
     m.down_y = y
     m.x = x
@@ -177,6 +170,12 @@ priv fn press(mut m: Model, x: f32, y: f32) {
     m.dirty = true
     m.banner_until = 0
     if m.menu.kind != .None { menu_press(mut m, x, y); return }
+    if issue_at(m, x, y) is .Some(i) {
+        m.selected = i
+        focus(mut m)
+        popup(mut m, .Trouble, 0.0, 0.0)
+        return
+    }
     if on_state(m, x, y) { request_enable(mut m); return }
     if on_pin(m, x, y) { toggle_pin(mut m); return }
     if m.view_id == PANEL { press_panel(mut m, x, y) }

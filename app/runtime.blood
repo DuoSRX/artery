@@ -8,17 +8,13 @@ priv bundle Platform = {
 priv fn millis() -> u64 needs { std.sys.Clock } { std.sys.Clock.now() / 1000000 }
 
 priv fn handle(mut m: Model, event: desk.Event) {
+    if event.kind != desk.NONE && event.kind != desk.HOVER { cancel_hint(mut m) }
     match event.kind {
         1 => switch_view(mut m, PANEL),
         2 => press(mut m, event.x, event.y),
         3 => move_value(mut m, event.x, event.y),
         4 => release(mut m, event.x, event.y),
-        5 => {
-            m.x = event.x
-            m.y = event.y
-            if m.menu.kind != .None && menu_index(m, m.x, m.y) is .Some(i) { m.menu.cursor = i }
-            m.dirty = true
-        },
+        5 => hover(mut m, event.x, event.y),
         6 => wheel(mut m, event.x, event.y, event.delta),
         7 => key_down(mut m, event.key, event.mods),
         8 => switch_view(mut m, 0),
@@ -179,6 +175,7 @@ priv fn control_loop(host: u64, preview: bool, jobs: std.sync.Channel<Job>, resu
             desk.indicator(host, next_status)
             status = next_status
         }
+        update_hint(mut m)
         if m.banner_until != 0 && m.now > m.banner_until {
             m.banner_until = 0
             m.dirty = true

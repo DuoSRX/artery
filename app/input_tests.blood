@@ -221,3 +221,40 @@ test "the switch reports the current state and the icon prioritizes recording" {
     click(mut m, 237.0, 32.0)
     assert indicator(m) == .Bypassed
 }
+
+test "hover explains a source warning, click opens the same route from either window" {
+    let m = demo()
+    m.sources[1].health = .Opening
+    m.sources[1].error = "No signal · check system audio permission"
+    for view_id in [PANEL, PATCH] {
+        switch_view(mut m, view_id)
+        let y = if view_id == PANEL { row_y(1) + 17.0 } else { rack_y(1) - 7.5 }
+        handle(mut m, desk.Event { kind: desk.HOVER, x: 169.0, y })
+        m.now += 280
+        update_hint(mut m)
+        assert hint_at(m).is_none()
+        m.now += 201
+        update_hint(mut m)
+        let .Some(h) = hint_at(m) else { assert false; return }
+        assert h.title.contains("Discord") && h.title.contains("No signal") && h.detail.contains("silent")
+        click(mut m, 169.0, y)
+        assert m.menu.kind == .Trouble && m.selected == 1 && m.drag == .None && hint_at(m).is_none()
+        click(mut m, m.menu.x + 222.0, m.menu.y + 181.0)
+        assert m.menu.kind == .None && m.retry && m.rebuild
+    }
+}
+
+test "a recovered or departed source cannot leave a stale warning tooltip" {
+    let m = demo()
+    m.sources[0].health = .Missing
+    m.sources[0].error = "Output missing"
+    hover(mut m, 150.0, row_y(0) + 16.0)
+    m.now += 510
+    update_hint(mut m)
+    assert hint_at(m) is .Some(h) && h.title.contains("No output")
+    m.sources[0].health = .Live
+    m.sources[0].error = ""
+    assert hint_at(m).is_none()
+    hover(mut m, -1.0, -1.0)
+    assert !m.hint_visible && m.hint_at == 0
+}

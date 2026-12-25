@@ -73,6 +73,8 @@ priv struct Model {
     last_scroll: u64 = 0
     detent_until: u64 = 0
     now: u64 = 0
+    hint_at: u64 = 0
+    hint_visible: bool = false
     banner: str = ""
     banner_until: u64 = 0
     enabled: bool = false
@@ -124,6 +126,7 @@ priv fn focus(mut m: Model) {
 }
 
 priv fn switch_view(mut m: Model, next: u32) {
+    cancel_hint(mut m)
     m.view_id = next
     m.menu = Popup {}
     m.drag = .None

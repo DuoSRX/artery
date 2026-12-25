@@ -42,7 +42,7 @@ The recorder writes a stereo, 32-bit float WAV with independent send levels. Per
 
 ## If an app stays quiet
 
-Play audio in that app. A clock means Artery is waiting for a usable signal. After several seconds a warning offers **Refresh**. Check system audio recording access for Artery in **System Settings → Privacy & Security**, then refresh the audio devices or relaunch. Silence and denied access can look identical to Core Audio.
+Play audio in that app. A clock means Artery is waiting for a usable signal. Hover the amber warning in either view to see the reason, or click it for help and **Refresh**. **No signal** can simply mean the app is quiet. **No output** means its device is unavailable. Check system audio recording access for Artery in **System Settings → Privacy & Security**, then refresh the audio devices or relaunch. Silence and denied access can look identical to Core Audio.
 
 The switch shows the current state. Click **Enabled** or press **⌘B** to bypass the mixer and release its taps. macOS shows a [purple privacy dot](https://support.apple.com/en-ca/guide/mac-help/mchl50f94f8f/27/mac/27) when it detects system audio capture. The dot can appear during live mixing. The drop turns red only while Artery is writing a WAV. Escape closes the current view and leaves the mixer running. **⌘Q** quits.
 

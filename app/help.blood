@@ -1,0 +1,91 @@
+namespace artery
+
+// Resolve the target when the delay expires. A device or an app can change
+// underneath a stationary pointer, so hints never retain a row or a handle.
+priv struct Hint {
+    title: str
+    detail: str
+    extra: str = ""
+    warning: bool = false
+}
+
+priv fn cancel_hint(mut m: Model) {
+    if m.hint_visible { m.dirty = true }
+    m.hint_at = 0
+    m.hint_visible = false
+}
+
+priv fn hover(mut m: Model, x: f32, y: f32) {
+    if m.x == x && m.y == y { return }
+    cancel_hint(mut m)
+    m.x = x
+    m.y = y
+    if x >= 0.0 && y >= 0.0 && m.drag == .None { m.hint_at = m.now + 480 }
+    if m.menu.kind != .None && menu_index(m, x, y) is .Some(i) { m.menu.cursor = i }
+    m.dirty = true
+}
+
+priv fn update_hint(mut m: Model) {
+    if m.hint_at != 0 && m.now >= m.hint_at {
+        m.hint_at = 0
+        m.hint_visible = true
+        m.dirty = true
+    }
+}
+
+priv fn issue_name(a: Source) -> str {
+    if a.health == .Missing { "No output" }
+    else if a.error.contains("permission") { "No signal" }
+    else if a.error.contains("stalled") { "Stalled" }
+    else { "Tap error" }
+}
+
+priv fn issue_help(a: Source) -> Hint {
+    let title = "${a.name} · ${issue_name(a)}"
+    if a.health == .Missing {
+        return Hint { title, detail: "The selected output is unavailable.", extra: "Reconnect it or choose another output.", warning: true }
+    }
+    if a.error.contains("permission") {
+        return Hint { title, detail: "The app may be silent. Try playing audio.", extra: "If it stays silent, check system audio access.", warning: true }
+    }
+    Hint { title, detail: a.error.clone(), extra: "Click for details and refresh the audio route.", warning: true }
+}
+
+priv fn issue_at(m: Model, x: f32, y: f32) -> Option<u64> {
+    if m.view_id == PANEL && inside(x, y, 113.0, 313.0, 97.0, 30.0) { return trouble(m) }
+    let .Some(i) = row_at(m, x, y) else { return .None }
+    if !source_error(m, i) { return .None }
+    let row = i - m.first
+    let hit = if m.view_id == PANEL { inside(x, y, 139.0, row_y(row) + 3.0, 76.0, 28.0) }
+        else { inside(x, y, 122.0, rack_y(row) - 22.0, 75.0, 28.0) }
+    if hit { .Some(i) } else { .None }
+}
+
+priv fn issue_badge(c: u64, m: Model, i: u64, x: f32, y: f32) needs { paint.Native } {
+    let active = m.menu.kind == .None && issue_at(m, m.x, m.y) is .Some(index) && index == i
+    paint.rect(c, x, y - 9.5, 70.0, 19.0, 6.0, if active { 0x56ffad51 } else { 0x26ffad51 })
+    let ink: u32 = 0xffffbf78
+    glyph(c, x + 10.0, y, 10.5, "exclamationmark.triangle.fill", ink)
+    center(c, x + 41.5, y, 53.0, issue_name(m.sources[i]), 10.5, 1, ink)
+}
+
+priv fn hint_at(m: Model) -> Option<Hint> {
+    if !m.hint_visible || m.menu.kind != .None || m.drag != .None || m.view_id == 0 { return .None }
+    if issue_at(m, m.x, m.y) is .Some(i) { return .Some(issue_help(m.sources[i])) }
+    .None
+}
+
+priv fn draw_hint(c: u64, m: Model, h: Hint) needs { paint.Native } {
+    let title = paint.measure(c, h.title, 12.0, 1, 320.0)
+    let line = paint.measure(c, h.detail, 12.0, 0, 320.0)
+    let last = paint.measure(c, h.extra, 12.0, 0, 320.0)
+    let w = std.f32.max(title, std.f32.max(line, last)) + 29.0
+    let size: f32 = if h.extra == "" { 56.0 } else { 74.0 }
+    let x = std.f32.clamp(m.x - 18.0, 9.0, width(m).to_f32() - w - 9.0)
+    let below = m.y + 22.0
+    let y = if below + size < height(m).to_f32() - 9.0 { below } else { m.y - size - 15.0 }
+    popover_base(c, Popup { x, y, width: w, height: size })
+    label(c, x + 14.0, y + 18.0, w - 25.0, h.title, 12.0, 1, if h.warning { 0xffffbf78 } else { INK })
+    label(c, x + 14.0, y + 38.0, w - 25.0, h.detail, 12.0, 0, INK)
+    if h.extra != "" { label(c, x + 14.0, y + 56.0, w - 25.0, h.extra, 12.0, 0, SUB) }
+}

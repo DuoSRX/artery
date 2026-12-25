@@ -17,7 +17,15 @@ priv fn snapshot(kind: str, path: str) -> bool needs { paint.Native, catalog.Nat
         }
     }
     if kind == "tilt" { m.mix.position = -50 }
-    if kind == "patch" { switch_view(mut m, PATCH) }
+    if kind == "patch" || kind == "patch-warning" { switch_view(mut m, PATCH) }
+    if kind == "warning" || kind == "patch-warning" {
+        m.sources[1].health = .Opening
+        m.sources[1].error = "No signal · check system audio permission"
+        m.sources[1].peak = 0.0
+        hover(mut m, 165.0, if m.view_id == PANEL { row_y(1) + 17.0 } else { rack_y(1) - 7.5 })
+        m.now += 500
+        update_hint(mut m)
+    }
     let s = create_surface(m.view_id == PATCH)
     if s.canvas == 0 { return false }
     defer paint.destroy(s.canvas)

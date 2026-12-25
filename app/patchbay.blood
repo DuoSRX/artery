@@ -78,9 +78,10 @@ priv fn rack_source(c: u64, m: Model, i: u64) needs { paint.Native } {
     let connected = ch.record || (ch.listen && destination(m, ch).is_some())
     node(c, 24.0, y, false, m.selected == i, over(m, 22.0, y - 31.0, 195.0, 62.0))
     source_icon(c, a, 36.0, y - 18.0, 20.0)
-    label(c, 63.0, y - 7.5, 90.0, a.name, 13.5, 1, INK)
-    let value = if source_error(m, i) { "!" } else if ch.muted { "Off" } else { "${ch.level}%" }
-    right(c, 190.0, y - 7.5, 42.0, value, 10.5, 3, if source_error(m, i) { HOT } else { SUB })
+    let warning = source_error(m, i)
+    label(c, 63.0, y - 7.5, if warning { 56.0 } else { 90.0 }, a.name, 13.5, 1, INK)
+    if warning { issue_badge(c, m, i, 124.0, y - 7.5) }
+    else { right(c, 190.0, y - 7.5, 40.0, if ch.muted { "Off" } else { "${ch.level}%" }, 10.5, 3, SUB) }
     led_meter(c, 37.0, y + 11.0, if ch.muted { 0.0 } else { a.peak })
     socket(c, FROM_X, y, connected, i == m.selected)
 }

@@ -101,8 +101,8 @@ priv fn app_row(c: u64, m: Model, i: u64) needs { paint.Native } {
     if i > m.first { paint.line(c, 22.0, top, 374.0, top, 0.65, DIM) }
     source_icon(c, a, 22.0, top + 13.0, 38.0)
     let name_w = paint.measure(c, a.name, 14.0, 1, 110.0)
-    label(c, 73.0, y, 110.0, a.name, 14.0, 1, INK)
-    if source_error(m, i) { glyph(c, 195.0, y, 14.0, "exclamationmark.triangle.fill", 0xffffb360) }
+    label(c, 73.0, y, if source_error(m, i) { 64.0 } else { 110.0 }, a.name, 14.0, 1, INK)
+    if source_error(m, i) { issue_badge(c, m, i, 142.0, y) }
     else if a.health == .Opening { glyph(c, 195.0, y, 14.0, "clock", SUB) }
     else if ch.exempt { glyph(c, 194.0, y, 13.0, "equal.circle", SUB) }
     else { bars(c, 81.0 + name_w, y, if active { a.peak } else { 0.0 }) }

@@ -91,13 +91,20 @@ priv fn draw_sheet(c: u64, m: Model) needs { paint.Native } {
     } else if p.kind == .Trouble {
         if m.selected < m.sources.len() {
             let a = m.sources[m.selected]
-            let hint = a.error.contains("permission")
-            label(c, left, y + 64.0, 304.0, a.name, 13.0, 1, INK)
-            label(c, left, y + 86.0, 304.0, a.error, 12.0, 0, 0xffffbb91)
-            let tip = if hint { "Play audio. If the meter stays silent, check" } else { "Check the output connection, then refresh." }
-            let next = if hint { "Artery in Privacy & Security and refresh." } else { "Bypass releases all routes back to macOS." }
-            label(c, left, y + 116.0, 304.0, tip, 12.0, 0, INK)
-            label(c, left, y + 136.0, 304.0, next, 12.0, 0, INK)
+            let info = issue_help(a)
+            let current = source_error(m, m.selected)
+            label(c, left, y + 64.0, 304.0, if current { info.title } else { a.name }, 13.0, 1, 0xffffbe81)
+            let detail = if current { info.detail } else { "No current warning for this app." }
+            label(c, left, y + 86.0, 304.0, detail, 12.0, 0, INK)
+            let hint = if a.error.contains("permission") { "Check Artery’s system audio recording access" }
+                else if a.health == .Missing { "Reconnect the output or choose another." }
+                else { "Check the selected audio output." }
+            let next = if a.error.contains("permission") { "under Privacy & Security, then refresh." }
+                else { "Refresh to try the route again." }
+            if current {
+                label(c, left, y + 116.0, 304.0, hint, 12.0, 0, SUB)
+                label(c, left, y + 136.0, 304.0, next, 12.0, 0, SUB)
+            }
         }
     } else if p.kind == .Record {
         planned_recording(c, m)
@@ -125,11 +132,14 @@ priv fn draw_sheet(c: u64, m: Model) needs { paint.Native } {
 
 priv fn overlay(mut s: Surface, m: Model) needs { paint.Native } {
     let c = s.canvas
-    if m.menu.kind == .None && !has_banner(m) { return }
+    let help = hint_at(m)
+    if m.menu.kind == .None && !has_banner(m) && help.is_none() { return }
     paint.replace_pixels(c, s.frame)
     if m.menu.kind != .None {
         if option_count(m, m.menu.kind) == 0 { draw_sheet(c, m) }
         else { draw_list(c, m) }
+    } else if help is .Some(h) {
+        draw_hint(c, m, h)
     } else if has_banner(m) {
         let w = std.f32.min(width(m).to_f32() - 30.0, 470.0)
         let cx = width(m).to_f32() * 0.5
