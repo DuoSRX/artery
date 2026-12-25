@@ -18,21 +18,29 @@ priv fn draw_pin(c: u64, m: Model) needs { paint.Native } {
     glyph(c, x, y, 17.0, if on { "pin.fill" } else { "pin" }, if on { 0xffff7461 } else { SUB })
 }
 
+priv fn draw_state(c: u64, m: Model, cy: f32) needs { paint.Native } {
+    let x = state_x(m)
+    let hot = m.menu.kind == .None && on_state(m, m.x, m.y)
+    if m.preview {
+        chip(c, x + 16.0, cy - 14.0, 91.0, 28.0, hot, false)
+        glyph(c, x + 33.0, cy, 14.0, "eye", SUB)
+        center(c, x + 71.0, cy, 65.0, "Preview", 12.0, 1, INK)
+        return
+    }
+    let on = m.enabled
+    chip(c, x, cy - 15.0, 107.0, 30.0, hot, on)
+    let track = x + 71.0
+    paint.rect(c, track, cy - 8.0, 28.0, 16.0, 8.0, if on { 0xfffb382a } else { 0xff766e70 })
+    paint.circle(c, track + (if on { 20.0 } else { 8.0 }), cy, 6.1, 0xfffff9f5)
+    center(c, x + 36.5, cy, 65.0, if on { "Enabled" } else { "Bypassed" }, 12.0, 1, INK)
+}
+
 priv fn heading(c: u64, m: Model) needs { paint.Native } {
     let board = m.view_id == PATCH
     let scene_x: f32 = if board { 493.0 } else { 266.0 }
-    let power_x: f32 = if board { 265.0 } else { 165.0 }
     let cy: f32 = if board { 32.0 } else { 31.0 }
     label(c, if board { 54.0 } else { 51.0 }, cy, 122.0, "Artery", 34.0, 2, INK)
-    let status = if m.preview { "Preview" } else if m.enabled { "Bypass" } else { "Enable" }
-    let live = m.enabled && !m.preview
-    chip(c, power_x, cy - 14.0, 91.0, 28.0, over(m, power_x, cy - 14.0, 91.0, 28.0), !live && !m.preview)
-    if m.preview { glyph(c, power_x + 16.0, cy, 14.0, "eye", SUB) }
-    else {
-        glyph(c, power_x + 16.0, cy, 15.0, "power", if live { HOT } else { INK })
-    }
-    center(c, power_x + 55.0, cy, 65.0, status, 12.0, 1, INK)
-
+    draw_state(c, m, cy)
     chip(c, scene_x, cy - 15.0, 110.0, 30.0, over(m, scene_x, cy - 15.0, 110.0, 30.0), false)
     glyph(c, scene_x + 16.0, cy, 14.0, "slider.horizontal.3", INK)
     center(c, scene_x + 57.0, cy, 66.0, mixer.scene(m.mix).name, 12.0, 1, INK)

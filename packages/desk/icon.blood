@@ -35,7 +35,7 @@ priv fn in_pulse(x: f64, y: f64) -> bool {
 }
 
 /// Premultiplied black with 8x8 supersampled coverage, which AppKit tints as a template image.
-priv fn icon_pixels() -> Vec<u32> {
+priv fn icon_pixels(bypassed: bool) -> Vec<u32> {
     let out = Vec.with_capacity<u32>(ICON * ICON)
     for y in 0..ICON {
         for x in 0..ICON {
@@ -43,7 +43,12 @@ priv fn icon_pixels() -> Vec<u32> {
             for sample in 0..64u64 {
                 let sx = x.to_f64() + ((sample % 8).to_f64() + 0.5) / 8.0
                 let sy = y.to_f64() + ((sample / 8).to_f64() + 0.5) / 8.0
-                if in_drop(sx, sy) && !in_pulse(sx, sy) { hits = hits + 1 }
+                let inside = in_drop(sx, sy)
+                if bypassed {
+                    // Leave a clear edge on both sides of the diagonal slash.
+                    let gap = segment_gap(sx, sy, Point { x: 5.0, y: 5.0 }, Point { x: 31.0, y: 31.0 })
+                    if gap <= 2.25 || (inside && gap >= 14.0) { hits += 1 }
+                } else if inside && !in_pulse(sx, sy) { hits += 1 }
             }
             out.push((hits * 255 / 64).to_u32() << 24)
         }
@@ -51,20 +56,29 @@ priv fn icon_pixels() -> Vec<u32> {
     out
 }
 
-/// Keep recording visible after the user dismisses both views.
-pub fn recording_indicator(host: u64, recording: bool) needs { Native } {
+@derive(Copy, Eq)
+pub enum Indicator { Bypassed, Enabled, Recording, Preview }
+
+/// State stays visible even after the user dismisses both views.
+pub fn indicator(host: u64, state: Indicator) needs { Native } {
     if host == 0 || Native.on_main() == 0 { return }
     let pool = Native.pool_push()
     defer Native.pool_pop(pool)
     let button = get(host, BUTTON)
-    let pixels = icon_pixels()
+    let recording = state == .Recording
+    let pixels = icon_pixels(state == .Bypassed)
     if recording {
         for px in mut pixels {
             let a = px >> 24
             px = (a << 24) | (a << 16) | ((a * 62 / 255) << 8) | (a * 54 / 255)
         }
     }
-    let title = if recording { text(c"Artery - Recording audio") } else { text(c"Artery") }
+    let title = text(match state {
+        .Preview => c"Artery — Preview only",
+        .Bypassed => c"Artery — Bypassed. macOS controls playback.",
+        .Enabled => c"Artery — Mixer enabled",
+        .Recording => c"Artery — Recording audio",
+    })
     let raster = picture(host, pixels, ICON, ICON, 0x2002)
     if raster != 0 {
         let icon = Native.init_image(call(cls(c"NSImage"), c"alloc"), sel(c"initWithCGImage:size:"), raster, Size { w: 18.0, h: 18.0 })

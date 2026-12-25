@@ -76,7 +76,6 @@ priv fn connect(mut m: Model, index: u64) {
 priv fn press_panel(mut m: Model, x: f32, y: f32) {
     if y < 60.0 {
         if x >= 256.0 { popup(mut m, .Scenes, 222.0, 53.0) }
-        else if x > 150.0 { request_enable(mut m) }
         return
     }
     if y < 134.0 {
@@ -145,7 +144,6 @@ priv fn press_patch(mut m: Model, x: f32, y: f32) {
         if x >= 611.0 { switch_view(mut m, PANEL) }
         else if x >= 487.0 { popup(mut m, .Scenes, 454.0, 54.0) }
         else if x >= 363.0 { ask_record(mut m) }
-        else if x >= 224.0 { request_enable(mut m) }
         return
     }
     if y < 106.0 {
@@ -179,6 +177,7 @@ priv fn press(mut m: Model, x: f32, y: f32) {
     m.dirty = true
     m.banner_until = 0
     if m.menu.kind != .None { menu_press(mut m, x, y); return }
+    if on_state(m, x, y) { request_enable(mut m); return }
     if on_pin(m, x, y) { toggle_pin(mut m); return }
     if m.view_id == PANEL { press_panel(mut m, x, y) }
     else if m.view_id == PATCH { press_patch(mut m, x, y) }

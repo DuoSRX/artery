@@ -34,6 +34,12 @@ priv fn fraction(x: f32, left: f32, right: f32) -> u32 {
     std.f32.round(std.f32.clamp((x - left) / (right - left), 0.0, 1.0) * 100.0).to_u32()
 }
 
+priv fn state_x(m: Model) -> f32 { if m.view_id == PATCH { 249.0 } else { 151.0 } }
+
+priv fn on_state(m: Model, x: f32, y: f32) -> bool {
+    inside(x, y, state_x(m) - 2.0, 14.0, 111.0, 35.0)
+}
+
 priv fn pin_x(m: Model) -> f32 { if m.view_id == PATCH { 178.0 } else { 321.0 } }
 priv fn pin_y(m: Model) -> f32 { if m.view_id == PATCH { 32.0 } else { 634.0 } }
 

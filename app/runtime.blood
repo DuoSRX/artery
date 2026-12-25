@@ -104,6 +104,13 @@ priv fn start_model(preview: bool, folder: str, mut writable: bool) -> Model nee
     m
 }
 
+priv fn indicator(m: Model) -> desk.Indicator {
+    if m.preview { .Preview }
+    else if m.recording { .Recording }
+    else if m.enabled { .Enabled }
+    else { .Bypassed }
+}
+
 priv fn control_loop(host: u64, preview: bool, jobs: std.sync.Channel<Job>, results: std.sync.Channel<Answer>)
         -> u8 needs { Platform } {
     let home = std.os.env("HOME") ?? ""
@@ -123,6 +130,7 @@ priv fn control_loop(host: u64, preview: bool, jobs: std.sync.Channel<Job>, resu
     let tape = Tape {}
     let keys: u32 = 0
     let shown: u32 = 0
+    let status = desk.Indicator.Bypassed
     let started = m.now
     let view_at = started
     let next_scan = m.now + 1500
@@ -164,10 +172,13 @@ priv fn control_loop(host: u64, preview: bool, jobs: std.sync.Channel<Job>, resu
             if !mixer.save(folder, m.mix) { notify(mut m, "Couldn’t save mixer settings") }
             save_at = 0
         }
-        let was_recording = m.recording
         run_tape(mut tape, mut m, r, library)
-        if was_recording != m.recording { desk.recording_indicator(host, m.recording) }
         schedule_audio(mut m, mut r, jobs, results)
+        let next_status = indicator(m)
+        if next_status != status {
+            desk.indicator(host, next_status)
+            status = next_status
+        }
         if m.banner_until != 0 && m.now > m.banner_until {
             m.banner_until = 0
             m.dirty = true

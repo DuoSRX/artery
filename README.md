@@ -20,7 +20,7 @@ The interactive preview uses sample apps. It doesn't open audio devices, registe
 make run
 ```
 
-This builds and opens `dist/Artery.app`. The drop in the menu bar brings back the mixer. Every launch starts with playback under macOS control. Click **Enable** and confirm to let Artery open per-app audio taps. macOS may request permission to record system audio.
+This builds and opens `dist/Artery.app`. The drop in the menu bar brings back the mixer. Every launch starts with playback under macOS control. The switch reads **Bypassed** and the menu bar drop has a slash. Click that switch and confirm **Enable** to let Artery open per-app audio taps. macOS may request permission to record system audio.
 
 **Early build. Keep your listening volume low while testing.** Artery waits for a real signal before taking over an app. First sounds can play at the original volume, even for a saved mute. Bypass, quitting, route loss or a tap failure can restore normal macOS playback. The mixer isn't a hearing protection device or a privacy mute.
 
@@ -44,7 +44,7 @@ The recorder writes a stereo, 32-bit float WAV with independent send levels. Per
 
 Play audio in that app. A clock means Artery is waiting for a usable signal. After several seconds a warning offers **Refresh**. Check system audio recording access for Artery in **System Settings → Privacy & Security**, then refresh the audio devices or relaunch. Silence and denied access can look identical to Core Audio.
 
-**⌘B** or **Bypass** releases the routes. Escape closes the current view and leaves the mixer running. **⌘Q** quits.
+The switch shows the current state. Click **Enabled** or press **⌘B** to bypass the mixer and release its taps. macOS shows a [purple privacy dot](https://support.apple.com/en-ca/guide/mac-help/mchl50f94f8f/27/mac/27) when it detects system audio capture. The dot can appear during live mixing. The drop turns red only while Artery is writing a WAV. Escape closes the current view and leaves the mixer running. **⌘Q** quits.
 
 Local builds use an ad hoc signature and aren't notarized. macOS can ask for access again after recompilation. To use an existing signing identity, run `make clean` followed by `make SIGN_IDENTITY="your signing identity" build`.
 

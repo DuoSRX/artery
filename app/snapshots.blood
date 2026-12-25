@@ -9,6 +9,13 @@ priv fn snapshot(kind: str, path: str) -> bool needs { paint.Native, catalog.Nat
         m = Model { mix: mixer.defaults() }
         refresh_catalog(mut m)
     }
+    if kind == "enabled" || kind == "bypassed" || kind == "access" {
+        m.preview = false
+        m.enabled = kind == "enabled"
+        for a in mut m.sources {
+            if m.enabled { a.health = .Live } else { a.peak = 0.0 }
+        }
+    }
     if kind == "tilt" { m.mix.position = -50 }
     if kind == "patch" { switch_view(mut m, PATCH) }
     let s = create_surface(m.view_id == PATCH)

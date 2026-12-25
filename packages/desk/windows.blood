@@ -155,7 +155,7 @@ priv fn make_item(host: u64, target: u64) needs { Native } {
     let button = call(item, c"button")
     set(host, ITEM, item)
     set(host, BUTTON, button)
-    recording_indicator(host, false)
+    indicator(host, .Bypassed)
     tell1(button, c"setTarget:", target)
     tell1(button, c"setAction:", sel(c"deskStatus:"))
 }

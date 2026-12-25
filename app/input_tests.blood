@@ -203,3 +203,21 @@ test "each pin stays with its window across views and scene changes" {
     key_down(mut m, 53, 0)
     assert m.view_id == 0
 }
+
+test "the switch reports the current state and the icon prioritizes recording" {
+    let m = demo()
+    assert indicator(m) == .Preview
+    m.preview = false
+    assert indicator(m) == .Bypassed
+    switch_view(mut m, PATCH)
+    click(mut m, 340.0, 32.0)
+    assert m.menu.kind == .Access && indicator(m) == .Bypassed
+    click(mut m, m.menu.x + 234.0, m.menu.y + 181.0)
+    assert indicator(m) == .Enabled
+    m.recording = true
+    assert indicator(m) == .Recording
+    m.recording = false
+    switch_view(mut m, PANEL)
+    click(mut m, 237.0, 32.0)
+    assert indicator(m) == .Bypassed
+}

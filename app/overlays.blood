@@ -101,22 +101,16 @@ priv fn draw_sheet(c: u64, m: Model) needs { paint.Native } {
         }
     } else if p.kind == .Record {
         planned_recording(c, m)
+    } else if p.kind == .Access {
+        label(c, left, y + 67.0, 305.0, "Allow system audio recording so Artery can", 13.0, 0, INK)
+        label(c, left, y + 87.0, 305.0, "mix the apps on this Mac.", 13.0, 0, INK)
+        paint.circle(c, left + 4.0, y + 119.0, 4.0, 0xff9a87ff)
+        label(c, left + 15.0, y + 119.0, 294.0, "macOS shows a purple dot while mixing.", 12.0, 0, INK)
+        label(c, left + 15.0, y + 138.0, 294.0, "Audio is saved only when you press Record.", 12.0, 0, SUB)
     } else {
-        let line1 = match p.kind {
-            .Reset => "Clear this scene’s faders, mutes, output pins",
-            _ => "Allow system audio recording so Artery can",
-        }
-        let line2 = match p.kind {
-            .Reset => "and recording sends. This cannot be undone.",
-            _ => "mix the apps on this Mac as they play.",
-        }
-        let line3 = match p.kind {
-            .Reset => "Your other scenes will stay as they are.",
-            _ => "No files are saved until you start a recording.",
-        }
-        label(c, left, y + 72.0, 305.0, line1, 13.0, 0, INK)
-        label(c, left, y + 94.0, 305.0, line2, 13.0, if p.kind == .Record { 1 } else { 0 }, INK)
-        label(c, left, y + 131.0, 305.0, line3, 12.0, 0, SUB)
+        label(c, left, y + 72.0, 305.0, "Clear this scene’s faders, mutes, output pins", 13.0, 0, INK)
+        label(c, left, y + 94.0, 305.0, "and recording sends. This cannot be undone.", 13.0, 0, INK)
+        label(c, left, y + 131.0, 305.0, "Your other scenes will stay as they are.", 12.0, 0, SUB)
     }
     if p.kind != .Send {
         chip(c, x + 20.0, buttons, 146.0, 38.0, inside(m.x, m.y, x + 20.0, buttons, 146.0, 38.0), false)

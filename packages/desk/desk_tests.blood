@@ -63,7 +63,9 @@ test "the panel hangs under its icon and stays on the screen" {
 }
 
 test "the icon is a black mask with a pulse cut through the drop" {
-    let px = icon_pixels()
+    let px = icon_pixels(false)
+    let off = icon_pixels(true)
+    assert px[6 * ICON + 6] == 0 && off[6 * ICON + 6] >> 24 > 240
     assert px.len() == ICON * ICON
     for p in px { assert p & 0xffffff == 0 }
     assert px[0] == 0
