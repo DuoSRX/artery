@@ -183,6 +183,9 @@ test "the Lift ceiling remains visible when a favored fader is already at unity"
     mixer.lift(mut m.mix, true)
     adjust_dial(mut m, 50)
     assert gain_label(m, current(m)) == "100% cap"
+    mixer.isolate(mut m.mix, "chat")
+    assert gain_label(m, current(m)) == "100%"
+    mixer.isolate(mut m.mix, "chat")
     adjust_dial(mut m, 0)
     assert gain_label(m, current(m)) == "100%"
 }

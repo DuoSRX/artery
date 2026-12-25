@@ -150,7 +150,7 @@ priv fn gain_label(m: Model, ch: mixer.Channel) -> str {
 }
 
 priv fn at_lift_ceiling(m: Model, ch: mixer.Channel) -> bool {
-    if !mixer.scene(m.mix).lift || ch.muted || !ch.listen { return false }
+    if !mixer.scene(m.mix).lift || ch.muted || !ch.listen || (m.mix.solo != "" && m.mix.solo != ch.id) { return false }
     let group = mixer.group(m.mix, ch)
     (m.mix.position < 0 && group == .Chat) || (m.mix.position > 0 && group == .Other)
 }
