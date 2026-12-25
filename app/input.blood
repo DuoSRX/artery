@@ -196,6 +196,63 @@ priv fn release(mut m: Model, x: f32, y: f32) {
     m.dirty = true
 }
 
+priv fn stepped(m: Model, value: u32, dir: i32) -> u32 {
+    std.num.clamp(value.to_i32() + m.mix.prefs.volume_step.to_i32() * dir, 0, 100).to_u32()
+}
+
+priv fn nudge_master(mut m: Model, dir: i32) {
+    let next = stepped(m, mixer.scene(m.mix).master, dir)
+    mixer.master(mut m.mix, next)
+    m.dirty = true
+    m.changed = true
+}
+
+priv fn nudge_output(mut m: Model, i: u64, dir: i32) {
+    let o = mixer.output_level(m.mix, m.outputs[i].uid)
+    o.level = stepped(m, o.level, dir)
+    save_level(mut m, move o)
+}
+
+// Only the actual slider accepts changes. Names, icons and surrounding
+// whitespace keep scrolling through the list, even on a short trackpad.
+priv fn scroll_slider(mut m: Model, x: f32, y: f32, dir: i32) -> bool {
+    let p = m.menu
+    if p.kind == .Send && inside(x, y, p.x + 14.0, p.y + 101.0, 318.0, 43.0) {
+        let ch = current(m)
+        ch.send = stepped(m, ch.send, dir)
+        commit(mut m, move ch, false)
+        return true
+    }
+    if p.kind == .Outputs && output_row(m, x, y) is .Some(i) {
+        if inside(x, y, p.x + 15.0, output_y(m, i) - 13.0, 268.0, 26.0) {
+            nudge_output(mut m, i, dir)
+            return true
+        }
+    }
+    if p.kind != .None { return false }
+    if m.view_id == PATCH {
+        if inside(x, y, BUS_LEFT - 10.0, 528.0, BUS_RIGHT - BUS_LEFT + 20.0, 40.0) {
+            set_level(mut m, stepped(m, current(m).level, dir))
+            return true
+        }
+        if x >= 544.0 && x < 649.0 && rack_level_at(m, x, y) is .Some(i) {
+            nudge_output(mut m, i, dir)
+            return true
+        }
+        return false
+    }
+    if inside(x, y, 20.0, 97.0, 357.0, 35.0) {
+        nudge_master(mut m, dir)
+        return true
+    }
+    if row_at(m, x, y) is .Some(i) && inside(x, y, APP_LEFT - 9.0, row_y(i - m.first) + 32.0, APP_RIGHT - APP_LEFT + 18.0, 26.0) {
+        m.selected = i
+        set_level(mut m, stepped(m, current(m).level, dir))
+        return true
+    }
+    false
+}
+
 priv fn wheel(mut m: Model, x: f32, y: f32, delta: f32) {
     if delta == 0.0 || m.drag != .None { return }
     let on_dial = m.view_id == PANEL && inside(x, y, 131.0, 166.0, 134.0, 142.0)
@@ -205,18 +262,15 @@ priv fn wheel(mut m: Model, x: f32, y: f32, delta: f32) {
     }
     if m.last_scroll != 0 && m.now >= m.last_scroll && m.now - m.last_scroll < 55 { return }
     m.last_scroll = m.now
-    if m.menu.kind != .None { menu_step(mut m, delta < 0.0); return }
     let dir: i32 = if delta > 0.0 { 1 } else { -1 }
+    if scroll_slider(mut m, x, y, dir) { return }
+    if m.menu.kind != .None { menu_step(mut m, delta < 0.0); return }
     if on_dial {
         let old = m.mix.position
         adjust_dial(mut m, dir * 5)
         if old != 0 && m.mix.position == 0 { m.detent_until = m.now + 180 }
-    } else if m.view_id == PANEL && y >= 62.0 && y <= 134.0 {
-        let next = std.num.clamp(mixer.scene(m.mix).master.to_i32() + 2 * dir, 0, 100)
-        mixer.master(mut m.mix, next.to_u32())
-        m.dirty = true
-        m.changed = true
-    } else if m.view_id == PATCH && x > 480.0 { device_scroll(mut m, delta < 0.0) }
+    } else if m.view_id == PANEL && y < 309.0 { return }
+    else if m.view_id == PATCH && x > 480.0 { device_scroll(mut m, delta < 0.0) }
     else { app_scroll(mut m, delta < 0.0) }
 }
 
@@ -253,8 +307,6 @@ priv fn key_down(mut m: Model, key: u32, mods: u32) {
     if key == 1 { solo(mut m) }
     if key == 36 { popup(mut m, .Channel, 120.0, 220.0) }
     if key == 24 || key == 27 {
-        let step: i32 = if key == 24 { 5 } else { -5 }
-        let value = std.num.clamp(current(m).level.to_i32() + step, 0, 100)
-        set_level(mut m, value.to_u32())
+        set_level(mut m, stepped(m, current(m).level, if key == 24 { 1 } else { -1 }))
     }
 }

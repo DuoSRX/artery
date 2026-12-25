@@ -38,6 +38,7 @@ pub struct Settings {
     pub version: u32 = 1
     pub active: u64 = 0
     pub scenes: Vec<Scene>
+    pub volume_step: u32 = 5
     pub reduce_motion: bool = false
     pub pin_mixer: bool = false
     pub pin_patchbay: bool = false

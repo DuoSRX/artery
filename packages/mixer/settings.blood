@@ -4,6 +4,7 @@ namespace mixer
 // intact and can run a temporary session without writing back defaults.
 pub fn valid(p: Settings) -> bool {
     if p.version != 1 || p.shortcuts > 3 || p.scenes.len() != 4 || p.active >= p.scenes.len() { return false }
+    if p.volume_step != 1 && p.volume_step != 2 && p.volume_step != 5 && p.volume_step != 10 { return false }
     for item in p.scenes {
         if item.master > 100 || item.name.len() == 0 || item.name.len() > 128 { return false }
         if item.channels.len() > 1024 || item.chat.len() > 512 || item.output.len() > 1024 { return false }

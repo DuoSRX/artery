@@ -354,3 +354,35 @@ test "device changes cancel an output drag and page navigation reaches devices b
     assert m.menu.kind == .Outputs
     assert output_row(m, m.menu.x + 100.0, m.menu.y + 107.0).is_none()
 }
+
+test "scroll changes only the slider under the pointer and otherwise pages through the list" {
+    let m = demo()
+    m.now = 200
+    m.mix.prefs.volume_step = 2
+    wheel(mut m, APP_LEFT, row_y(1) + 45.0, -3.0)
+    assert m.selected == 1 && current(m).level == 78 && m.first == 0
+    key_down(mut m, 24, 0)
+    assert current(m).level == 80
+    m.now += 100
+    wheel(mut m, APP_LEFT, row_y(1) + 13.0, -3.0)
+    assert m.first == 1 && current(m).level == 80
+    m.now += 100
+    wheel(mut m, 224.0, 114.0, 1.0)
+    assert mixer.scene(m.mix).master == 78
+    switch_view(mut m, PATCH)
+    m.now += 100
+    wheel(mut m, 600.0, out_y(m, 1) + 14.0, -4.0)
+    assert mixer.output_level(m.mix, "builtin").level == 98
+    m.now += 100
+    wheel(mut m, BUS_LEFT, 548.0, -3.0)
+    assert current(m).level == 78
+    show_outputs(mut m)
+    m.now += 100
+    wheel(mut m, m.menu.x + 50.0, output_y(m, 1), 4.0)
+    assert mixer.output_level(m.mix, "builtin").level == 100
+    popup(mut m, .Send, 0.0, 0.0)
+    m.now += 100
+    wheel(mut m, m.menu.x + 50.0, m.menu.y + 123.0, -4.0)
+    assert current(m).send == 98 && current(m).level == 78
+    assert stepped(m, 99, 1) == 100 && stepped(m, 1, -1) == 0
+}
