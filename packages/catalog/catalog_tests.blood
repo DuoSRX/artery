@@ -223,9 +223,9 @@ test "private and tap-carrying aggregates are internal while Audio MIDI Setup's 
 
 test "strings outside ASCII copy whole and other types read as empty" {
     provide { Cf } {
-        let name = Cf.string(Ref { raw: 0 }, c"Xavier’s 🎧 Écouteurs", UTF8)
+        let name = Cf.string(Ref { raw: 0 }, c"Zoë’s 🎧 Écouteurs", UTF8)
         defer Cf.release(name)
-        assert read_string(name) == "Xavier’s 🎧 Écouteurs"
+        assert read_string(name) == "Zoë’s 🎧 Écouteurs"
         assert read_string(Ref { raw: 0 }) == ""
     }
 }
