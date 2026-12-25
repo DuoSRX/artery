@@ -3,6 +3,7 @@ namespace artery
 // Used for deterministic visual regression checks. Preview data never invokes
 // the audio transport or reads or writes personal mixer settings.
 priv fn snapshot(kind: str, path: str) -> bool needs { paint.Native, catalog.Native } {
+    if kind == "motion" { return preview_frames(path) }
     let m = demo()
     if kind == "inventory" {
         m = Model { mix: mixer.defaults() }
@@ -18,4 +19,87 @@ priv fn snapshot(kind: str, path: str) -> bool needs { paint.Native, catalog.Nat
     draw(mut s, m, 2.75)
     paint.replace_pixels(s.canvas, s.frame)
     paint.save_png(s.canvas, path)
+}
+
+// A scripted interaction with the same controls as the desktop. The two
+// offscreen views share a session so the dial moves the actual cable gains.
+priv fn ease(step: u64, span: u64) -> f32 {
+    let t = unit(step.to_f32() / span.to_f32())
+    t * t * (3.0 - 2.0 * t)
+}
+
+priv fn preview_step(mut m: Model, i: u64) {
+    if i == 12 { press(mut m, DIAL_X, DIAL_Y) }
+    if i >= 12 && i <= 96 {
+        let x = if i <= 30 { -58.0 * ease(i - 12, 18) }
+            else if i <= 42 { -58.0 }
+            else if i <= 56 { -58.0 + 58.0 * ease(i - 42, 14) }
+            else if i <= 60 { 0.0 }
+            else if i <= 76 { 47.0 * ease(i - 60, 16) }
+            else if i <= 84 { 47.0 }
+            else { 47.0 * (1.0 - ease(i - 84, 12)) }
+        move_value(mut m, DIAL_X + x, DIAL_Y)
+    }
+    if i == 96 { release(mut m, DIAL_X, DIAL_Y); switch_view(mut m, PATCH) }
+    if i == 107 || i == 152 { press(mut m, FROM_X, rack_y(2)) }
+    if m.drag == .Cable {
+        let first = i < 152
+        let dest = out_y(m, if first { 0 } else { 2 })
+        let f = ease(i - (if first { 107 } else { 152 }), 19)
+        let to = FROM_X + (TO_X - FROM_X) * f
+        move_value(mut m, to, rack_y(2) + (dest - rack_y(2)) * f)
+        if f >= 1.0 { release(mut m, TO_X, dest); m.x = -1.0; m.y = -1.0 }
+    }
+    if i == 182 { m.selected = 0 }
+}
+
+// Desktop panels are clipped by their host layers. Apply the same treatment
+// to this presentation's matte, outside the native drawing path.
+priv fn matte(mut s: Surface, points: u32) {
+    let r = (points * SCALE).to_u64()
+    let w = s.base.w.to_u64()
+    let h = s.base.h.to_u64()
+    for y in 0..r {
+        for x in 0..r {
+            let u = (r - x).to_f32() - 0.5
+            let v = (r - y).to_f32() - 0.5
+            let k = unit(std.f32.sqrt(u * u + v * v) - r.to_f32() + 0.5)
+            if k == 0.0 { continue }
+            let edge = rgba(13.0, 9.0, 11.0, k)
+            for row in [y, h - 1 - y] {
+                for col in [x, w - 1 - x] {
+                    let a = row * w + col
+                    s.frame[a] = blend(s.frame[a], edge)
+                }
+            }
+        }
+    }
+}
+
+priv fn preview_frames(folder: str) -> bool needs { paint.Native } {
+    let m = demo()
+    let small = create_surface(false)
+    defer paint.destroy(small.canvas)
+    let large = create_surface(true)
+    defer paint.destroy(large.canvas)
+    if small.canvas == 0 || large.canvas == 0 { return false }
+    for i in 0..192 {
+        let t = i.to_f32() / 24.0
+        m.now = 1000 + i * 1000 / 24
+        preview_step(mut m, i)
+        preview_peaks(mut m, t)
+        let active = m.view_id
+        m.view_id = PANEL
+        draw(mut small, m, t)
+        matte(mut small, 19)
+        paint.replace_pixels(small.canvas, small.frame)
+        if !paint.save_png(small.canvas, std.path.join(folder, "mixer-$i.png")) { return false }
+        m.view_id = PATCH
+        draw(mut large, m, t)
+        matte(mut large, 13)
+        paint.replace_pixels(large.canvas, large.frame)
+        if !paint.save_png(large.canvas, std.path.join(folder, "patch-$i.png")) { return false }
+        m.view_id = active
+    }
+    true
 }

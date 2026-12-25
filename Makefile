@@ -4,7 +4,7 @@ APP := dist/Artery.app
 BIN := $(APP)/Contents/MacOS
 SOURCES := $(shell find app packages tools -name '*.blood') workspace.blood package.lock
 
-.PHONY: all build run demo test check clean verify-source verify-tap devices shots smoke
+.PHONY: all build run demo test check clean verify-source verify-tap devices shots showcase smoke
 all: build
 build: $(APP)/Contents/_CodeSignature/CodeResources
 
@@ -49,6 +49,21 @@ shots: .build/Artery
 	.build/Artery --render tilt .build/shots/balance.png
 	.build/Artery --render patch .build/shots/patchbay.png
 
+# Only this optional documentation target needs FFmpeg.
+showcase: .build/Artery
+	@command -v ffmpeg >/dev/null || { echo "Install FFmpeg to encode the preview."; exit 1; }
+	@set -eu; mkdir -p dist; frames=$$(mktemp -d .build/motion.XXXXXX); \
+	trap 'rm -rf "$$frames"' EXIT; \
+	.build/Artery --render motion "$$frames"; \
+	ffmpeg -nostdin -v error -y -framerate 24 -i "$$frames/mixer-%d.png" -framerate 24 -i "$$frames/patch-%d.png" \
+		-filter_complex "[0:v]pad=2368:1412:48:48:color=0x0d090b[bg];[bg][1:v]overlay=888:122:format=auto,format=yuv420p" \
+		-an -c:v libx264 -crf 16 -movflags +faststart dist/Artery-demo.mp4
+	@echo "Wrote dist/Artery-demo.mp4"
+
+.build/preview.webp: showcase
+	ffmpeg -nostdin -v error -y -i dist/Artery-demo.mp4 -an -vf 'fps=15,scale=1184:706:flags=lanczos' \
+		-c:v libwebp_anim -quality 86 -loop 0 $@
+
 smoke: build
 	$(BIN)/Artery --smoke
 
@@ -72,4 +87,4 @@ verify-tap: build
 	grep -q "^Artery diagnostic passed$$" .build/tap-check.log
 
 clean:
-	rm -rf .build dist/Artery.app
+	rm -rf .build dist/Artery.app dist/Artery-demo.mp4
