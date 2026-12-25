@@ -79,8 +79,7 @@ priv fn render(session: u64, input: u64, output: u64) needs { std.Unsafe, Memory
     }
     ramp_at.write(ramp)
     Memory.store64(session + WRITE_AT, from + kept, RELEASE)
-    let missed = if in_left.frames > kept { in_left.frames - kept } else { 0 }
-    if missed > 0 { let _ = Memory.add64(session + DROPPED, missed, RELAXED) }
+    if kept < frames { let _ = Memory.add64(session + DROPPED, frames - kept, RELAXED) }
 
     // Only this callback can raise the peak; a single reader may clear it to 0.
     // CAS ensures a concurrent reset never drops a peak from both windows.

@@ -31,7 +31,7 @@ Each listening route has its own aggregate. The final sum is performed by macOS.
 
 ### Headsets with inputs
 
-[Transport](../packages/transport/coreaudio.blood) rechecks the output’s input streams and their buffer counts (including multi-channel non-interleaved streams) when the aggregate comes online. It expects the device inputs first and the tap last. It rejects hardware input terminals (microphones, line, digital and instrument inputs) in the tap slot and asks Core Audio to disable all hardware inputs for this callback. When hardware inputs are present it reads that setting back and checks each flag before starting audio. If it cannot verify the mask, the session fails at the input step. An unexpected additional input during a callback produces silence and a fault. The stream-order assumption still needs testing with real duplex devices.
+[Transport](../packages/transport/coreaudio.blood) rechecks the output’s input streams and their buffer counts (including multi-channel non-interleaved streams) when the aggregate comes online. It expects the device inputs first and the tap last. It rejects hardware input terminals (microphones, line, digital, HDMI and DisplayPort) in the tap slot and asks Core Audio to disable all hardware inputs for this callback. When hardware inputs are present it reads that setting back and checks each flag before starting audio. If it cannot verify the mask, the session fails at the input step. An unexpected additional input during a callback produces silence and a fault. The stream-order assumption still needs testing with real duplex devices.
 
 ## Changes during playback
 

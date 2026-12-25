@@ -43,7 +43,6 @@ priv const LINE_TERMINAL: u32 = 0x6c696e65 // 'line'
 priv const SPDIF_TERMINAL: u32 = 0x73706466 // 'spdf'
 priv const HDMI_TERMINAL: u32 = 0x68646d69 // 'hdmi'
 priv const DISPLAYPORT_TERMINAL: u32 = 0x64707274 // 'dprt'
-priv const INSTRUMENT_TERMINAL: u32 = 0x696e7374 // 'inst'
 
 priv const LINEAR_PCM: u32 = 0x6c70636d // 'lpcm'
 priv const IS_FLOAT: u32 = 1
@@ -260,7 +259,7 @@ priv fn buffer_slots(f: Format) -> u32 {
 priv fn hardware_input_terminal(kind: u32) -> bool {
     kind == MICROPHONE || kind == HEADSET_MICROPHONE || kind == RECEIVER_MICROPHONE
         || kind == LINE_TERMINAL || kind == SPDIF_TERMINAL || kind == HDMI_TERMINAL
-        || kind == DISPLAYPORT_TERMINAL || kind == INSTRUMENT_TERMINAL
+        || kind == DISPLAYPORT_TERMINAL
 }
 
 priv fn read_word(object: u32, selector: u32, mut value: u32) -> i32 needs { CoreAudio } {
