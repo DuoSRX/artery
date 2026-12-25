@@ -111,17 +111,20 @@ priv fn input_lanes(list: u64, first: u32) -> (Lane, Lane) needs { std.Unsafe } 
     let count = buffer_count(list)
     if first >= count { return (Lane {}, Lane {}) }
     let b = buffer_at(list, first)
-    if !usable(b) { return (Lane {}, Lane {}) }
+    if !usable(b) || b.channels > 2 { return (Lane {}, Lane {}) }
     let left = lane(b, 0)
-    if b.channels > 1 { return (left, lane(b, 1)) }
-    if first + 1 < count {
-        let next = buffer_at(list, first + 1)
-        if usable(next) {
-            let right = lane(next, 0)
-            if right.frames == left.frames { return (left, right) }
-        }
+    if first + 1 == count {
+        if b.channels == 2 { return (left, lane(b, 1)) }
+        return (left, left)
     }
-    (left, left)
+    // Treat an ambiguous change of layout as a fault. Do not synthesize
+    // mono from an arbitrary stream when a new input appears mid-session.
+    if first + 2 != count || b.channels != 1 { return (Lane {}, Lane {}) }
+    let next = buffer_at(list, first + 1)
+    if !usable(next) || next.channels != 1 { return (Lane {}, Lane {}) }
+    let right = lane(next, 0)
+    if right.frames != left.frames { return (Lane {}, Lane {}) }
+    (left, right)
 }
 
 /// Silence every output buffer and return the two channels to play into. Both lanes are empty

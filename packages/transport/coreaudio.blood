@@ -187,11 +187,19 @@ priv layer Hardware: Hal needs { CoreAudio, Foundation } {
         if status == 0 && out[0] == 0 { NOT_READY } else { status }
     }
     fn mask_inputs(aggregate: u32, proc: u64, streams: u32, first_kept: u32) -> i32 {
-        // AudioHardwareIOProcStreamUsage: the callback ID, a count, then one flag per stream.
-        let usage: Vec<u32> = [(proc & 0xffffffff).to_u32(), (proc >> 32).to_u32(), streams]
-        for i in 0..streams { usage.push(if i >= first_kept { 1 } else { 0 }) }
+        if !valid_stream_split(streams, first_kept) || proc == 0 { return ILLEGAL }
+        let usage = input_mask(proc, streams, first_kept)
         let address: [Address; 1] = [Address { selector: STREAM_USAGE, scope: INPUT }]
-        CoreAudio.set_words(aggregate, address, 0, 0, (usage.len() * 4).to_u32(), usage)
+        let bytes = (usage.len() * 4).to_u32()
+        let status = CoreAudio.set_words(aggregate, address, 0, 0, bytes, usage)
+        if status != 0 { return status }
+        // GetPropertyData uses the IOProc ID in the caller's buffer. Start
+        // with the flags inverted so a no-op read cannot look like success.
+        for i in 3..usage.len() { usage[i] = 1 - usage[i] }
+        let size: [u32; 1] = [bytes]
+        status = CoreAudio.get_words(aggregate, address, 0, 0, mut size, mut usage)
+        if status != 0 { return status }
+        if size[0] == bytes && confirms_mask(usage, proc, streams, first_kept) { 0 } else { ILLEGAL }
     }
     fn run(aggregate: u32, proc: u64) -> i32 { CoreAudio.start(aggregate, proc) }
     // Teardown carries on past an error, because the next step can still succeed.
@@ -199,6 +207,27 @@ priv layer Hardware: Hal needs { CoreAudio, Foundation } {
     fn uninstall(aggregate: u32, proc: u64) { let _ = CoreAudio.destroy_proc(aggregate, proc) }
     fn destroy_aggregate(aggregate: u32) { let _ = CoreAudio.destroy_aggregate(aggregate) }
     fn destroy_tap(tap: u32) { let _ = CoreAudio.destroy_tap(tap) }
+}
+
+// AudioHardwareIOProcStreamUsage is a pointer, a stream count, then one
+// flag per stream. A stereo tap is one interleaved stream or two mono ones.
+priv fn valid_stream_split(streams: u32, first_kept: u32) -> bool {
+    streams.to_u64() <= MAX_STREAMS && streams > first_kept && streams - first_kept <= 2
+}
+
+priv fn input_mask(proc: u64, streams: u32, first_kept: u32) -> Vec<u32> {
+    let usage: Vec<u32> = [(proc & 0xffffffff).to_u32(), (proc >> 32).to_u32(), streams]
+    for i in 0..streams { usage.push(if i >= first_kept { 1 } else { 0 }) }
+    usage
+}
+
+priv fn confirms_mask(usage: [u32], proc: u64, streams: u32, first_kept: u32) -> bool {
+    if proc == 0 || !valid_stream_split(streams, first_kept) || usage.len() != streams.to_u64() + 3 { return false }
+    if (usage[0].to_u64() | (usage[1].to_u64() << 32)) != proc || usage[2] != streams { return false }
+    for i in 0..streams {
+        if (usage[i.to_u64() + 3] != 0) != (i >= first_kept) { return false }
+    }
+    true
 }
 
 /// 32-bit native floats, which every shared device and tap uses.
@@ -231,12 +260,14 @@ priv fn read_streams(device: u32, scope: u32, mut ids: Vec<u32>) -> i32 needs { 
     let size: [u32; 1] = [0]
     let status = CoreAudio.get_size(device, address, 0, 0, mut size)
     if status != 0 { return status }
-    let count = std.num.min((size[0] / 4).to_u64(), MAX_STREAMS)
+    let count = (size[0] / 4).to_u64()
+    if size[0] % 4 != 0 || count > MAX_STREAMS { return BAD_FORMAT }
     if count == 0 { return 0 }
     for _ in 0..count { ids.push(0) }
     size[0] = (count * 4).to_u32()
     status = CoreAudio.get_words(device, address, 0, 0, mut size, mut ids)
-    ids.truncate(if status == 0 { std.num.min((size[0] / 4).to_u64(), count) } else { 0 })
+    if status == 0 && size[0].to_u64() != count * 4 { status = NOT_READY }
+    if status != 0 { ids.clear() }
     status
 }
 
@@ -287,12 +318,19 @@ priv fn examine(aggregate: u32, route: Route, mut layout: Layout) -> i32 needs {
     if CoreAudio.get_rate(aggregate, address, 0, 0, mut size, mut rate) != 0 || !(rate[0] > 0.0) { return NOT_READY }
 
     let ids: Vec<u32> = []
+    // A Bluetooth profile switch can change the input count between device
+    // lookup and aggregate creation. Never apply an obsolete mask.
+    if read_streams(route.device, INPUT, mut ids) != 0 || ids.len() != route.inputs.to_u64() { return NOT_READY }
     if read_streams(aggregate, INPUT, mut ids) != 0 || ids.len() <= route.inputs.to_u64() { return NOT_READY }
     let inputs = ids.len().to_u32()
+    if !valid_stream_split(inputs, route.inputs) { return BAD_FORMAT }
+    let tapped: u32 = 0
     for i in route.inputs.to_u64()..ids.len() {
         let format = Format {}
         if read_format(ids[i], VIRTUAL_FORMAT, mut format) != 0 { return NOT_READY }
         if !plays(format) || format.channels > 2 { return BAD_FORMAT }
+        tapped += format.channels
+        if tapped > 2 { return BAD_FORMAT }
         let kind: u32 = 0
         let _ = read_word(ids[i], TERMINAL_TYPE, mut kind)
         if kind == MICROPHONE || kind == HEADSET_MICROPHONE || kind == RECEIVER_MICROPHONE { return ILLEGAL }

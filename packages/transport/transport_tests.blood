@@ -652,3 +652,40 @@ test "ten millisecond ramps and independent stereo sends survive common clock an
         }
     }
 }
+
+test "stream usage readback must identify this callback and leave only the tap switched on" {
+    let proc: u64 = 0xaaaa1234feed5678
+    let mask = input_mask(proc, 4, 2)
+    assert mask.len() == 7 && mask[0] == 0xfeed5678 && mask[1] == 0xaaaa1234
+    assert confirms_mask(mask, proc, 4, 2)
+    assert !confirms_mask(mask[..6], proc, 4, 2) && !confirms_mask(mask, proc + 1, 4, 2)
+    assert !confirms_mask(mask, proc, 4, 3) && !confirms_mask(mask, proc, 4, 4)
+    mask[6] = 0xffffffff
+    assert confirms_mask(mask, proc, 4, 2)
+    mask[3] = 1
+    assert !confirms_mask(mask, proc, 4, 2)
+    mask[3] = 0
+    mask[2] = 5
+    assert !confirms_mask(mask, proc, 4, 2)
+    assert !valid_stream_split(4, 1) && !valid_stream_split(0, 0) && !valid_stream_split(129, 128)
+    assert valid_stream_split(1, 0) && valid_stream_split(3, 1)
+}
+
+test "an unexpected stream beside a stereo tap faults without forwarding samples" {
+    provide { std.Unsafe, Memory, CoreAudio, Lab } {
+        assert !CoreAudio.callback().is_null()
+        let rig = new_rig(stereo(), 1.0)
+        defer free_rig(rig)
+        plug_in(rig, 32)
+        settle(rig, 1.0)
+        feed(rig, 32, 0.8, 0.5)
+        poke<u32>(rig.input, 2)
+        set_buffer(rig.input, 1, 1, 128, rig.samples_in)
+        cycle(rig)
+        assert holds(counter(rig.session, FAULTS) == 1 && counter(rig.session, WRITE_AT) == 0 && peek_f32(rig.samples_out, 0) == 0.0)
+        set_buffer(rig.input, 0, 1, 128, rig.samples_in)
+        set_buffer(rig.input, 1, 1, 64, rig.samples_in)
+        cycle(rig)
+        assert holds(counter(rig.session, FAULTS) == 2 && counter(rig.session, WRITE_AT) == 0 && level(rig.session, INPUT_PEAK) == 0.0)
+    }
+}

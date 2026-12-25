@@ -23,6 +23,10 @@ The app fader and balance mode produce a value between zero and one. Artery mult
 
 Each listening route has its own aggregate. The final sum is performed by macOS. Individual gains are capped at unity. There is no shared master limiter. The default device buffer size is left alone. One 512-frame block at 48 kHz spans about 10.7 ms, which is only part of the end-to-end latency.
 
+### Headsets with inputs
+
+[Transport](../packages/transport/coreaudio.blood) rechecks the output’s input stream count when the aggregate comes online. It expects the device inputs first and the tap last. It rejects a microphone terminal in the tap slot and asks Core Audio to disable all hardware inputs for this callback. When hardware inputs are present it reads that setting back and checks each flag before starting audio. If it cannot verify the mask, the session fails at the input step. An unexpected additional input during a callback produces silence and a fault. The stream-order assumption still needs testing with real duplex devices.
+
 ## Changes during playback
 
 When only a helper list changes, Artery asks Core Audio to update the tap description in place. Otherwise, for the same running app, it keeps a working session until a replacement has a successful callback. The new route starts muted. While both devices are in play the old route may become quieter, but never louder. Its level is capped by its last applied gain and both device gains. A parked tap for a recording-only source therefore stays silent even if its new destination is at full volume. The engine discards overlapping recording samples, stops the previous session and ramps the replacement to the current level.
