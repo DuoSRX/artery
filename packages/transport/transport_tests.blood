@@ -689,3 +689,26 @@ test "an unexpected stream beside a stereo tap faults without forwarding samples
         assert holds(counter(rig.session, FAULTS) == 2 && counter(rig.session, WRITE_AT) == 0 && level(rig.session, INPUT_PEAK) == 0.0)
     }
 }
+
+test "short input peaks are read once without resetting meters or draining a recording" {
+    provide { std.Unsafe, Memory, CoreAudio, Lab } {
+        let rig = new_rig(stereo(), 0.0)
+        defer free_rig(rig)
+        plug_in(rig, 480)
+        assert holds(take_window(0) == 0.0 && take_window(rig.session) == 0.0)
+        feed(rig, 480, 0.0, -0.75)
+        cycle(rig)
+        feed(rig, 480, 0.25, 0.0)
+        cycle(rig)
+        assert holds(take_window(rig.session) == 0.75 && take_window(rig.session) == 0.0)
+        cycle(rig)
+        assert holds(take_window(rig.session) == 0.25)
+        feed(rig, 480, 0.0, 0.0)
+        cycle(rig)
+        assert holds(take_window(rig.session) == 0.0 && level(rig.session, INPUT_PEAK) > 0.5)
+        assert holds(level(rig.session, PEAK) == 0.0)
+        let frames: [f32; 3840] = [0.0; 3840]
+        assert drain(rig.session, mut frames) == 1920
+        assert holds(frames[1] == -0.75 && frames[960] == 0.25)
+    }
+}

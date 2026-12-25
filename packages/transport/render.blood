@@ -81,6 +81,13 @@ priv fn render(session: u64, input: u64, output: u64) needs { std.Unsafe, Memory
     Memory.store64(session + WRITE_AT, from + kept, RELEASE)
     if kept < frames { let _ = Memory.add64(session + DROPPED, frames - kept, RELAXED) }
 
+    // Only this callback can raise the peak. A reader may clear it between
+    // the load and store. In that case the larger peak starts the next window.
+    let bits = std.f32.to_bits(raw).to_u64()
+    if bits > Memory.load64(session + WINDOW_PEAK, RELAXED) {
+        Memory.store64(session + WINDOW_PEAK, bits, RELAXED)
+    }
+
     // Meters keep falling through callbacks that carried nothing.
     let elapsed = std.num.max(frames, out_left.frames)
     publish(session + INPUT_PEAK, raw, elapsed, config.fall_frames)
