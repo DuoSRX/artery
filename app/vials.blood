@@ -38,6 +38,7 @@ priv struct Vials {
     flows: Vec<VialFlow> = []
     sources: Vec<str> = []
     outputs: Vec<str> = []
+    selected: str = ""
     out_first: u64 = 0
     menu_first: u64 = 0
     ramp: Vec<u32>
@@ -72,7 +73,9 @@ priv fn sync_vials(mut v: Vials, m: Model) -> bool {
             if v.outputs[i] != m.outputs[i].uid { out_changed = true; break }
         }
     }
-    if !src_changed && !out_changed { return false }
+    let selected_id = if m.view_id == PATCH && m.selected < m.sources.len() { m.sources[m.selected].id } else { "" }
+    let sel_changed = v.selected != selected_id
+    if !src_changed && !out_changed && !sel_changed { return false }
     if src_changed {
         v.flows.clear()
         v.sources.clear()
@@ -84,6 +87,7 @@ priv fn sync_vials(mut v: Vials, m: Model) -> bool {
         v.out_first = m.out_first
         v.menu_first = if m.menu.kind == .Outputs { m.menu.first } else { 0 }
     }
+    if sel_changed { v.selected = selected_id.clone() }
     true
 }
 

@@ -215,4 +215,8 @@ test "changing apps never carries another app’s peak into the same slot" {
     assert over_vial(m, 1, 217.0, row_y(0) + 15.0)
     click(mut m, 217.0, row_y(0) + 15.0)
     assert m.menu.kind == .Details && m.selected == 1
+    switch_view(mut m, PATCH)
+    assert sync_vials(mut v, m) && !sync_vials(mut v, m)
+    m.selected = 0
+    assert sync_vials(mut v, m) && !sync_vials(mut v, m)
 }
