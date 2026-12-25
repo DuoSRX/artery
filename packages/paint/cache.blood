@@ -82,6 +82,23 @@ priv fn keep(c: u64, k: Canvas, text: [u8], slot: Slot) needs { Native } {
     write_slot(base + pick * size, Slot { hash, text: copy, len: text.len(), used: tick(c), ..slot })
 }
 
+priv fn evict(k: Canvas, kind: u64, detail: u64, text: [u8]) needs { Native } {
+    let hash = key(kind, detail, text)
+    let base = set_at(k.slots, hash)
+    let size = std.mem.size_of<Slot>()
+    let set: [Slot; 4] = [Slot {}, Slot {}, Slot {}, Slot {}]
+    let _ = Native.load_slots(mut set, base, size * WAYS)
+    for i in 0..WAYS {
+        let s = set[i]
+        if s.hash == hash && s.kind == kind && s.detail == detail && s.len == text.len()
+            && (s.len == 0 || Native.same(s.text, text, s.len) == 0) {
+            drop_slot(s)
+            write_slot(base + i * size, Slot {})
+            return
+        }
+    }
+}
+
 priv fn write_slot(at: u64, slot: Slot) needs { Native } {
     let value: [Slot; 1] = [slot.clone()]
     let _ = Native.save_slot(at, value, std.mem.size_of<Slot>())

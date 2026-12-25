@@ -56,7 +56,10 @@ pub fn app_icon(c: u64, pid: i32, x: f32, y: f32, size: f32) -> bool needs { Nat
     let pool = Native.pool()
     defer Native.drain(pool)
     let app = Native.send_pid(Native.class(c"NSRunningApplication"), Native.sel(c"runningApplicationWithProcessIdentifier:"), pid)
-    if app == 0 { return false }
+    if app == 0 {
+        if cached.is_some() { evict(k, kind, detail, none) }
+        return false
+    }
     if cached is .Some(s) {
         // macOS reuses process IDs, so check that this is still the same application.
         if s.extra == app || Native.send_test(app, Native.sel(c"isEqual:"), s.extra) {
@@ -64,6 +67,7 @@ pub fn app_icon(c: u64, pid: i32, x: f32, y: f32, size: f32) -> bool needs { Nat
             keep(c, k, none, Slot { object: Native.retain(s.object), extra: Native.retain(s.extra), checked: now, ..s })
             return true
         }
+        evict(k, kind, detail, none)
     }
     let icon = Native.send(app, Native.sel(c"icon"))
     if icon == 0 { return false }
@@ -88,7 +92,7 @@ priv fn make_symbol(k: Canvas, name: str, side: u64) -> u64 needs { Native } {
     let box = side.to_f64()
     // At 80% of the box most symbols fit at one stroke weight. Wide ones shrink to fit.
     let look = Native.send_reals(Native.class(c"NSImageSymbolConfiguration"), Native.sel(c"configurationWithPointSize:weight:"), box * 0.8, 0.23)
-    let styled = Native.send_id(plain, Native.sel(c"imageWithSymbolConfiguration:"), look)
+    let styled = if look == 0 { 0u64 } else { Native.send_id(plain, Native.sel(c"imageWithSymbolConfiguration:"), look) }
     let image = if styled == 0 { plain } else { styled }
     let natural = Native.send_size(image, Native.sel(c"size"))
     if !(natural.w > 0.0) || !(natural.h > 0.0) { return 0u64 }

@@ -16,16 +16,17 @@ priv fn finite(a: f32, b: f32, c: f32, d: f32) -> bool {
 }
 
 // CoreGraphics aborts when a corner radius is more than half of either side.
-priv fn add_box(ctx: u64, x: f64, y: f64, w: f64, h: f64, radius: f64) needs { Native } {
+priv fn add_box(ctx: u64, x: f64, y: f64, w: f64, h: f64, radius: f64) -> bool needs { Native } {
     let r = std.f64.min(radius, std.f64.min(w, h) / 2.0)
     if !(r > 0.0) {
         Native.add_rect(ctx, x, y, w, h)
-        return
+        return true
     }
     let path = Native.rounded(x, y, w, h, r, r, .None)
-    if path == 0 { return }
+    if path == 0 { return false }
     Native.add_path(ctx, path)
     Native.path_release(path)
+    true
 }
 
 pub fn rect(c: u64, x: f32, y: f32, w: f32, h: f32, radius: f32, color: u32) needs { Native } {
@@ -34,8 +35,9 @@ pub fn rect(c: u64, x: f32, y: f32, w: f32, h: f32, radius: f32, color: u32) nee
     let rgba = channels(color)
     Native.fill_color(k.ctx, rgba)
     if radius > 0.0 {
-        add_box(k.ctx, x.to_f64(), y.to_f64(), w.to_f64(), h.to_f64(), radius.to_f64())
-        Native.fill_path(k.ctx)
+        if add_box(k.ctx, x.to_f64(), y.to_f64(), w.to_f64(), h.to_f64(), radius.to_f64()) {
+            Native.fill_path(k.ctx)
+        }
     } else {
         Native.fill_rect(k.ctx, x.to_f64(), y.to_f64(), w.to_f64(), h.to_f64())
     }
@@ -52,7 +54,7 @@ pub fn gradient(c: u64, x: f32, y: f32, w: f32, h: f32, radius: f32, top: u32, b
     let upper = y.to_f64()
     Native.save(k.ctx)
     defer Native.restore(k.ctx)
-    add_box(k.ctx, left, upper, w.to_f64(), h.to_f64(), radius.to_f64())
+    if !add_box(k.ctx, left, upper, w.to_f64(), h.to_f64(), radius.to_f64()) { return }
     Native.clip(k.ctx)
     // Each pixel row has one color, so filling rows gives the same picture as CGGradient.
     // Rows that round to the same bytes are filled together. That makes a window-sized
@@ -96,8 +98,9 @@ pub fn stroke(c: u64, x: f32, y: f32, w: f32, h: f32, radius: f32, thick: f32, c
     let rgba = channels(color)
     Native.stroke_color(k.ctx, rgba)
     Native.line_width(k.ctx, t)
-    add_box(k.ctx, x.to_f64() + t / 2.0, y.to_f64() + t / 2.0, inner_w, inner_h, radius.to_f64() - t / 2.0)
-    Native.stroke_path(k.ctx)
+    if add_box(k.ctx, x.to_f64() + t / 2.0, y.to_f64() + t / 2.0, inner_w, inner_h, radius.to_f64() - t / 2.0) {
+        Native.stroke_path(k.ctx)
+    }
 }
 
 pub fn line(c: u64, x1: f32, y1: f32, x2: f32, y2: f32, thick: f32, color: u32) needs { Native } {

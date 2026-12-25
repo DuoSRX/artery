@@ -202,3 +202,20 @@ test "a one-color gradient has the same edges as a rect" {
         }
     }
 }
+
+test "evicting a cache entry clears the slot cleanly" {
+    provide { Native } {
+        let c = create(40, 40, 2.0)
+        assert symbol(c, 10.0, 10.0, 20.0, "mic.fill", 0xffffffff)
+        let k = open(c)
+        let bytes: [u8] = "mic.fill"
+        let kind = SYMBOL | 40
+        assert find(c, k, kind, 0, bytes).is_some()
+        let pool = Native.pool()
+        evict(k, kind, 0, bytes)
+        Native.drain(pool)
+        assert find(c, k, kind, 0, bytes).is_none()
+        assert symbol(c, 10.0, 10.0, 20.0, "mic.fill", 0xffffffff)
+        destroy(c)
+    }
+}
