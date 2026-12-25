@@ -132,8 +132,7 @@ priv fn press_panel(mut m: Model, x: f32, y: f32) {
         return
     }
     if y >= 610.0 {
-        if x >= 347.0 { popup(mut m, .Options, 136.0, 415.0) }
-        else if x < 193.0 { switch_view(mut m, PATCH) }
+        if x < 193.0 { switch_view(mut m, PATCH) }
     }
 }
 
@@ -192,6 +191,7 @@ priv fn press(mut m: Model, x: f32, y: f32) {
         popup(mut m, .Trouble, 0.0, 0.0)
         return
     }
+    if on_gear(m, x, y) { popup(mut m, .Options, 0.0, 0.0); return }
     if on_outputs(m, x, y) { show_outputs(mut m); return }
     if on_record(m, x, y) { ask_record(mut m); return }
     if on_state(m, x, y) { request_enable(mut m); return }
@@ -296,6 +296,7 @@ priv fn key_down(mut m: Model, key: u32, mods: u32) {
         else { switch_view(mut m, 0) }
         return
     }
+    if settings_page(m.menu.kind) { settings_key(mut m, key, mods); return }
     if m.menu.kind != .None {
         if key == 125 || key == 126 { menu_step(mut m, key == 125) }
         if m.menu.kind == .Record && (key == 36 || key == 49) {
@@ -311,7 +312,7 @@ priv fn key_down(mut m: Model, key: u32, mods: u32) {
     if key == 123 || key == 124 { adjust_dial(mut m, if key == 123 { -5 } else { 5 }) }
     if key == 29 || key == 82 { adjust_dial(mut m, 0) }
     if key == 48 { switch_view(mut m, if m.view_id == PANEL { PATCH } else { PANEL }); return }
-    if key == 43 && command { popup(mut m, .Options, width(m).to_f32() - 260.0, 63.0); return }
+    if key == 43 && command { popup(mut m, .Options, 0.0, 0.0); return }
     if m.selected >= m.sources.len() { return }
     if key == 125 && m.selected + 1 < m.sources.len() { m.selected += 1; focus(mut m) }
     if key == 126 && m.selected > 0 { m.selected -= 1; focus(mut m) }

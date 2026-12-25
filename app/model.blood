@@ -38,7 +38,7 @@ priv struct Output {
 }
 
 @derive(Copy, Eq)
-priv enum Menu { None, Scenes, Output, Outputs, Channel, Chat, Options, Access, Record, Send, Details, Reset, Keys, Trouble }
+priv enum Menu { None, Scenes, Output, Outputs, Channel, Chat, Options, Playback, Access, Record, Send, Details, Reset, Keys, Trouble }
 
 @derive(Copy, Eq)
 priv enum Drag { None, Master, OutputFader, Fader, Dial, Cable, Inspector, Send }

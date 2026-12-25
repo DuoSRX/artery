@@ -38,7 +38,9 @@ priv fn snapshot(kind: str, path: str) -> bool needs { paint.Native, catalog.Nat
     if kind == "record" { ask_record(mut m) }
     if kind == "recording" { m.recording = true; m.now = 376000 }
     if kind == "access" { popup(mut m, .Access, 0.0, 0.0) }
-    if kind == "options" { popup(mut m, .Options, 136.0, 410.0) }
+    if kind == "options" { popup(mut m, .Options, 0.0, 0.0) }
+    if kind == "audio" { popup(mut m, .Playback, 0.0, 0.0) }
+    if kind == "keys" { popup(mut m, .Keys, 0.0, 0.0) }
     draw(mut s, m, 2.75)
     paint.replace_pixels(s.canvas, s.frame)
     paint.save_png(s.canvas, path)

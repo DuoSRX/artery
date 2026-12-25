@@ -151,10 +151,10 @@ test "a global shortcut preset is opt-in and the overlay can be toggled separate
     let m = demo()
     assert m.mix.prefs.shortcuts == 0
     popup(mut m, .Keys, 10.0, 10.0)
-    choose(mut m, 1)
+    setting_action(mut m, 1, 1)
     assert m.mix.prefs.shortcuts == 1 && m.mix.prefs.shortcut_overlay
     popup(mut m, .Keys, 10.0, 10.0)
-    choose(mut m, 4)
+    setting_action(mut m, 4, 1)
     assert m.mix.prefs.shortcuts == 1 && !m.mix.prefs.shortcut_overlay
     switch_view(mut m, 0)
     handle(mut m, desk.Event { kind: desk.BALANCE_LEFT })
@@ -168,7 +168,7 @@ test "a global shortcut preset is opt-in and the overlay can be toggled separate
 test "resetting a scene requires a separate confirmation" {
     let m = demo()
     popup(mut m, .Options, 10.0, 10.0)
-    choose(mut m, 6)
+    setting_action(mut m, 5, 1)
     assert m.menu.kind == .Reset && current(m).level == 60
     key_down(mut m, 53, 0)
     assert m.menu.kind == .None && current(m).level == 60
@@ -412,4 +412,39 @@ test "bypassing chat centers the dial and turns its controls into a resume butto
     assert mixer.channel(saved, "com.hnc.Discord").bypassed
     mixer.select(mut m.mix, 1)
     assert !current(m).bypassed
+}
+
+test "both gears and Command comma open the same settings and volume step" {
+    let m = demo()
+    for view in [PANEL, PATCH] {
+        switch_view(mut m, view)
+        click(mut m, gear_x(m), gear_y(m))
+        assert m.menu.kind == .Options && m.menu.y > 0.0 && m.menu.x > 0.0
+        let x = m.menu.x
+        let y = m.menu.y
+        click(mut m, x + 80.0, y + settings_y(.Options, 0))
+        click(mut m, x + 80.0, y + settings_y(.Options, 3))
+        assert m.mix.prefs.pin_mixer == (view == PANEL)
+        assert m.mix.prefs.tooltips == (view == PATCH)
+        click(mut m, x + 178.0, y + 76.0)
+        assert m.menu.kind == .Playback
+        click(mut m, x + 54.0, y + 193.0)
+        assert m.mix.prefs.volume_step == 1
+        key_down(mut m, 123, 0)
+        assert m.mix.prefs.volume_step == 10
+        click(mut m, x + 310.0, y + 34.0)
+        assert m.menu.kind == .None && m.changed
+        key_down(mut m, 43, 0x100000)
+        key_down(mut m, 48, 0)
+        assert m.menu.kind == .Playback
+        key_down(mut m, 125, 0)
+        key_down(mut m, 36, 0)
+        assert m.menu.kind == .Outputs
+        key_down(mut m, 53, 0)
+        assert m.menu.kind == .None
+    }
+    let .Some(saved) = mixer.decode(std.json.encode(m.mix.prefs)) else { assert false; return }
+    assert saved.prefs.volume_step == 10
+    m.mix.prefs.volume_step = 0
+    assert !mixer.valid(m.mix.prefs)
 }

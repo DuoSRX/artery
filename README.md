@@ -35,7 +35,8 @@ This builds and opens `dist/Artery.app`. Click the menu bar drop to show or hide
 - **Patchbay.** Press **Tab** or click **Open patchbay**. Drag a source to an output or select the two in sequence. Repeat to disconnect. Each app has one listening destination and an optional recording send. Use its output menu to follow the main output again.
 - **Keep on top.** Click the pin in the mixer footer or patchbay toolbar. Each window remembers its own setting. A pinned mixer stays open when you switch apps. Press Escape or click the menu bar drop to dismiss it.
 - **Scenes.** Gaming, Everyday, Focus and Studio remember separate mixes. Balance position, solo, master mute, recording and live sessions reset on launch. Scenes and preferences are stored in `~/Library/Application Support/Artery/mix.json`.
-- **Shortcuts.** Open the gear menu with **⌘,**. Global controls are off initially. Choose **⌃⌥⌘ J / K / L**, the left/up/right arrows, or 1/2/3 with the same modifiers. They favor chat, center the dial and favor everything else. A brief optional overlay shows the result while the mixer is hidden.
+- **Settings.** Use the gear in either view or **⌘,**. General manages the two pins, motion and tooltips. Audio sets the volume step to 1%, 2%, 5% or 10%. Use **Tab** to switch pages, arrow keys to select an action and **Escape** to close.
+- **Shortcuts.** Open **Settings → Shortcuts**. Global controls are off initially. Choose **⌃⌥⌘ J / K / L**, the left/up/right arrows, or 1/2/3 with the same modifiers. They favor chat, center the dial and favor everything else. A brief optional overlay shows the result while the mixer is hidden.
 
 ## Record
 

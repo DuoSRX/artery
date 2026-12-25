@@ -21,6 +21,7 @@ priv fn hover(mut m: Model, x: f32, y: f32) {
     m.x = x
     m.y = y
     if x >= 0.0 && y >= 0.0 && m.drag == .None { m.hint_at = m.now + 480 }
+    if settings_page(m.menu.kind) && settings_row(m.menu, x, y) is .Some(k) { m.menu.cursor = k }
     if m.menu.kind != .None && menu_index(m, x, y) is .Some(i) { m.menu.cursor = i }
     m.dirty = true
 }
@@ -70,7 +71,7 @@ priv fn issue_badge(c: u64, m: Model, i: u64, x: f32, y: f32) needs { paint.Nati
 }
 
 priv fn hint_at(m: Model) -> Option<Hint> {
-    if !m.hint_visible || m.menu.kind != .None || m.drag != .None || m.view_id == 0 { return .None }
+    if !m.mix.prefs.tooltips || !m.hint_visible || m.menu.kind != .None || m.drag != .None || m.view_id == 0 { return .None }
     if issue_at(m, m.x, m.y) is .Some(i) { return .Some(issue_help(m.sources[i])) }
     .None
 }

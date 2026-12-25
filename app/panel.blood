@@ -58,6 +58,7 @@ priv fn heading(c: u64, m: Model) needs { paint.Native } {
     chevron(c, scene_x + 97.0, cy, SUB)
     if board {
         draw_pin(c, m)
+        draw_gear(c, m)
         draw_record(c, m)
         chip(c, 613.0, cy - 15.0, 80.0, 30.0, over(m, 613.0, 17.0, 80.0, 30.0), false)
         glyph(c, 629.0, cy, 16.0, "slider.vertical.3", SUB)
@@ -171,8 +172,7 @@ priv fn panel(mut s: Surface, m: Model) needs { paint.Native } {
     glyph(c, 171.0, 634.0, 13.0, "arrow.up.right", SUB)
     draw_record(c, m)
     draw_pin(c, m)
-    if over(m, 347.0, 611.0, 43.0, 46.0) { paint.circle(c, 365.0, 634.0, 15.0, 0x16ffffff) }
-    glyph(c, 365.0, 634.0, 19.0, "gearshape", SUB)
+    draw_gear(c, m)
     paint.stroke(c, 0.0, 0.0, 396.0, 658.0, PANEL_RADIUS, 1.0, 0x37ffffff)
     paint.copy_pixels(c, mut s.frame)
     thumb(mut s, MASTER_LEFT, MASTER_RIGHT, 113.0, mixer.scene(m.mix).master, true, !m.mix.quiet)
