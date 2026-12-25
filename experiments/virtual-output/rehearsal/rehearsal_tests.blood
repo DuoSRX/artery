@@ -295,14 +295,36 @@ test "IO is counted per client, and leaving ends it" {
     } }
 }
 
-test "names are remembered for good, so the 33rd is refused" {
+test "short-lived players cannot exhaust the strips or evict a live app" {
     provide { std.Unsafe } { provide { driver.Exports, Table, Lab } {
         let h = build()
         defer h.close()
-        for pid in 0..driver.STRIPS.to_i32() { assert h.connect(5, 1000 + pid, "") == driver.OK && h.disconnect(5) == driver.OK }
+        assert h.connect(7, 42, MUSIC) == driver.OK
+        assert h.set(driver.DEVICE, driver.CLIENT_GAIN, CALL, 0.5) == driver.OK
+        assert h.set(driver.DEVICE, driver.CLIENT_MUTED, GAME, 1.0) == driver.OK
+        for pid in 0..128i32 { assert h.connect(5, 1000 + pid, "") == driver.OK && h.disconnect(5) == driver.OK }
+        assert h.read(driver.DEVICE, driver.CLIENT_GAIN, MUSIC) == 1.0
+        assert h.read(driver.DEVICE, driver.CLIENT_GAIN, CALL) == 0.5
+        assert h.read(driver.DEVICE, driver.CLIENT_MUTED, GAME) == 1.0
+        assert h.set(driver.DEVICE, driver.CLIENT_GAIN, MUSIC, 0.25) == driver.OK
+        let samples = constant(512, 1.0, 1.0)
+        assert h.play(7, 0.0, mut samples) == driver.OK && all_near(samples[960..1024], 0.25, 0.25)
+    } }
+}
+
+test "a full table of explicit routes refuses extra apps until a route is cleared" {
+    provide { std.Unsafe } { provide { driver.Exports, Table, Lab } {
+        let h = build()
+        defer h.close()
+        for i in 0..driver.STRIPS {
+            assert h.set(driver.DEVICE, driver.CLIENT_ROUTE, "music.$i", 2.0) == driver.OK
+        }
         assert h.connect(5, 2000, "") == driver.ILLEGAL
-        assert h.set(driver.DEVICE, driver.CLIENT_GAIN, MUSIC, 0.5) == driver.ILLEGAL
-        assert h.connect(5, 1000, "") == driver.OK
+        assert h.read(driver.DEVICE, driver.CLIENT_ROUTE, "music.0") == 2.0
+        assert h.set(driver.DEVICE, driver.CLIENT_ROUTE, "music.0", 0.0) == driver.OK
+        assert h.connect(5, 2000, "") == driver.OK
+        assert h.read(driver.DEVICE, driver.CLIENT_ROUTE, "pid:2000") == 0.0
+        assert h.read(driver.DEVICE, driver.CLIENT_ROUTE, "music.0") == -1.0
     } }
 }
 

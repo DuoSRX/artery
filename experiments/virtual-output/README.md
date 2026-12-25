@@ -60,7 +60,7 @@ echo '#include <CoreAudio/AudioServerPlugIn.h>' |
 - **Playback.** A companion still has to read each route, play it on a real device and correct for drift between the two clocks. Until it does, audio sent to this device is silent.
 - **Crash recovery.** If the companion dies, the device stays visible and silent. The driver should notice the lost connection and hide the device by itself.
 - **Access control.** Any process that can set a device property can change the mix.
-- **Range.** The format is fixed at 48 kHz stereo, with room for 16 clients and 32 remembered apps. A name is never forgotten, and each run of a command-line tool counts as a new one, so after 32 names the next new app is refused until the driver is loaded again. A route change is a hard switch without a crossfade.
+- **Range.** The format is fixed at 48 kHz stereo, with room for 16 clients and 32 remembered apps. When the table fills up, new clients can reuse disconnected entries with default settings. If all 32 are still connected or customized, new identities are refused until a setting is cleared or the driver reloads. A route change is a hard switch without a crossfade.
 
 ## If this goes live
 

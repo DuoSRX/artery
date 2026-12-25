@@ -112,3 +112,19 @@ test "a pending writer prevents a partial clock reset with no leaked claims" {
         for i in 0..LANES { assert System.load32(lane_at(board, i) + WRITERS, ACQUIRE) == 0 }
     }
 }
+
+test "strip reuse waits for the last writer of a disconnected client" {
+    provide { std.Unsafe, System } {
+        let board = new_board()
+        assert board != 0
+        defer { let _ = System.unmap(board, BOARD_BYTES) }
+        let .Some(i) = claim_strip(board, "Transient") else { assert false; return }
+        assert reclaimable(board, i)
+        assert open_lane(board, 7, 42, i) && !reclaimable(board, i)
+        let lane = find_lane(board, 7)
+        assert lane != 0 && claim_writer(lane)
+        assert close_lane(board, 7) && !reclaimable(board, i)
+        release_writer(lane)
+        assert reclaimable(board, i)
+    }
+}

@@ -178,6 +178,7 @@ priv fn add_client(instance: u64, device: u32, info: u64) -> i32 {
         let board = peek<u64>(instance + BOARD)
         System.lock(instance + LOCK)
         defer System.unlock(instance + LOCK)
+        if client.client == 0 || find_lane(board, client.client) != 0 { return ILLEGAL }
         let .Some(strip) = claim_strip(board, name) else { return ILLEGAL }
         if open_lane(board, client.client, client.pid, strip) { OK } else { ILLEGAL }
     }
@@ -336,7 +337,7 @@ priv fn set_property(instance: u64, object: u32, pid: i32, address: u64, qualifi
             match selector {
                 CLIENT_GAIN => System.store32(strip + GAIN, std.f32.to_bits(value.to_f32()), RELAXED)
                 CLIENT_MUTED => System.store32(strip + MUTED, value.to_u32(), RELAXED)
-                _ => System.store32(strip + ROUTE, value.to_u32(), RELAXED)
+                _ => System.store32(strip + ROUTE, value.to_u32(), RELEASE)
             }
         }
         System.unlock(instance + LOCK)

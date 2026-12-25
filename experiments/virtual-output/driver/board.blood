@@ -103,6 +103,21 @@ priv fn named(strip: u64, name: str) -> bool needs { std.Unsafe, System } {
     true
 }
 
+// A command-line player can get a different PID on every launch. Under
+// pressure forget only untouched, disconnected entries. Never evict a
+// configured app, even if its settings arrived before its first connection.
+priv fn reclaimable(board: u64, index: u32) -> bool needs { System } {
+    let strip = strip_at(board, index)
+    if System.load32(strip + GAIN, RELAXED) != std.f32.to_bits(1.0) ||
+        System.load32(strip + MUTED, RELAXED) != 0 || System.load32(strip + ROUTE, RELAXED) != 0 { return false }
+    for i in 0..LANES {
+        let lane = lane_at(board, i)
+        if System.load32(lane + STRIP, RELAXED) != index { continue }
+        if System.load32(lane + CLIENT, ACQUIRE) != 0 || System.load32(lane + WRITERS, ACQUIRE) != 0 { return false }
+    }
+    true
+}
+
 /// The strip of `name`, created at unity on route 0 when it is new. `None` when the table is full or
 /// the name does not fit. The caller holds the driver's lock.
 priv fn claim_strip(board: u64, name: str) -> Option<u32> needs { std.Unsafe, System } {
@@ -116,8 +131,20 @@ priv fn claim_strip(board: u64, name: str) -> Option<u32> needs { std.Unsafe, Sy
             return .Some(i)
         }
     }
+    if vacant is .None {
+        for i in 0..STRIPS {
+            if reclaimable(board, i) { vacant = .Some(i); break }
+        }
+    }
     let .Some(index) = vacant else { return .None }
     let strip = strip_at(board, index)
+    // All name lookups take the control lock. Erase any previous name's
+    // suffix as well because the board is shared with the reader.
+    let previous = System.load32(strip + NAME_BYTES, RELAXED).to_u64()
+    if previous > 0 {
+        System.store32(strip + NAME_BYTES, 0, RELEASE)
+        let _ = System.fill(strip + NAME, 0, previous)
+    }
     for i in 0..name.len() { poke<u8>(strip + NAME + i, name.byte(i)) }
     System.store32(strip + GAIN, std.f32.to_bits(1.0), RELAXED)
     System.store32(strip + NAME_BYTES, name.len().to_u32(), RELEASE)
@@ -292,7 +319,7 @@ pub fn mix(board: u64, route: u32, from: u64, mut out: [f32]) -> u32 needs { std
         let client = System.load32(lane + CLIENT, ACQUIRE)
         if client == 0 { continue }
         let strip = System.load32(lane + STRIP, RELAXED)
-        if strip >= STRIPS || System.load32(strip_at(board, strip) + ROUTE, RELAXED) != route { continue }
+        if strip >= STRIPS || System.load32(strip_at(board, strip) + ROUTE, ACQUIRE) != route { continue }
 
         let end = System.load64(lane + END, ACQUIRE)
         let start = System.load64(lane + START, ACQUIRE)
