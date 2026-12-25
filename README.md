@@ -1,0 +1,63 @@
+# Artery
+
+A macOS menu bar mixer written in [Blood](https://blood-lang.org/). Turn one dial to hear your friends over a game, give each app its own output, or pull a separate stereo mix into a WAV file.
+
+![Artery's chat balance dial and patchbay. Turning toward Discord lowers the game and music, then Spotify moves from the display to the headphones.](docs/preview.webp)
+
+*Both views shown together with simulated levels. The running app switches between them.*
+
+## Try it
+
+You'll need an Apple silicon Mac with macOS 15 or later, Apple's command line tools and Blood 0.0.19. The Makefile looks for `blood` on your path, then in `~/.blood/bin`. All packages are in this repository.
+
+```sh
+make demo
+```
+
+The interactive preview uses sample apps. It doesn't open audio devices, register global shortcuts, record or touch your settings. Quit with **⌘Q** before switching modes.
+
+```sh
+make run
+```
+
+This builds and opens `dist/Artery.app`. The drop in the menu bar brings back the mixer. Every launch starts with playback under macOS control. Click **Enable** and confirm to let Artery open per-app audio taps. macOS may request permission to record system audio.
+
+**Early build. Keep your listening volume low while testing.** Artery waits for a real signal before taking over an app. First sounds can play at the original volume, even for a saved mute. Bypass, quitting, route loss or a tap failure can restore normal macOS playback. The mixer isn't a hearing protection device or a privacy mute.
+
+## Make a mix
+
+- **Balance.** Choose Discord or another app on the left. Turn left for chat, right for everything else. Drag, scroll, or press **←** and **→**. Double-click the knob, click the readout or press **0** to return to center. Your faders stay where you set them.
+- **Headset** turns the opposite side down. At halfway toward chat, a game set to 60% plays at 30% before the master. **Lift** raises the favored side by up to 6 dB, capped at the app's original level. Leave some fader headroom to hear it.
+- **Apps.** Click a name or icon to choose the chat app, exclude an app from balance, or set its recording send. **S** solos the selected app and **M** mutes it. The top fader controls all listening routes without changing hardware volume.
+- **Patchbay.** Press **Tab** or click **Open patchbay**. Drag a source to an output or select the two in sequence. Repeat to disconnect. Each app has one listening destination and an optional recording send. Use its output menu to follow the main output again.
+- **Scenes.** Gaming, Everyday, Focus and Studio remember separate mixes. Balance position, solo, master mute, recording and live sessions reset on launch. Scenes and preferences are stored in `~/Library/Application Support/Artery/mix.json`.
+- **Shortcuts.** Open the gear menu with **⌘,**. Global controls are off initially. Choose **⌃⌥⌘ J / K / L**, the left/up/right arrows, or 1/2/3 with the same modifiers. They favor chat, center the dial and favor everything else. A brief optional overlay shows the result while the mixer is hidden.
+
+## Record
+
+Connect the desired apps to **Recording** in the patchbay. Click **Record**, check the list of active sources and click **Start recording**. Click the timer to stop. **Show recordings** opens `~/Music/Artery/`.
+
+The recorder writes a stereo, 32-bit float WAV with independent send levels. Per-app mute affects both listening and recording. The listening faders, master, solo and chat balance leave the recording alone. Inputs must share a sample rate. A lost feed or disk error can end the take early. Artery doesn't capture a microphone, install an audio driver or create a virtual streaming device.
+
+## If an app stays quiet
+
+Play audio in that app. A clock means Artery is waiting for a usable signal. After several seconds a warning offers **Refresh**. Check system audio recording access for Artery in **System Settings → Privacy & Security**, then refresh the audio devices or relaunch. Silence and denied access can look identical to Core Audio.
+
+**⌘B** or **Bypass** releases the routes. Escape closes the current view and leaves the mixer running. **⌘Q** quits.
+
+Local builds use an ad hoc signature and aren't notarized. macOS can ask for access again after recompilation. To use an existing signing identity, run `make clean` followed by `make SIGN_IDENTITY="your signing identity" build`.
+
+## Development
+
+```sh
+make build          # Package and verify the signed app
+make test           # Check the workspace and run release tests
+make smoke          # Exercise both views and the worker offscreen
+make shots          # Render sample PNGs into .build/shots
+make showcase       # Encode a silent demo in dist/ with FFmpeg
+make devices        # Print the local app and device inventory, without taps
+make verify-source  # Start and identify a dedicated silent playback helper
+make verify-tap     # Opt-in Core Audio test. May trigger the permission prompt
+```
+
+The tap diagnostic targets only its own silent helper. It checks callbacks, routing setup and a live handoff. Silence can't demonstrate capture permission, audible gain, latency or click-free playback. See [how Artery works and what remains to test](docs/architecture.md).
