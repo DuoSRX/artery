@@ -3,7 +3,7 @@ BLOOD ?= $(or $(shell command -v blood),$(HOME)/.blood/bin/blood)
 OUT ?= .build
 BUNDLE := $(OUT)/ArteryVirtualOutput.driver
 
-.PHONY: all test bundle rehearse clean
+.PHONY: all test bundle rehearse bench clean
 all: test rehearse
 
 test:
@@ -16,9 +16,9 @@ bundle:
 	cp driver/Info.plist "$(BUNDLE)/Contents/Info.plist"
 	$(BLOOD) build driver --release --emit cdylib -o "$(BUNDLE)/Contents/MacOS/ArteryVirtualOutput"
 
-rehearse: bundle
+rehearse bench: bundle
 	$(BLOOD) build rehearsal.main --release -o "$(OUT)/rehearsal"
-	"$(OUT)/rehearsal" "$(BUNDLE)"
+	"$(OUT)/rehearsal" "$(BUNDLE)" $(if $(filter bench,$@),--bench)
 
 clean:
 	rm -rf .build .blood

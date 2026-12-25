@@ -12,6 +12,7 @@ You need macOS on Apple silicon, Xcode's command line tools and Blood 0.0.19.
 cd experiments/virtual-output
 make test       # blood check, then blood test in dev and release
 make rehearse   # build the .driver bundle in .build and exercise it
+make bench      # measure callbacks and mixing in this process
 make clean
 ```
 
@@ -28,6 +29,12 @@ three synthetic 0.8 tones, 94 cycles of 512 frames
   route 2, call at full: peak 80%
 device hidden and driver released, rehearsal passed
 ```
+
+### Measure the work per block
+
+`make bench` loads the same plug-in in the rehearsal process. For each block size from 64 to 4,096 stereo frames, it warms up for 32 blocks, then times 2,000 passes through three clients and two destination mixes. The two rightmost values are the median and 99th percentile of the combined time in nanoseconds. Each pass checks every resulting sample outside the timed interval.
+
+This isolates compute cost. Device buffering, scheduling, interprocess transport, clock correction and actual speaker output are outside this test. It cannot establish end-to-end latency or whether a live device would meet its deadlines.
 
 ## What works
 

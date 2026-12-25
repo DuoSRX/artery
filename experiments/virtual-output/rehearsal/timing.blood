@@ -1,0 +1,52 @@
+namespace rehearsal
+
+// Cost of the actual loaded bundle's callbacks and the reader in this host.
+// The clock does not include allocating buffers or checking the results.
+priv const RUNS: u64 = 2000
+priv const WARMUP: u64 = 32
+
+priv fn measure(host: FakeHost, board: u64) -> bool needs { std.sys.Clock, std.sys.Stdio, std.Unsafe, driver.System, Table } {
+    say("Offline compute time, 3 clients and 2 outputs. No device or latency measurement.")
+    say("Frames    write p50/p99 ns    mix p50/p99 ns    combined p50/p99 ns")
+    let at = CYCLES * FRAMES
+    for frames in [64u64, 128, 256, 512, 1024, 4096] {
+        let music = Vec.filled<f32>(frames * 2, 0.8)
+        let voice = music.clone()
+        let game = music.clone()
+        let one = music.clone()
+        let two = music.clone()
+        let write = Vec.filled<u64>(RUNS, 0)
+        let mix = write.clone()
+        let total = write.clone()
+        for n in 0..(WARMUP + RUNS) {
+            for x in mut music { x = 0.8 }
+            for x in mut voice { x = 0.8 }
+            for x in mut game { x = 0.8 }
+            let start = std.sys.Clock.now()
+            let first = host.play(11, at.to_f64(), mut music)
+            let second = host.play(12, at.to_f64(), mut voice)
+            let third = host.play(13, at.to_f64(), mut game)
+            let split = std.sys.Clock.now()
+            let a = driver.mix(board, 1, at, mut one)
+            let b = driver.mix(board, 2, at, mut two)
+            let end = std.sys.Clock.now()
+            if (first | second | third) != driver.OK || a != 2 || b != 1 { return false }
+            for i in 0..one.len() {
+                if one[i] != 0.4 || two[i] != 0.8 { return false }
+            }
+            if n >= WARMUP {
+                write[n - WARMUP] = split - start
+                mix[n - WARMUP] = end - split
+                total[n - WARMUP] = end - start
+            }
+            at += frames
+        }
+        write.sort()
+        mix.sort()
+        total.sort()
+        let mid = RUNS / 2 - 1
+        let high = RUNS * 99 / 100 - 1
+        say("$frames     ${write[mid]}/${write[high]}          ${mix[mid]}/${mix[high]}          ${total[mid]}/${total[high]}")
+    }
+    true
+}

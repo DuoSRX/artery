@@ -18,13 +18,14 @@ priv const CYCLES: u64 = 94
 
 priv struct App { client: u32, name: str, hertz: f64, gain: f64, muted: f64, route: f64 }
 
-pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env } {
+pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Clock } {
     let args = std.os.args()
-    if args.len() != 1 {
-        say("usage: rehearsal PATH.driver")
+    let benchmark = args.len() == 2 && args[1] == "--bench"
+    if !benchmark && args.len() != 1 {
+        say("usage: rehearsal PATH.driver [--bench]")
         return 2
     }
-    provide { std.Unsafe } { provide { driver.System, Table, Lab, Loader } { rehearse(args[0]) } }
+    provide { std.Unsafe } { provide { driver.System, Table, Lab, Loader } { rehearse(args[0], benchmark) } }
 }
 
 priv fn say(line: str) needs { std.sys.Stdio } { std.sys.Stdio.eprintln(line) }
@@ -34,7 +35,7 @@ priv fn refuse(why: str) -> u8 needs { std.sys.Stdio } {
     1
 }
 
-priv fn rehearse(path: str) -> u8 needs { std.sys.Stdio, std.Unsafe, driver.System, Table, Lab, Loader } {
+priv fn rehearse(path: str, benchmark: bool) -> u8 needs { std.sys.Stdio, std.sys.Clock, std.Unsafe, driver.System, Table, Lab, Loader } {
     let url = Loader.url(0, path, path.len().to_i64(), 1)
     let plugin = if url == 0 { 0 } else { Loader.plugin(0, url) }
     if plugin == 0 { return refuse("${path} is not a CFPlugIn bundle") }
@@ -98,6 +99,8 @@ priv fn rehearse(path: str) -> u8 needs { std.sys.Stdio, std.Unsafe, driver.Syst
     say("  route 1, music at half and game muted: peak ${percent(peaks[1])}%")
     say("  route 2, call at full: peak ${percent(peaks[2])}%")
     if percent(peaks[0]) != 0 || percent(peaks[1]) != 40 || percent(peaks[2]) != 80 { return refuse("a route carried the wrong mix") }
+
+    if benchmark && !measure(host, board) { return refuse("wrong samples during measurement") }
 
     for app in apps { if host.disconnect(app.client) != driver.OK { return refuse("${app.name} could not leave") } }
     let _ = host.set(driver.PLUGIN, driver.SHOWN, "", 0.0)
