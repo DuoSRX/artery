@@ -1,0 +1,96 @@
+namespace artery
+
+// Two deliberately mismatched block sizes. The chat reference changes sign
+// halfway through each read so losing queued samples changes the next block.
+// The third track is loud enough to make any accidental inclusion obvious.
+priv layer Tracks(discarded: std.sync.Channel<u64>): transport.Engine {
+    fn start(processes: [u32], device_uid: str, gain: f32, meter_only: bool) -> transport.Opened {
+        transport.Opened { handle: 0, status: -50, stage: 6 }
+    }
+    fn stop(handle: u64) {}
+    fn set_gain(handle: u64, gain: f32) {}
+    fn peak(handle: u64) -> f32 { 0.5 }
+    fn input_peak(handle: u64) -> f32 { 0.5 }
+    fn calls(handle: u64) -> u64 { 1 }
+    fn faults(handle: u64) -> u64 { 0 }
+    fn sample_rate(handle: u64) -> u32 { 48000 }
+    fn read(handle: u64, mut interleaved: [f32]) -> u64 {
+        let frames = std.num.min(interleaved.len() / 2, if handle == 18 { 256 } else { 128 })
+        for i in 0..frames {
+            let phase: f32 = if i < 128 { 1.0 } else { -1.0 }
+            interleaved[i * 2] = if handle == 17 { 0.5 } else if handle == 18 { -0.125 * phase } else { 0.875 }
+            interleaved[i * 2 + 1] = if handle == 17 { -0.25 } else if handle == 18 { 0.25 * phase } else { 0.75 }
+        }
+        frames
+    }
+    fn discard(handle: u64) { let _ = discarded.try_send(handle) }
+    fn dropped(handle: u64) -> u64 { 0 }
+}
+
+priv fn wav_word(b: [u8], pos: u64) -> u32 {
+    b[pos].to_u32() | (b[pos + 1].to_u32() << 8) | (b[pos + 2].to_u32() << 16) | (b[pos + 3].to_u32() << 24)
+}
+
+test "a confirmed stereo take preserves every float across unequal blocks, listening changes and a 10 ms mute" {
+    let discarded = std.sync.Channel.new<u64>(8)
+    defer std.sync.Channel.release(move discarded)
+    provide { std.sys.Host, Tracks(discarded), archive.Native } {
+        let temp = std.r#test.TempDir.with_prefix("artery-stereo")?
+        defer std.r#test.TempDir.close(move temp)?
+        let m = ducking_mix()
+        m.view_id = PANEL
+        m.sources.push(Source { id: "other", name: "Other", objects: [932], participated: true })
+        mixer.set(mut m.mix, mixer.Channel { id: "game", level: 15, record: true, send: 50 })
+        mixer.set(mut m.mix, mixer.Channel { id: "com.hnc.Discord", level: 95, record: true, send: 25 })
+        mixer.set(mut m.mix, mixer.Channel { id: "other", record: true })
+        let r = Audio {}
+        reconcile(mut r, mut m)
+        assert r.links.len() == 3
+        for i in 0..3 {
+            r.links[i].meter = false
+            r.links[i].handle = 17 + i
+        }
+        reflect(mut m, r)
+        let t = Tape {}
+        ask_record(mut m)
+        assert m.record_plan.len() == 3
+        toggle_record_choice(mut m, 2)
+        confirm_recording(mut m)
+        run_tape(mut t, mut m, r, temp.path())
+        assert t.feeds.len() == 2 && m.recording && t.frames == 0
+        assert discarded.try_recv() is .Ok(17) && discarded.try_recv() is .Ok(18)
+        assert discarded.try_recv() is .Err(_)
+        for block in 0..9 {
+            m.now += 3
+            if block == 0 { step_duck(mut m, 0.75, 12) }
+            if block == 1 { mixer.tilt(mut m.mix, -100); mixer.isolate(mut m.mix, "game") }
+            if block == 2 { mixer.set_output(mut m.mix, mixer.OutputLevel { uid: "pods", muted: true }) }
+            if block == 3 { m.mix.quiet = true }
+            if block == 4 {
+                let game = current(m)
+                game.muted = true
+                mixer.set(mut m.mix, move game)
+            }
+            if block == 8 { ask_record(mut m) }
+            run_tape(mut t, mut m, r, temp.path())
+            if block < 8 {
+                assert m.recording && t.frames == (block + 1) * 128
+                assert t.feeds[1].used == (block + 1) * 256
+            }
+        }
+        assert !m.recording && t.file == 0
+        let files = std.sys.Fs.list(temp.path())?
+        assert files.len() == 1
+        let bytes = std.sys.Fs.read(std.path.join(temp.path(), files[0].name))?
+        assert bytes.len() == 94 + 1152 * 8 && wav_word(bytes, 60) == 48000
+        assert wav_word(bytes, 82) == 1152 && wav_word(bytes, 90) == 1152 * 8
+        for i in 0..1152u64 {
+            let phase: f32 = if (i / 128) % 2 == 0 { 1.0 } else { -1.0 }
+            let game: f32 = if i < 512 { 0.5 } else if i >= 992 { 0.0 } else { (991 - i).to_f32() / 960.0 }
+            let left = std.f32.from_bits(wav_word(bytes, 94 + i * 8))
+            let right = std.f32.from_bits(wav_word(bytes, 98 + i * 8))
+            assert std.f32.abs(left - (game * 0.5 - phase * 0.03125)) < 0.000001
+            assert std.f32.abs(right - (phase * 0.0625 - game * 0.25)) < 0.000001
+        }
+    }
+}
