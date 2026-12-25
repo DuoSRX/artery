@@ -94,3 +94,26 @@ test "a confirmed stereo take preserves every float across unequal blocks, liste
         }
     }
 }
+
+test "two takes at the same local time skip existing files and links without replacing them" {
+    provide { std.sys.Host, archive.Native } {
+        let temp = std.r#test.TempDir.with_prefix("artery-collision")?
+        defer std.r#test.TempDir.close(move temp)?
+        let stamp = "2026-11-01 01.15.00"
+        let path = temp.join("Artery ${stamp}.wav")?
+        let link = temp.join("Artery ${stamp} (2).wav")?
+        let target = temp.join("target.wav")?
+        std.sys.write_text(path, "earlier recording")?
+        std.sys.Fs.symlink(target, link)?
+        for n in 3..5 {
+            let rec = new_take(temp.path(), stamp, 48000)
+            assert rec != 0 && archive.close(rec)
+            let bytes = std.sys.Fs.read(temp.join("Artery ${stamp} (${n}).wav")?)?
+            assert bytes.len() == 94 && bytes[0..4].eq(b"RIFF")
+        }
+        assert std.sys.Fs.read_text(path)? == "earlier recording"
+        assert std.sys.Fs.exists(link)? && !std.sys.Fs.exists(target)?
+        assert new_take(temp.join("no-folder")?, stamp, 48000) == 0
+        assert std.sys.Fs.list(temp.path())?.len() == 4
+    }
+}

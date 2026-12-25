@@ -71,7 +71,7 @@ Connecting a cable to **Recording** preselects that app for the next take. The s
 | Recording level | Unchanged | Changes that app’s contribution |
 | Bypass Artery | Returns playback to macOS | Stops the take |
 
-The vials on apps show listening peaks. The **Recording** vial shows the strongest individual send before you start, then the peak of the actual stereo sum. The file is a two-channel 32-bit float WAV. There’s no mic track. Sources must share a sample rate. An app restart, lost samples or a failed write can end the take early. [Recording limits](architecture.md#recording)
+The vials on apps show listening peaks. The **Recording** vial shows the strongest individual send before you start, then the peak of the actual stereo sum. The file is a two-channel 32-bit float WAV. Takes with the same timestamp get a numbered suffix, so earlier recordings stay intact. There’s no mic track. Sources must share a sample rate. An app restart, lost samples or a failed write can end the take early. [Recording limits](architecture.md#recording)
 
 ## Keyboard
 

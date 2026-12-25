@@ -24,6 +24,20 @@ priv struct Tape {
     last_progress: u64 = 0
 }
 
+// Two short takes or a clock change can reuse a local timestamp. Always
+// create exclusively, and try another name only when this one is occupied.
+priv fn new_take(folder: str, stamp: str, rate: u32) -> u64 needs { archive.System } {
+    for n in 1..101 {
+        let name = if n == 1 { "Artery ${stamp}.wav" } else { "Artery ${stamp} (${n}).wav" }
+        let path = std.path.join(folder, name)
+        let file = archive.open(path, rate)
+        if file != 0 { return file }
+        if (try std.sys.Fs.exists(path)) is .Ok(true) { continue }
+        return 0
+    }
+    0
+}
+
 priv fn prepare_tape(mut tape: Tape, r: Audio, mut m: Model, folder: str)
         needs { archive.System, transport.Engine, std.sys.Clock } {
     if m.preview || !m.enabled || m.recording || folder == "" { return }
@@ -55,8 +69,7 @@ priv fn prepare_tape(mut tape: Tape, r: Audio, mut m: Model, folder: str)
     let wall = std.sys.Clock.wall()
     let local = std.time.local(wall) ?? std.time.utc(wall)
     let stamp_text = std.time.format_civil(local, "%Y-%m-%d %H.%M.%S")
-    let path = std.path.join(folder, "Artery $stamp_text.wav")
-    let file = archive.open(path, rate)
+    let file = new_take(folder, stamp_text, rate)
     if file == 0 { notify(mut m, "Can’t create a new WAV in Music/Artery"); return }
     for f in mut feeds {
         transport.discard(f.handle)
