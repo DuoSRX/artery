@@ -24,9 +24,31 @@ pub fn valid(p: Settings) -> bool {
     true
 }
 
+priv fn truncate_utf8(s: str, max: u64) -> str {
+    if s.len() <= max { return s.clone() }
+    let n = max
+    while n > 0 && (s.byte(n) & 0xc0) == 0x80 { n -= 1 }
+    s[0..n].clone()
+}
+
+// Clear newly reserved shortcuts and trim overlong chat labels from older files
+// so upgrades never lock a user out of their saved scenes.
+priv fn migrate(mut p: Settings) {
+    for i in 0..p.bindings.len() {
+        match p.bindings[i] {
+            0x10f | 0x124 | 0x14c => { p.bindings[i] = 0 },
+            _ => {},
+        }
+    }
+    for item in mut p.scenes {
+        if item.chat_name.len() > 128 { item.chat_name = truncate_utf8(item.chat_name, 128) }
+    }
+}
+
 pub fn decode(data: str) -> Option<Session> {
     if data.len() > 4_194_304 { return .None }
     let .Ok(prefs) = try std.json.decode<Settings>(data) else { return .None }
+    migrate(mut prefs)
     if !valid(prefs) { return .None }
     .Some(Session { prefs })
 }

@@ -224,10 +224,21 @@ test "session mutators enforce settings bounds and reserved record shortcuts are
     assert scene(s).output == "" && valid(s.prefs)
     set(mut s, Channel { id: "ok", output: long_uid })
     assert scene(s).channels.is_empty() && valid(s.prefs)
-    assert !allowed_key(0x10f) && !allowed_key(0x124)
+    assert !allowed_key(0x10f) && !allowed_key(0x124) && !allowed_key(0x14c)
     s.prefs.shortcuts = 2
     s.prefs.bindings = preset_keys(1)
     assert !valid_bindings(s.prefs)
+    // Legacy files that previously saved Cmd-R / Cmd-Return / Cmd-Pad-Enter or a long chat_name still load.
+    let legacy = defaults()
+    legacy.prefs.shortcuts = CUSTOM
+    legacy.prefs.bindings = preset_keys(1)
+    legacy.prefs.bindings[3] = 0x10f
+    legacy.prefs.bindings[4] = 0x124
+    legacy.prefs.bindings[5] = 0x14c
+    legacy.prefs.scenes[0].chat_name = long
+    let .Some(migrated) = decode(std.json.encode(legacy.prefs)) else { assert false; return }
+    assert migrated.prefs.bindings[3] == 0 && migrated.prefs.bindings[4] == 0 && migrated.prefs.bindings[5] == 0
+    assert scene(migrated).chat_name.len() == 128
     provide { std.sys.MemFs } {
         let folder = "missing-folder"
         assert load(folder).is_some()
