@@ -1,6 +1,8 @@
 # catalog
 
-Lists the apps playing audio on this Mac, and its input and output devices. Every call is read-only. All source is Blood, with no package dependencies. It binds Core Audio, Core Foundation, `proc_pidpath` and AppKit's `NSWorkspace`.
+[Back to Artery](../../README.md) · [Architecture](../../docs/architecture.md)
+
+Read-only macOS audio discovery written in Blood with zero package dependencies. Lists apps connected to Core Audio alongside audio input and output devices by binding `CoreAudio`, `CoreFoundation`, `proc_pidpath`, and AppKit’s `NSWorkspace`.
 
 ```blood
 fn refresh() -> Vec<catalog.App> needs { catalog.Native } { catalog.apps() }
@@ -10,41 +12,37 @@ pub fn main() {
 }
 ```
 
-Depend on it with `Dep { name: "catalog", allow_ffi: true }`. Without `allow_ffi` the build fails, because its frameworks are not linked.
-
-Callers need `needs { catalog.Native }`. Blood 0.0.19 lets only `main`, a test, an `@export` or a `@c_fn` provide native services, so the catalog cannot hide them. Nothing here `fails`. A value macOS will not return reads as empty, zero or false.
+Add `Dep { name: "catalog", allow_ffi: true }` in your `package.blood`; without `allow_ffi: true`, macOS framework links fail. Functions declare `needs { catalog.Native }` (in Blood 0.0.19, only `main`, a `test`, an `@export`, or a `@c_fn` may `provide` native services). Nothing in `catalog` raises an error — values macOS refuses or omits read back as empty, zero, or `false`.
 
 ## API
 
-| Function | Returns |
-| --- | --- |
-| `apps()` | Apps running output now, sorted by name |
-| `open_apps()` | The same, plus ordinary open apps connected to Core Audio but paused |
-| `outputs()`, `inputs()` | Devices with a stream in that direction, in Core Audio order |
-| `playback_object(pid)` | Core Audio process object ID for a single running output `pid`, or `.None` |
+| Function | Signature | Behavior |
+| --- | --- | --- |
+| `apps` | `apps() -> Vec<App>` | Apps currently running audio output (including silence), sorted by name; excludes calling app |
+| `open_apps` | `open_apps() -> Vec<App>` | Same as `apps()`, plus ordinary open apps connected to Core Audio while paused |
+| `outputs` / `inputs` | `outputs() -> Vec<Device>`<br>`inputs() -> Vec<Device>` | Alive, visible devices with a stream in that direction, in Core Audio order |
+| `playback_object` | `playback_object(pid: u32) -> Option<u32>` | Core Audio process object ID for one running output PID (skips host grouping; never falls back) |
+| `Survey.read` | `catalog.Survey.read() -> Inventory` | Background-safe snapshot (`{ outputs, apps }`) of owned values; wire with `provide { catalog.Live }` and `needs { catalog.Survey }` |
 
-Two fields go beyond the original request. Both have defaults, so existing struct literals still compile.
+### Data types
 
-- `App.playing` says whether any of the app's processes is running output. A stream of silence counts.
-- `Device.kind` is `.Physical`, `.Virtual` or `.Aggregate`.
+- **`App`**: Persistent host identifier (`id: str` — bundle ID, or `path:` plus optional `@name` disambiguator), display `name: str`, host `pid: i32`, ascending Core Audio process object IDs (`processes: Vec<u32>`, including idle helpers), and `playing: bool` (`true` while any client stream runs, including silence). Note `App.pid` is `i32` while `playback_object` takes `u32`.
+- **`Device`**: Transient Core Audio object `id: u32`, persistent `uid: str`, display `name: str`, `is_default: bool`, rounded nominal sample `rate: u32` (`0` if unavailable), and `kind: Kind` (`.Physical`, `.Virtual`, or `.Aggregate`).
 
-`App.processes` holds Core Audio object IDs for the host and its helpers, idle ones included. Update a tap in place when the list changes, or rebuild it if Core Audio refuses. Save `App.id` and `Device.uid`, never PIDs or object IDs.
+Persist `App.id` and `Device.uid` across launches — never PIDs or Core Audio object IDs. When `App.processes` changes, update an active tap description in place or rebuild if Core Audio refuses.
 
-## Grouping
+## Process grouping
 
-1. A process with a Dock icon is its own app.
-2. A helper inside an app bundle belongs to the outermost app. An app in another's `Applications` folder, such as Simulator in Xcode, stands alone.
-3. A helper elsewhere belongs to the running app whose bundle ID it extends.
-4. A shared WebKit or Quick Look service belongs to the app macOS names it after, such as "Safari Graphics and Media". An ambiguous match stays separate.
+1. A process with a Dock icon stands as its own app.
+2. A helper inside an app bundle belongs to the outermost app (except nested apps inside `Applications/`, such as Simulator in Xcode).
+3. A helper outside the bundle belongs to the running app whose bundle ID it extends.
+4. A shared WebKit or Quick Look service belongs to the app macOS names it after (e.g., `"Safari Graphics and Media"`); ambiguous matches remain separate.
 
-The calling process, everything in its bundle and other copies with its ID are left out. So are private aggregates, which macOS shows only to the process that made them, and aggregates that carry taps.
+The calling process, helpers in its bundle, other copies sharing its bundle ID, private aggregates, and tap-carrying aggregates are excluded.
 
-## Limits
+## Platform & operational notes
 
-- No grant is needed. Tapping an app later needs the system audio recording permission, and opening an input needs the microphone permission.
-- Core Audio reports whole processes. Tabs in one browser cannot be separated.
-- FaceTime and similar calls may play through a system service, which then appears under its own name.
-- Tested only on macOS 27.2.1 with Apple Silicon. Where Core Audio has no process list, `apps()` comes back empty.
-- `NSWorkspace` refreshes its app list while the main run loop runs. A command-line loop without one can attribute a newly launched app's helpers by path alone.
-- Calling all four functions took about 40 ms on the test Mac. Call them off the main thread when polling, and never from an audio callback.
-- For background work, provide `catalog.Live` and call `catalog.Survey.read()` from a task with `needs { catalog.Survey }`. It returns the outputs and open audio apps together. The values own their strings and arrays, and the native objects stay inside the call. Artery’s `make check-catalog` times this path without logging app or device names.
+- **Platform:** Targets macOS 15+ on Apple silicon (Core Audio process lists require macOS 14.2+; if unavailable, `apps()` returns empty).
+- **Permissions:** Read-only discovery requires no macOS permissions. Installing a process tap later requires System Audio Recording; opening an input stream requires Microphone access.
+- **Granularity:** Core Audio reports whole processes, so browser tabs cannot be split, and FaceTime or similar calls may appear under a shared system audio service.
+- **Run loop & threading:** `NSWorkspace` refreshes its running-application list on the main run loop; CLI loops without one fall back to executable-path attribution for newly launched helpers. A full four-call poll takes ~40 ms — poll off the main thread via `catalog.Survey` (timed by Artery’s `make check-catalog` without logging names) and never call from a real-time audio callback.
