@@ -31,7 +31,7 @@ Each listening route has its own aggregate. The final sum is performed by macOS.
 
 ### Headsets with inputs
 
-[Transport](../packages/transport/coreaudio.blood) rechecks the output’s input stream count when the aggregate comes online. It expects the device inputs first and the tap last. It rejects a microphone terminal in the tap slot and asks Core Audio to disable all hardware inputs for this callback. When hardware inputs are present it reads that setting back and checks each flag before starting audio. If it cannot verify the mask, the session fails at the input step. An unexpected additional input during a callback produces silence and a fault. The stream-order assumption still needs testing with real duplex devices.
+[Transport](../packages/transport/coreaudio.blood) rechecks the output’s input streams and their buffer counts (including multi-channel non-interleaved streams) when the aggregate comes online. It expects the device inputs first and the tap last. It rejects hardware input terminals (microphones, line, digital and instrument inputs) in the tap slot and asks Core Audio to disable all hardware inputs for this callback. When hardware inputs are present it reads that setting back and checks each flag before starting audio. If it cannot verify the mask, the session fails at the input step. An unexpected additional input during a callback produces silence and a fault. The stream-order assumption still needs testing with real duplex devices.
 
 ## Changes during playback
 
@@ -87,7 +87,7 @@ The tests use offline sample buffers, synthetic input, temporary files and fake 
 
 `make verify-source` starts [a silent helper](../tools/silence/) with a private pipe. `make verify-tap` additionally runs [the tap diagnostic](../app/diagnostic.blood) inside the signed app bundle. Quit any running copy first. The probe checks its own child's Core Audio object, never accepts a caller-supplied PID and has no fallback to other apps. It measures callback progress, ring delivery, faults, dropped frames, visibility in the output list and overlap during replacement. It reports whether an in-place update was accepted.
 
-`make verify-sustained` extends the same diagnostic for 60 seconds with the successor at zero gain. It renders an animated demo patchbay offscreen, verifies the child identity each second, checks every sample for silence and reports the count of audio frames and callbacks. It fails on any ring overflow, callback fault, unexpected input, long stall or a frame count more than 1% from the nominal clock. This measures delivery across the run. Round-trip latency and the delay of individual callbacks require separate measurements.
+`make verify-sustained` extends the same diagnostic for 60 seconds with the successor at zero gain. It renders an animated demo patchbay offscreen, verifies the child identity each second, checks every sample for silence and reports the count of audio frames and callbacks. It fails on any ring overflow, callback fault, unexpected input, long stall, fewer than 1,200 rendered frames or a frame count more than 1% from the nominal clock. This measures delivery across the run. Round-trip latency and the delay of individual callbacks require separate measurements.
 
 The offline callback tests feed stereo samples directly to the same Blood function at 44.1, 48 and 96 kHz with 64, 128, 256 and 512 frames per block. They check both channels throughout a 10 ms fade in each direction and confirm the raw send is unchanged.
 

@@ -33,7 +33,7 @@ device hidden and driver released, rehearsal passed
 
 ### Measure the work per block
 
-`make bench` loads the same plug-in in the rehearsal process. For each block size from 64 to 4,096 stereo frames, it warms up for 32 blocks, then times 2,000 passes through three clients and two destination mixes. The two rightmost values are the median and 99th percentile of the combined time in nanoseconds. Each pass checks every resulting sample outside the timed interval.
+`make bench` loads the same plug-in in the rehearsal process. For six block sizes (64, 128, 256, 512, 1,024 and 4,096 stereo frames), it warms up for 32 blocks, then times 2,000 passes through three clients and two destination mixes. The two rightmost values are the median and 99th percentile of the combined time in nanoseconds. Each pass checks every resulting sample outside the timed interval.
 
 This isolates compute cost. Device buffering, scheduling, interprocess transport, clock correction and actual speaker output are outside this test. It cannot establish end-to-end latency or whether a live device would meet its deadlines.
 
@@ -105,3 +105,8 @@ Artery's current backend uses [process taps](https://developer.apple.com/documen
 | [driver/abi.blood](driver/abi.blood) | C layouts and constants |
 | [rehearsal/host.blood](rehearsal/host.blood) | The fake host |
 | [rehearsal/main.blood](rehearsal/main.blood) | The bundle rehearsal |
+| [rehearsal/follower.blood](rehearsal/follower.blood) | Drift-compensated cubic-interpolating route reader |
+| [rehearsal/drift.blood](rehearsal/drift.blood) | Five-minute dual-clock drift simulation |
+| [rehearsal/mapping.blood](rehearsal/mapping.blood) | Read-only Mach shared-memory mapping helper |
+| [rehearsal/timing.blood](rehearsal/timing.blood) | Per-block callback and mix benchmark |
+| [driver/driver_tests.blood](driver/driver_tests.blood), [rehearsal/rehearsal_tests.blood](rehearsal/rehearsal_tests.blood), [rehearsal/follower_tests.blood](rehearsal/follower_tests.blood) | Offline layout, concurrency, property and follower tests |

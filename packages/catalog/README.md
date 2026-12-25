@@ -21,13 +21,14 @@ Callers need `needs { catalog.Native }`. Blood 0.0.19 lets only `main`, a test, 
 | `apps()` | Apps running output now, sorted by name |
 | `open_apps()` | The same, plus ordinary open apps connected to Core Audio but paused |
 | `outputs()`, `inputs()` | Devices with a stream in that direction, in Core Audio order |
+| `playback_object(pid)` | Core Audio process object ID for a single running output `pid`, or `.None` |
 
 Two fields go beyond the original request. Both have defaults, so existing struct literals still compile.
 
 - `App.playing` says whether any of the app's processes is running output. A stream of silence counts.
 - `Device.kind` is `.Physical`, `.Virtual` or `.Aggregate`.
 
-`App.processes` holds Core Audio object IDs for the host and its helpers, idle ones included. Rebuild a tap when the list changes. Save `App.id` and `Device.uid`, never PIDs or object IDs.
+`App.processes` holds Core Audio object IDs for the host and its helpers, idle ones included. Update a tap in place when the list changes, or rebuild it if Core Audio refuses. Save `App.id` and `Device.uid`, never PIDs or object IDs.
 
 ## Grouping
 
