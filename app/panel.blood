@@ -112,6 +112,9 @@ priv fn panel(mut s: Surface, m: Model) needs { paint.Native } {
     paint.line(c, 22.0, 309.0, 374.0, 309.0, 0.8, DIM)
     let count = m.sources.len()
     label(c, 22.0, 328.0, 190.0, "APPLICATIONS", 11.0, 3, SUB)
+    if trouble(m).is_some() {
+        label(c, 124.0, 328.0, 104.0, "Check audio", 11.0, 1, 0xffffb678)
+    }
     if m.mix.solo != "" { right(c, 327.0, 328.0, 122.0, "Clear solo", 11.5, 1, 0xffffb778) }
     else if count > PAGE { right(c, 325.0, 328.0, 124.0, "${m.first + 1}–${m.first + PAGE} of $count", 10.5, 3, FAINT) }
     if count > PAGE { draw_pages(c, 347.0, 328.0, m.first > 0, m.first + PAGE < count) }
@@ -125,7 +128,7 @@ priv fn panel(mut s: Surface, m: Model) needs { paint.Native } {
     label(c, 51.0, 634.0, 128.0, "Open patchbay", 13.0, 1, INK)
     glyph(c, 171.0, 634.0, 13.0, "arrow.up.right", SUB)
     if m.recording {
-        paint.circle(c, 227.0, 634.0, 4.5, HOT)
+        paint.rect(c, 222.0, 629.0, 10.0, 10.0, 2.0, HOT)
         label(c, 239.0, 634.0, 65.0, clock_label(m), 11.0, 3, INK)
     }
     if over(m, 296.0, 611.0, 50.0, 46.0) { paint.circle(c, 321.0, 634.0, 15.0, 0x16ffffff) }

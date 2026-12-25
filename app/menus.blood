@@ -45,8 +45,9 @@ priv fn choice(m: Model, kind: Menu, i: u64) -> Choice {
             1 => "⌃⌥⌘  J   K   L",
             2 => "⌃⌥⌘  ←   ↑   →",
             3 => "⌃⌥⌘  1   2   3",
+            4 => "Show balance overlay",
             _ => "Shortcuts off",
-        }, checked: m.mix.prefs.shortcuts.to_u64() == i },
+        }, checked: if i == 4 { m.mix.prefs.shortcut_overlay } else { m.mix.prefs.shortcuts.to_u64() == i } },
         .Details => match i {
             0 => Choice { label: "Use as chat", checked: sc.chat == ch.id },
             1 => Choice { label: "Exclude from balance", checked: ch.exempt && sc.chat != ch.id },
@@ -67,12 +68,14 @@ priv fn ask_record(mut m: Model) {
     if m.preview { notify(mut m, "Preview only · no files saved"); return }
     if m.recording { m.request_record = true; return }
     if !m.enabled { notify(mut m, "Enable the mixer before recording"); return }
-    let count: u64 = 0
+    m.record_plan.clear()
     for a in m.sources {
-        if a.health == .Live && mixer.channel(m.mix, a.id).record { count += 1 }
+        if a.health == .Live && mixer.channel(m.mix, a.id).record { m.record_plan.push(a.id.clone()) }
     }
-    if count == 0 { notify(mut m, "Connect an app to Recording first"); return }
+    if m.record_plan.len() == 0 { notify(mut m, "Connect a playing app to Recording first"); return }
     popup(mut m, .Record, 0.0, 0.0)
+    m.menu.height = 204.0 + std.num.min(m.record_plan.len(), 6).to_f32() * 27.0
+    m.menu.y = (height(m).to_f32() - m.menu.height) * 0.5
 }
 
 priv fn chat_choice(mut m: Model, i: u64) {
@@ -153,7 +156,11 @@ priv fn choose(mut m: Model, i: u64) {
             },
             _ => { m.quit = true },
         },
-        .Keys => { m.mix.prefs.shortcuts = i.to_u32(); m.changed = true },
+        .Keys => {
+            if i == 4 { m.mix.prefs.shortcut_overlay = !m.mix.prefs.shortcut_overlay }
+            else { m.mix.prefs.shortcuts = i.to_u32() }
+            m.changed = true
+        },
         .Details => choose_detail(mut m, i),
         _ => {},
     }
@@ -162,7 +169,7 @@ priv fn choose(mut m: Model, i: u64) {
 priv fn menu_press(mut m: Model, x: f32, y: f32) {
     m.dirty = true
     let kind = m.menu.kind
-    if kind == .Reset || kind == .Access || kind == .Record || kind == .Send {
+    if kind == .Trouble || kind == .Reset || kind == .Access || kind == .Record || kind == .Send {
         let dx = x - m.menu.x
         let dy = y - m.menu.y
         if kind == .Send && inside(dx, dy, 14.0, 100.0, 318.0, 44.0) {
@@ -172,7 +179,12 @@ priv fn menu_press(mut m: Model, x: f32, y: f32) {
             commit(mut m, move ch, false)
             return
         }
-        if inside(dx, dy, 183.0, 166.0, 143.0, 38.0) {
+        if inside(dx, dy, 183.0, m.menu.height - 58.0, 143.0, 38.0) {
+            if kind == .Trouble {
+                m.retry = true
+                m.rebuild = true
+                notify(mut m, "Refreshing audio devices")
+            }
             if kind == .Reset {
                 let idx = m.mix.prefs.active
                 let name = mixer.scene(m.mix).name.clone()
@@ -193,6 +205,12 @@ priv fn menu_press(mut m: Model, x: f32, y: f32) {
 }
 
 priv fn menu_step(mut m: Model, down: bool) {
+    if m.menu.kind == .Record {
+        if down && m.menu.first + 6 < m.record_plan.len() { m.menu.first += 1 }
+        if !down && m.menu.first > 0 { m.menu.first -= 1 }
+        m.dirty = true
+        return
+    }
     let count = option_count(m, m.menu.kind)
     if count == 0 { return }
     if down { m.menu.cursor = (m.menu.cursor + 1) % count }

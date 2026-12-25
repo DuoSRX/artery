@@ -1,0 +1,72 @@
+namespace desk
+
+// A passive notification, separate from the key-capable menu panel. It never
+// activates Artery, becomes a key window or installs pointer event monitors.
+priv const OVERLAY: u64 = 23
+
+priv fn get_overlay(host: u64) -> u64 needs { Native } {
+    let existing = get(host, OVERLAY)
+    if existing != 0 { return existing }
+    let window = make_window(cls(c"NSPanel"), 128)
+    if window == 0 { return 0 }
+    flag(window, c"setOpaque:", false)
+    flag(window, c"setHidesOnDeactivate:", false)
+    flag(window, c"setIgnoresMouseEvents:", true)
+    flag(window, c"setHasShadow:", true)
+    tell1(window, c"setBackgroundColor:", call(cls(c"NSColor"), c"clearColor"))
+    tell1(window, c"setAnimationBehavior:", 2)
+    tell1(window, c"setCollectionBehavior:", 0x149)
+    tell1(window, c"setLevel:", 25)
+    let v = call(window, c"contentView")
+    let l = call(cls(c"CALayer"), c"layer")
+    tell1(l, c"setContentsGravity:", text(c"resize"))
+    let _ = Native.from_num(l, sel(c"setCornerRadius:"), 16.0)
+    flag(l, c"setMasksToBounds:", true)
+    tell1(v, c"setLayer:", l)
+    flag(v, c"setWantsLayer:", true)
+    set(host, OVERLAY, window)
+    window
+}
+
+pub fn hide_overlay(host: u64) needs { Native } {
+    if host == 0 || get(host, OVERLAY) == 0 { return }
+    let pool = Native.pool_push()
+    defer Native.pool_pop(pool)
+    tell1(get(host, OVERLAY), c"orderOut:", 0)
+}
+
+priv fn close_overlay(host: u64) needs { Native } {
+    let window = get(host, OVERLAY)
+    if window == 0 { return }
+    tell(window, c"close")
+    Native.release(window)
+    set(host, OVERLAY, 0)
+}
+
+/// Two pixels per point. Display near the bottom-center of the main screen.
+pub fn overlay(host: u64, pixels: [u32], width: u32, height: u32) needs { Native } {
+    if host == 0 || Native.on_main() == 0 || width == 0 || height == 0 { return }
+    if pixels.len() < width.to_u64() * height.to_u64() || width > MAX_SIDE || height > MAX_SIDE { return }
+    let pool = Native.pool_push()
+    defer Native.pool_pop(pool)
+    let screen = call(cls(c"NSScreen"), c"mainScreen")
+    if screen == 0 { return }
+    let window = get_overlay(host)
+    if window == 0 { return }
+    let image = picture(host, pixels, width.to_u64(), height.to_u64(), 0x2006)
+    if image == 0 { return }
+    defer Native.cf_release(image)
+    let screen_rect = Native.rect(screen, sel(c"frame"))
+    let w = width.to_f64() * 0.5
+    let h = height.to_f64() * 0.5
+    let frame = Rect { x: screen_rect.x + (screen_rect.w - w) * 0.5, y: screen_rect.y + screen_rect.h * 0.15, w, h }
+    Native.set_frame(window, sel(c"setFrame:display:"), frame, false)
+    let changes = cls(c"CATransaction")
+    tell(changes, c"begin")
+    flag(changes, c"setDisableActions:", true)
+    tell1(call(call(window, c"contentView"), c"layer"), c"setContents:", image)
+    tell(changes, c"commit")
+    let app = get(host, APP)
+    if Native.ask(app, sel(c"isHidden")) { tell(app, c"unhideWithoutActivation") }
+    tell(window, c"orderFrontRegardless")
+}

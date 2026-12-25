@@ -6,7 +6,6 @@ namespace paint
 // Use a canvas from one thread at a time. `app_icon` and `symbol` go through AppKit on a
 // cache miss, so call those on the main thread.
 @repr(C)
-@derive(Copy)
 priv struct Canvas {
     tag: u64 = 0
     ctx: u64 = 0
@@ -87,7 +86,7 @@ pub fn create(width: u32, height: u32, scale: f32) -> u64 needs { Native } {
 }
 
 priv fn put(c: u64, k: Canvas) needs { Native } {
-    let value: [Canvas; 1] = [k]
+    let value: [Canvas; 1] = [k.clone()]
     let _ = Native.save_canvas(c, value, std.mem.size_of<Canvas>())
 }
 

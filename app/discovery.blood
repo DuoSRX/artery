@@ -62,8 +62,12 @@ priv fn ingest_apps(mut m: Model, apps: [catalog.App]) {
     let id = if m.selected < m.sources.len() { m.sources[m.selected].id.clone() } else { "" }
     // Keep ordering stable across polls. A silent buffer never removes a
     // route. Give the app two seconds to replace a group of audio helpers.
+    let initial = m.sources.is_empty()
     add_sources(mut m, apps, true)
     add_sources(mut m, apps, false)
+    // Keep the chat fader in reach on first launch, even when the voice app
+    // is connected but paused. Never reorder rows under the user's pointer.
+    if initial && chat_index(m) is .Some(k) && k > 1 { m.sources.swap(1, k) }
     let now = m.now
     let n = m.sources.len()
     m.sources.retain { a => now <= a.last_seen || now - a.last_seen < 2000 }

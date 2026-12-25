@@ -52,6 +52,9 @@ priv const MAX_STREAMS: u64 = 128
 
 
 priv shareable extern service CoreAudio {
+    priv fn writable(object: u32, @ptr addr: [Address], @ptr mut settable: [u8]) -> i32 = "AudioObjectIsPropertySettable"
+    priv fn get_ref(object: u32, @ptr address: [Address], qualifier_size: u32, qualifier: u64, @ptr mut size: [u32], @ptr mut data: [u64]) -> i32 = "AudioObjectGetPropertyData"
+    priv fn set_ref(object: u32, @ptr address: [Address], qualifier_size: u32, qualifier: u64, size: u32, @ptr data: [u64]) -> i32 = "AudioObjectSetPropertyData"
     priv fn get_words(object: u32, @ptr address: [Address], qualifier_size: u32, qualifier: u64, @ptr mut size: [u32], @ptr mut data: [u32]) -> i32 = "AudioObjectGetPropertyData"
     priv fn get_by_words(object: u32, @ptr address: [Address], qualifier_size: u32, @ptr qualifier: [u32], @ptr mut size: [u32], @ptr mut data: [u32]) -> i32 = "AudioObjectGetPropertyData"
     priv fn get_by_object(object: u32, @ptr address: [Address], qualifier_size: u32, @ptr qualifier: [u64], @ptr mut size: [u32], @ptr mut data: [u32]) -> i32 = "AudioObjectGetPropertyData"
@@ -102,6 +105,9 @@ priv shareable extern service Foundation {
     @objc("setName:") priv fn set_name(tap: Object, name: Object)
     @objc("setPrivate:") priv fn set_private(tap: Object, flag: bool)
     @objc("setMuteBehavior:") priv fn set_mute(tap: Object, behavior: i64)
+    @objc_class("NSUUID") priv fn uuid_class() -> Borrowed
+    @objc("initWithUUIDString:") priv fn init_uuid(blank: Borrowed, value: Borrowed) -> Object
+    @objc("setUUID:") priv fn update_uuid(tap: Object, uuid: Object)
     @objc("UUID") priv fn uuid(tap: Object) -> Borrowed
     @objc("UUIDString") priv fn uuid_string(uuid: Borrowed) -> Borrowed
     @objc("UTF8String") priv fn utf8(s: Borrowed) -> std.ffi.CStr
@@ -133,6 +139,27 @@ priv layer Hardware: Hal needs { CoreAudio, Foundation } {
         tap = out[0]
         tap_uid = tap_uid_of(description)
         0
+    }
+    fn rebind(tap: u32, processes: [u32], muted: bool) -> bool {
+        // kAudioTapPropertyDescription can update a tap in place. Keep its
+        // UUID, privacy, mixdown and mute behaviour exactly as created.
+        let addr: [Address; 1] = [Address { selector: 0x74647363 }] // tdsc
+        let ok: [u8; 1] = [0]
+        if CoreAudio.writable(tap, addr, mut ok) != 0 || ok[0] == 0 { return false }
+        let pool = Foundation.push_pool()
+        defer Foundation.pop_pool(pool)
+        let size: [u32; 1] = [8]
+        let uid: [u64; 1] = [0]
+        let key: [Address; 1] = [Address { selector: 0x74756964 }] // tuid
+        if CoreAudio.get_ref(tap, key, 0, 0, mut size, mut uid) != 0 || uid[0] == 0 { return false }
+        defer Foundation.release(uid[0])
+        let uuid = Foundation.init_uuid(Foundation.allocate(Foundation.uuid_class()), Borrowed { raw: uid[0] })
+        defer drop(move uuid)
+        if uuid.raw == 0 { return false }
+        let desc = describe_tap(processes, muted)
+        defer drop(move desc)
+        Foundation.update_uuid(desc, uuid)
+        CoreAudio.set_ref(tap, addr, 0, 0, 8, [desc.raw]) == 0
     }
     fn check_tap(tap: u32) -> i32 {
         let format = Format {}

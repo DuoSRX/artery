@@ -1,0 +1,82 @@
+namespace artery
+
+// Exercise the real rasterizer and dispatch code with a private model. No
+// AppKit windows, input hooks, hardware, permission requests or user settings.
+priv fn smoke_views() -> bool needs { paint.Native, std.sys.Clock, std.sys.Stdio } {
+    let small = create_surface(false)
+    defer paint.destroy(small.canvas)
+    let large = create_surface(true)
+    defer paint.destroy(large.canvas)
+    if small.canvas == 0 || large.canvas == 0 { return false }
+    let m = demo()
+    let marker = std.sys.Clock.now()
+    let ab: u64 = 0
+    for frame in 0..36 {
+        m.now = 1000 + frame * 34
+        let t = frame.to_f32() * 0.034
+        preview_peaks(mut m, t)
+        handle(mut m, desk.Event { kind: desk.KEY, key: if frame < 18 { 123 } else { 124 } })
+        draw(mut small, m, t)
+        ab += small.frame[460 * 792 + 398].to_u64()
+    }
+    if ab == 0 || m.mix.position != 0 || current(m).level != 60 { return false }
+    let mark2 = std.sys.Clock.now()
+    handle(mut m, desk.Event { kind: desk.DOWN, x: 80.0, y: 633.0 })
+    if m.view_id != PATCH { return false }
+    for frame in 0..60 {
+        let t = frame.to_f32() * 0.034
+        m.now += 34
+        preview_peaks(mut m, t)
+        if frame == 5 { handle(mut m, desk.Event { kind: desk.DOWN, x: 95.0, y: rack_y(2) }) }
+        if frame > 5 && frame < 24 {
+            handle(mut m, desk.Event { kind: desk.DRAG, x: 100.0 + (frame - 5).to_f32() * 24.0, y: 265.0 })
+        }
+        if frame == 24 { handle(mut m, desk.Event { kind: desk.UP, x: TO_X, y: out_y(m, 1) }) }
+        if frame == 40 { handle(mut m, desk.Event { kind: desk.DOWN, x: 370.0, y: 550.0 }) }
+        if frame == 41 { handle(mut m, desk.Event { kind: desk.UP, x: BUS_RIGHT, y: 550.0 }) }
+        draw(mut large, m, t)
+    }
+    let mark3 = std.sys.Clock.now()
+    if current(m).output != "builtin" || current(m).level != 100 { return false }
+    handle(mut m, desk.Event { kind: desk.DOWN, x: 642.0, y: 30.0 })
+    if m.view_id != PANEL { return false }
+    for kind in [Menu.Chat, Menu.Output, Menu.Options, Menu.Send, Menu.Keys, Menu.Access, Menu.Record, Menu.Reset] {
+        popup(mut m, kind, 18.0, 45.0)
+        draw(mut small, m, 1.0)
+        handle(mut m, desk.Event { kind: desk.KEY, key: 53 })
+        if m.menu.kind != .None { return false }
+    }
+    handle(mut m, desk.Event { kind: desk.DISMISSED })
+    if m.view_id != 0 || m.enabled || m.recording { return false }
+    let panel_time = (mark2 - marker) / 36000
+    let patch_time = (mark3 - mark2) / 60000
+    std.sys.Stdio.eprintln("Offscreen · mixer $panel_time μs/frame · patchbay $patch_time μs/frame")
+    true
+}
+
+priv fn smoke_worker() -> bool needs { std.tasks.Tasks, transport.Engine } {
+    // The empty group is rejected at the argument boundary, before any
+    // Core Audio query. This still crosses the actual task and both queues.
+    let jobs = std.sync.Channel.new<Job>(1)
+    let results = std.sync.Channel.new<Answer>(1)
+    let ok = false
+    scope {
+        let task = fork { worker(jobs, results) }
+        let req = Job { ticket: 1234, objects: [], output: "", gain: 0.0, meter: true }
+        if jobs.send(move req) is .Ok(_) && results.recv_timeout(4_000_000_000) is .Ok(a) {
+            ok = a.ticket == 1234 && a.opened.handle == 0 && a.opened.stage == transport.STAGE_ARGUMENTS
+        }
+        jobs.close()
+        std.tasks.Task.join_ok(move task)
+    }
+    std.sync.Channel.release(move jobs)
+    std.sync.Channel.release(move results)
+    ok
+}
+
+priv fn smoke() -> u8 needs { std.tasks.Tasks, transport.Engine, paint.Native, std.sys.Stdio, std.sys.Clock } {
+    if !smoke_worker() { std.sys.Stdio.eprintln("Audio worker self-check failed"); return 1 }
+    if !smoke_views() { std.sys.Stdio.eprintln("View self-check failed"); return 1 }
+    std.sys.Stdio.eprintln("Offscreen checks passed")
+    0
+}

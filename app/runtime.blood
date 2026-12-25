@@ -128,8 +128,13 @@ priv fn control_loop(host: u64, preview: bool, jobs: std.sync.Channel<Job>, resu
     let next_scan = m.now + 1500
     let next_frame: u64 = 0
     let save_at: u64 = 0
+    let hud_until: u64 = 0
     while !m.quit {
         m.now = millis()
+        if hud_until != 0 && (m.now >= hud_until || m.view_id != 0) {
+            desk.hide_overlay(host)
+            hud_until = 0
+        }
         if m.view_id != shown {
             shown = m.view_id
             desk.show(host, shown, width(m), height(m))
@@ -158,7 +163,9 @@ priv fn control_loop(host: u64, preview: bool, jobs: std.sync.Channel<Job>, resu
             if !mixer.save(folder, m.mix) { notify(mut m, "Couldn’t save mixer settings") }
             save_at = 0
         }
+        let was_recording = m.recording
         run_tape(mut tape, mut m, r, library)
+        if was_recording != m.recording { desk.recording_indicator(host, m.recording) }
         schedule_audio(mut m, mut r, jobs, results)
         if m.banner_until != 0 && m.now > m.banner_until {
             m.banner_until = 0
@@ -178,6 +185,11 @@ priv fn control_loop(host: u64, preview: bool, jobs: std.sync.Channel<Job>, resu
         let event = desk.poll(host, wait_ms(m, r, next_frame))
         m.now = millis()
         handle(mut m, event)
+        if event.kind >= desk.BALANCE_LEFT && event.kind <= desk.BALANCE_RIGHT
+                && m.view_id == 0 && m.mix.prefs.shortcut_overlay {
+            hud(host, m)
+            hud_until = m.now + 1050
+        }
     }
     run_tape(mut tape, mut m, r, library)
     shutdown(mut r)

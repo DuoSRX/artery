@@ -105,6 +105,7 @@ priv shareable service Hal {
     priv fn find_device(uid: str, mut route: Route) -> i32
     priv fn create_tap(processes: [u32], muted: bool, mut tap: u32, mut tap_uid: str) -> i32
     priv fn check_tap(tap: u32) -> i32
+    priv fn rebind(tap: u32, processes: [u32], muted: bool) -> bool { false }
     priv fn create_aggregate(device_uid: str, tap_uid: str, mut aggregate: u32) -> i32
     priv fn inspect(aggregate: u32, route: Route, mut layout: Layout) -> i32
     priv fn install(aggregate: u32, session: u64, mut proc: u64) -> i32

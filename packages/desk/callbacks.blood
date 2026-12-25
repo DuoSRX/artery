@@ -159,7 +159,7 @@ priv fn on_hotkey(_next: u64, event: u64, host: u64) -> i32 {
     provide { Native } {
         let id: [u32; 2] = [0, 0]
         // '----' as 'hkid'
-        if Native.key_id(event, 0x2d2d2d2d, 0x686b6964, .None, 8, .None, mut id) == 0 && id[1] < 3 {
+        if Native.key_id(event, 0x2d2d2d2d, 0x686b6964, .None, 8, .None, mut id) == 0 && id[0] == 0x41727472 && id[1] < 3 {
             wake(host, Event { kind: BALANCE_LEFT + id[1] })
         }
     }

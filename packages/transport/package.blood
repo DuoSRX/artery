@@ -8,7 +8,7 @@ Package {
             // Core Audio
             "AudioObjectGetPropertyData",
             "AudioObjectGetPropertyDataSize",
-            "AudioObjectSetPropertyData",
+            "AudioObjectSetPropertyData", "AudioObjectIsPropertySettable",
             "AudioHardwareCreateProcessTap",
             "AudioHardwareDestroyProcessTap",
             "AudioHardwareCreateAggregateDevice",
@@ -53,7 +53,7 @@ Package {
             "setName:",
             "setPrivate:",
             "setMuteBehavior:",
-            "UUID",
+            "NSUUID", "initWithUUIDString:", "setUUID:", "UUID",
             "UUIDString",
             "UTF8String",
             // Tests only: read back local descriptions and enter the callback from a foreign thread

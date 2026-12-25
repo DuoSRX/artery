@@ -146,3 +146,43 @@ test "keyboard access reaches devices, chat, mute and scene changes" {
     choose(mut m, 1)
     assert mixer.scene(m.mix).chat == "com.hnc.Discord" && current(m).output == ""
 }
+
+test "a global shortcut preset is opt-in and the overlay can be toggled separately" {
+    let m = demo()
+    assert m.mix.prefs.shortcuts == 0
+    popup(mut m, .Keys, 10.0, 10.0)
+    choose(mut m, 1)
+    assert m.mix.prefs.shortcuts == 1 && m.mix.prefs.shortcut_overlay
+    popup(mut m, .Keys, 10.0, 10.0)
+    choose(mut m, 4)
+    assert m.mix.prefs.shortcuts == 1 && !m.mix.prefs.shortcut_overlay
+    switch_view(mut m, 0)
+    handle(mut m, desk.Event { kind: desk.BALANCE_LEFT })
+    assert m.mix.position == -5 && m.view_id == 0
+    handle(mut m, desk.Event { kind: desk.BALANCE_RESET })
+    assert m.mix.position == 0 && m.view_id == 0
+    handle(mut m, desk.Event { kind: desk.BALANCE_RIGHT })
+    assert m.mix.position == 5 && m.view_id == 0
+}
+
+test "resetting a scene requires a separate confirmation" {
+    let m = demo()
+    popup(mut m, .Options, 10.0, 10.0)
+    choose(mut m, 6)
+    assert m.menu.kind == .Reset && current(m).level == 60
+    key_down(mut m, 53, 0)
+    assert m.menu.kind == .None && current(m).level == 60
+    popup(mut m, .Reset, 0.0, 0.0)
+    click(mut m, m.menu.x + 250.0, m.menu.y + 183.0)
+    assert current(m).level == 100 && m.changed
+}
+
+test "the Lift ceiling remains visible when a favored fader is already at unity" {
+    let m = demo()
+    set_level(mut m, 100)
+    mixer.lift(mut m.mix, true)
+    adjust_dial(mut m, 50)
+    assert gain_label(m, current(m)) == "100% cap"
+    adjust_dial(mut m, 0)
+    assert gain_label(m, current(m)) == "100%"
+}

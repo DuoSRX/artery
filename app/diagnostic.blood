@@ -15,6 +15,8 @@ priv fn exercise_tap(process: u32, uid: str, meters: bool) -> bool
     for dev in catalog.outputs() {
         if dev.uid.starts_with(transport.AGGREGATE_PREFIX) { hidden = false }
     }
+    let rebound = transport.rebind(h, [process])
+    std.sys.Stdio.eprintln("$mode · in-place tap description update $rebound")
     let frames: u64 = 0
     let consecutive: u64 = 0
     let samples = Vec.filled<f32>(8192, 0.0)
@@ -28,12 +30,35 @@ priv fn exercise_tap(process: u32, uid: str, meters: bool) -> bool
         frames += n
         if transport.calls(h) > before { consecutive += 1 }
         if transport.faults(h) > 0 { break }
+        if transport.input_peak(h) > 0.000001 {
+            std.sys.Stdio.eprintln("Unexpected signal in the silent diagnostic. Aborting.")
+            return false
+        }
     }
     let calls = transport.calls(h)
     let faults = transport.faults(h)
     let lost = transport.dropped(h)
     std.sys.Stdio.eprintln("$mode · $rate Hz · $calls callbacks · $frames frames · $faults faults · $lost dropped · private $hidden")
-    calls > 0 && frames > 0 && consecutive >= 5 && hidden && faults == 0 && lost == 0
+    if calls == 0 || frames == 0 || consecutive < 5 || !hidden || faults != 0 || lost != 0 { return false }
+    if meters { return true }
+    // Recreate a route while the initial one is still open. Both taps are
+    // restricted to the same owned silent helper. Keep the successor at zero.
+    let fresh = transport.start([process], uid, 0.0, false)
+    if fresh.handle == 0 {
+        std.sys.Stdio.eprintln("Replacement · ${transport.explain(fresh)}")
+        return false
+    }
+    let successor = fresh.handle
+    defer transport.stop(successor)
+    let previous = transport.calls(h)
+    std.sys.Clock.sleep(std.time.millis(250))
+    let during = transport.calls(successor)
+    if during == 0 || transport.calls(h) <= previous || transport.faults(successor) > 0 { return false }
+    transport.stop(h)
+    std.sys.Clock.sleep(std.time.millis(250))
+    let after = transport.calls(successor)
+    std.sys.Stdio.eprintln("Replacement · $during callbacks during overlap · ${after - during} after handoff")
+    after > during && transport.faults(successor) == 0 && transport.input_peak(successor) < 0.000001
 }
 
 priv fn verify_tap(pid: u32, process: u32) -> bool

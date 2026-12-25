@@ -49,6 +49,9 @@ shots: .build/Artery
 	.build/Artery --render tilt .build/shots/balance.png
 	.build/Artery --render patch .build/shots/patchbay.png
 
+smoke: build
+	$(BIN)/Artery --smoke
+
 check:
 	$(BLOOD) check
 

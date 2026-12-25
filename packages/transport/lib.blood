@@ -39,6 +39,7 @@ pub const AGGREGATE_PREFIX: str = "com.artery.transport."
 pub shareable service Engine {
     fn start(processes: [u32], device_uid: str, gain: f32, meter_only: bool) -> Opened
     fn stop(handle: u64)
+    fn rebind(handle: u64, processes: [u32]) -> bool { false }
     fn set_gain(handle: u64, gain: f32)
     fn peak(handle: u64) -> f32
     fn input_peak(handle: u64) -> f32
@@ -55,6 +56,14 @@ pub layer Sessions: Engine needs { Hal, Memory } {
         open(processes, device_uid, gain, meter_only)
     }
     fn stop(handle: u64) { close(handle) }
+    fn rebind(handle: u64, processes: [u32]) -> bool {
+        if handle == 0 || processes.is_empty() || processes.len() > 1024 { return false }
+        if Memory.load32(handle + CLOSED, ACQUIRE) != 0 { return false }
+        let own = Hal.own_process()
+        for p in processes { if p == 0 || p == own { return false } }
+        let config = config_of(handle)
+        Hal.rebind(config.tap, processes, config.meter_only == 0)
+    }
     fn set_gain(handle: u64, gain: f32) {
         if handle != 0 { Memory.store32(handle + TARGET, std.f32.to_bits(clean_gain(gain)), RELAXED) }
     }
@@ -86,6 +95,10 @@ pub fn start(processes: [u32], device_uid: str, gain: f32, meter_only: bool) -> 
 /// Stop, hand playback back to the apps and release everything. Zero and already stopped handles
 /// are ignored. Call it from an ordinary thread.
 pub fn stop(handle: u64) needs { Engine } { Engine.stop(handle) }
+
+/// Replace the process group without rebuilding the aggregate. Call only on
+/// the owner thread, never concurrently with stop. False requests a rebuild.
+pub fn rebind(handle: u64, processes: [u32]) -> bool needs { Engine } { Engine.rebind(handle, processes) }
 
 /// Glide to `gain`, a linear value held to 0 through 1, over 10 ms. Never blocks the audio thread.
 /// A value that is not finite counts as 0.

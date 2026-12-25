@@ -139,16 +139,7 @@ priv fn make_item(host: u64, target: u64) needs { Native } {
     let button = call(item, c"button")
     set(host, ITEM, item)
     set(host, BUTTON, button)
-    let raster = picture(host, icon_pixels(), ICON, ICON, 0x2002) // premultiplied alpha
-    if raster != 0 {
-        let icon = Native.init_image(call(cls(c"NSImage"), c"alloc"), sel(c"initWithCGImage:size:"), raster, Size { w: 18.0, h: 18.0 })
-        Native.cf_release(raster)
-        flag(icon, c"setTemplate:", true)
-        tell1(icon, c"setAccessibilityDescription:", text(c"Artery"))
-        tell1(button, c"setImage:", icon)
-        Native.release(icon)
-    }
-    tell1(button, c"setToolTip:", text(c"Artery"))
+    recording_indicator(host, false)
     tell1(button, c"setTarget:", target)
     tell1(button, c"setAction:", sel(c"deskStatus:"))
 }

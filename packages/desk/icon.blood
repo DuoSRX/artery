@@ -50,3 +50,29 @@ priv fn icon_pixels() -> Vec<u32> {
     }
     out
 }
+
+/// Keep recording visible after the user dismisses both views.
+pub fn recording_indicator(host: u64, recording: bool) needs { Native } {
+    if host == 0 || Native.on_main() == 0 { return }
+    let pool = Native.pool_push()
+    defer Native.pool_pop(pool)
+    let button = get(host, BUTTON)
+    let pixels = icon_pixels()
+    if recording {
+        for px in mut pixels {
+            let a = px >> 24
+            px = (a << 24) | (a << 16) | ((a * 62 / 255) << 8) | (a * 54 / 255)
+        }
+    }
+    let title = if recording { text(c"Artery - Recording audio") } else { text(c"Artery") }
+    let raster = picture(host, pixels, ICON, ICON, 0x2002)
+    if raster != 0 {
+        let icon = Native.init_image(call(cls(c"NSImage"), c"alloc"), sel(c"initWithCGImage:size:"), raster, Size { w: 18.0, h: 18.0 })
+        Native.cf_release(raster)
+        flag(icon, c"setTemplate:", !recording)
+        tell1(icon, c"setAccessibilityDescription:", title)
+        tell1(button, c"setImage:", icon)
+        Native.release(icon)
+    }
+    tell1(button, c"setToolTip:", title)
+}

@@ -1,0 +1,354 @@
+namespace artery
+
+// No native services in this layer. Handle 10 is quiet, 11 produces samples,
+// and 12 has a broken callback. This tests ownership and route transitions.
+priv layer TestAudio: transport.Engine {
+    fn start(processes: [u32], device_uid: str, gain: f32, meter_only: bool) -> transport.Opened {
+        transport.Opened { handle: if meter_only { 10 } else { 11 }, status: 0, stage: 0 }
+    }
+    fn stop(handle: u64) {}
+    fn rebind(handle: u64, processes: [u32]) -> bool { handle == 14 && processes.len() > 0 }
+    fn set_gain(handle: u64, gain: f32) {}
+    fn peak(handle: u64) -> f32 { if handle == 11 { 0.25 } else { 0.0 } }
+    fn input_peak(handle: u64) -> f32 { if handle == 11 { 0.5 } else { 0.0 } }
+    fn calls(handle: u64) -> u64 { 40 }
+    fn faults(handle: u64) -> u64 { if handle == 12 { 40 } else if handle == 15 { 6 } else { 0 } }
+    fn sample_rate(handle: u64) -> u32 { if handle == 13 { 44100 } else { 48000 } }
+    fn read(handle: u64, mut interleaved: [f32]) -> u64 {
+        let n = std.num.min(interleaved.len(), 256)
+        for i in 0..n { interleaved[i] = 0.0 }
+        n / 2
+    }
+    fn discard(handle: u64) {}
+    fn dropped(handle: u64) -> u64 { 0 }
+}
+
+priv fn playing() -> Model {
+    let m = demo()
+    m.enabled = true
+    m.preview = false
+    m.now = 1000
+    m.sources.truncate(1)
+    m.sources[0].objects = [912, 916]
+    m.sources[0].participated = true
+    m
+}
+
+priv fn scheduled(r: Audio) -> Answer {
+    Answer { ticket: r.links[0].ticket, opened: transport.Opened { handle: 10, status: 0, stage: 0 } }
+}
+
+test "zero-only data never takes over playback even on a successful tap" {
+    provide { TestAudio } {
+        let m = playing()
+        let r = Audio {}
+        reconcile(mut r, mut m)
+        let .Some(job) = next_job(mut r, m) else { assert false; return }
+        assert job.meter && r.busy
+        let reply = scheduled(r)
+        accepted(mut r, mut m, reply)
+        observe(mut r, mut m)
+        assert r.links[0].meter && m.sources[0].health == .Opening && !r.busy
+        assert next_job(mut r, m).is_none()
+        r.links[0].handle = 11
+        m.now += 500
+        observe(mut r, mut m)
+        let .Some(play) = next_job(mut r, m) else { assert false; return }
+        assert !play.meter && play.output == "pods"
+        accepted(mut r, mut m, Answer { ticket: play.ticket, opened: transport.Opened { handle: 11, status: 0, stage: 0 } })
+        assert m.sources[0].health == .Live
+        shutdown(mut r)
+    }
+}
+
+test "bypass wins when the launch completes after the route was removed" {
+    provide { TestAudio } {
+        let r = Audio {}
+        let m = playing()
+        reconcile(mut r, mut m)
+        let _ = next_job(mut r, m)
+        let late = scheduled(r)
+        toggle_enabled(mut m)
+        reconcile(mut r, mut m)
+        assert r.links.len() == 0 && r.busy
+        accepted(mut r, mut m, late)
+        assert !r.busy && r.links.len() == 0 && m.sources[0].health == .Idle
+    }
+}
+
+test "a stale tap cannot attach to a new helper generation" {
+    provide { TestAudio } {
+        let r = Audio {}
+        let m = playing()
+        reconcile(mut r, mut m)
+        let _ = next_job(mut r, m)
+        let old = scheduled(r)
+        m.sources[0].objects = [1021]
+        reconcile(mut r, mut m)
+        accepted(mut r, mut m, old)
+        assert r.links[0].handle == 0 && r.links[0].ticket != old.ticket
+        let .Some(new_job) = next_job(mut r, m) else { assert false; return }
+        assert new_job.objects.len() == 1 && new_job.objects[0] == 1021
+        assert new_job.meter
+    }
+}
+
+test "volume changes never rebuild a live route, device format changes do" {
+    provide { TestAudio } {
+        let r = Audio {}
+        let m = playing()
+        reconcile(mut r, mut m)
+        let old = r.links[0].ticket
+        r.links[0].handle = 11
+        r.links[0].meter = false
+        for i in 0..101 {
+            set_level(mut m, i.to_u32())
+            apply_gains(mut r, m)
+            reconcile(mut r, mut m)
+            assert r.links.len() == 1 && r.links[0].ticket == old && r.links[0].handle == 11
+        }
+        assert r.links[0].last_gain == 0.76
+        m.outputs[0].rate = 44100
+        reconcile(mut r, mut m)
+        assert r.links[0].ticket != old && r.links[0].handle == 0
+    }
+}
+
+test "a device failure hands playback back and refresh permits a retry" {
+    provide { TestAudio } {
+        let r = Audio {}
+        let m = playing()
+        reconcile(mut r, mut m)
+        r.links[0].handle = 12
+        r.links[0].meter = false
+        observe(mut r, mut m)
+        assert m.sources[0].health == .Failed && r.links[0].handle == 0
+        assert next_job(mut r, m).is_none()
+        m.retry = true
+        reconcile(mut r, mut m)
+        assert next_job(mut r, m).is_some()
+    }
+}
+
+test "inactive apps don't open taps, and the preview is fully isolated" {
+    provide { TestAudio } {
+        let r = Audio {}
+        let m = playing()
+        m.sources[0].playing = false
+        m.sources[0].participated = false
+        reconcile(mut r, mut m)
+        assert r.links.len() == 0
+        m.preview = true
+        m.sources[0].playing = true
+        reconcile(mut r, mut m)
+        assert r.links.len() == 0 && next_job(mut r, m).is_none()
+    }
+}
+
+test "missing pins do not route to a different output by name" {
+    provide { TestAudio } {
+        let r = Audio {}
+        let m = playing()
+        mixer.device(mut m.mix, "lost")
+        reconcile(mut r, mut m)
+        assert r.links.len() == 0 && m.sources[0].health == .Missing
+        mixer.device(mut m.mix, "")
+        reconcile(mut r, mut m)
+        assert r.links.len() == 1 && r.links[0].target.output == "pods"
+    }
+}
+
+test "quit finalizes an active recording and writes only explicitly supplied offline silence" {
+    provide { std.sys.Host, TestAudio, archive.Native } {
+        let temp = std.r#test.TempDir.with_prefix("artery-record")?
+        defer std.r#test.TempDir.close(move temp)?
+        let root = temp.path()
+        let m = playing()
+        let r = Audio {}
+        let t = Tape {}
+        reconcile(mut r, mut m)
+        r.links[0].handle = 11
+        r.links[0].meter = false
+        reflect(mut m, r)
+        run_tape(mut t, mut m, r, root)
+        assert !m.recording && t.file == 0
+        ask_record(mut m)
+        menu_press(mut m, m.menu.x + 203.0, m.menu.y + m.menu.height - 40.0)
+        run_tape(mut t, mut m, r, root)
+        assert m.recording && t.file != 0
+        for i in 0..3 {
+            m.now += 5
+            m.mix.quiet = i == 1
+            run_tape(mut t, mut m, r, root)
+        }
+        m.quit = true
+        run_tape(mut t, mut m, r, root)
+        assert !m.recording && t.file == 0
+        let files = std.sys.Fs.list(root)?
+        assert files.len() == 1
+        let name = files[0].name.clone()
+        assert name.ends_with(".wav")
+        let bytes = std.sys.Fs.read(std.path.join(root, name))?
+        assert bytes.len() == 94 + 4 * 128 * 8
+        assert bytes[0..4].eq(b"RIFF") && bytes[8..12].eq(b"WAVE")
+        for x in bytes[94..] { assert x == 0 }
+    }
+}
+
+test "a mixed sample rate recording is refused before creating a file" {
+    provide { std.sys.Host, TestAudio, archive.Native } {
+        let temp = std.r#test.TempDir.with_prefix("artery-no-record")?
+        defer std.r#test.TempDir.close(move temp)?
+        let m = playing()
+        let r = Audio {}
+        let t = Tape {}
+        m.sources.push(Source { id: "com.hnc.Discord", name: "Discord", objects: [620] })
+        reconcile(mut r, mut m)
+        r.links[0].handle = 11
+        r.links[1].handle = 13
+        r.links[0].meter = false
+        r.links[1].meter = false
+        reflect(mut m, r)
+        ask_record(mut m)
+        menu_press(mut m, m.menu.x + 203.0, m.menu.y + m.menu.height - 40.0)
+        run_tape(mut t, mut m, r, temp.path())
+        assert !m.recording && t.file == 0 && m.banner.contains("sample rate")
+        assert std.sys.Fs.list(temp.path())?.len() == 0
+    }
+}
+
+test "muted sources do not escape while paused longer than the idle timeout" {
+    provide { TestAudio } {
+        let r = Audio {}
+        let m = playing()
+        mixer.master(mut m.mix, 100)
+        let ch = current(m)
+        ch.level = 100
+        ch.muted = true
+        commit(mut m, move ch, false)
+        reconcile(mut r, mut m)
+        r.links[0].handle = 11
+        r.links[0].meter = false
+        m.sources[0].playing = false
+        m.now += 45000
+        reconcile(mut r, mut m)
+        apply_gains(mut r, m)
+        assert r.links.len() == 1 && r.links[0].handle == 11 && r.links[0].last_gain == 0.0
+        mute(mut m)
+        reconcile(mut r, mut m)
+        assert r.links.len() == 0
+    }
+}
+
+test "a new route starts silent until its callback runs while the old one stays in charge" {
+    provide { TestAudio } {
+        let r = Audio {}
+        let m = playing()
+        reconcile(mut r, mut m)
+        r.links[0].handle = 11
+        r.links[0].meter = false
+        m.mix.solo = "game"
+        mixer.device(mut m.mix, "builtin")
+        reconcile(mut r, mut m)
+        assert r.links[0].old == 11 && m.mix.solo == "game"
+        let .Some(job) = next_job(mut r, m) else { assert false; return }
+        assert !job.meter && job.gain == 0.0
+        accepted(mut r, mut m, Answer { ticket: job.ticket, opened: transport.Opened { handle: 14, status: 0, stage: 0 } })
+        apply_gains(mut r, m)
+        assert r.links[0].old == 11 && r.links[0].last_gain == 0.0
+        observe(mut r, mut m)
+        apply_gains(mut r, m)
+        assert r.links[0].old == 0 && r.links[0].handle == 14 && r.links[0].last_gain > 0.0
+        assert m.mix.solo == "game"
+    }
+}
+
+test "a failed move keeps the old route and backs off before retrying" {
+    provide { TestAudio } {
+        let r = Audio {}
+        let m = playing()
+        reconcile(mut r, mut m)
+        r.links[0].handle = 11
+        r.links[0].meter = false
+        mixer.device(mut m.mix, "builtin")
+        reconcile(mut r, mut m)
+        let .Some(first) = next_job(mut r, m) else { assert false; return }
+        accepted(mut r, mut m, Answer { ticket: first.ticket, opened: transport.Opened { handle: 0, status: -50, stage: 6 } })
+        assert r.links[0].old == 11 && next_job(mut r, m).is_none()
+        m.now += 2000
+        let .Some(retry) = next_job(mut r, m) else { assert false; return }
+        assert !retry.meter && retry.gain == 0.0 && r.links[0].old == 11
+    }
+}
+
+test "a settable process list preserves the session and recording identity" {
+    provide { TestAudio } {
+        let r = Audio {}
+        let m = playing()
+        reconcile(mut r, mut m)
+        let old = r.links[0].ticket
+        r.links[0].handle = 14
+        r.links[0].meter = false
+        m.sources[0].objects = [912, 916, 919]
+        m.recording = true
+        reconcile(mut r, mut m)
+        assert r.links[0].ticket == old && r.links[0].handle == 14
+        assert r.links[0].target.objects.len() == 3 && next_job(mut r, m).is_none()
+    }
+}
+
+test "sparse lifetime faults do not cancel healthy playback" {
+    provide { TestAudio } {
+        let r = Audio {}
+        let m = playing()
+        reconcile(mut r, mut m)
+        r.links[0].handle = 15
+        r.links[0].meter = false
+        observe(mut r, mut m)
+        assert r.links[0].handle == 15 && r.links[0].error == ""
+    }
+}
+
+test "a meter with only zeros explains the permission issue and can be refreshed" {
+    provide { TestAudio } {
+        let r = Audio {}
+        let m = playing()
+        reconcile(mut r, mut m)
+        let _ = next_job(mut r, m)
+        let reply = scheduled(r)
+        accepted(mut r, mut m, reply)
+        let old = r.links[0].ticket
+        m.now += 4200
+        observe(mut r, mut m)
+        assert m.sources[0].error.contains("permission") && r.links[0].meter
+        m.retry = true
+        reconcile(mut r, mut m)
+        assert r.links[0].ticket != old
+    }
+}
+
+test "recording confirmation freezes the list of active apps" {
+    provide { std.sys.Host, TestAudio, archive.Native } {
+        let temp = std.r#test.TempDir.with_prefix("artery-plan")?
+        defer std.r#test.TempDir.close(move temp)?
+        let m = playing()
+        let r = Audio {}
+        let t = Tape {}
+        m.sources.push(Source { id: "com.hnc.Discord", name: "Discord", objects: [620] })
+        reconcile(mut r, mut m)
+        r.links[0].handle = 11
+        r.links[0].meter = false
+        reflect(mut m, r)
+        ask_record(mut m)
+        assert m.record_plan.len() == 1
+        r.links[1].handle = 14
+        r.links[1].meter = false
+        reflect(mut m, r)
+        menu_press(mut m, m.menu.x + 250.0, m.menu.y + m.menu.height - 45.0)
+        run_tape(mut t, mut m, r, temp.path())
+        assert m.recording && t.feeds.len() == 1 && t.feeds[0].id == "game"
+        m.request_record = true
+        run_tape(mut t, mut m, r, temp.path())
+        assert !m.recording
+    }
+}

@@ -31,7 +31,7 @@ priv fn prepare_tape(mut tape: Tape, r: Audio, mut m: Model, folder: str)
     for link in r.links {
         if link.handle == 0 || link.meter { continue }
         let ch = mixer.channel(m.mix, link.target.id)
-        if !ch.record { continue }
+        if !ch.record || !m.record_plan.contains(ch.id) { continue }
         let src = transport.sample_rate(link.handle)
         if rate != 0 && rate != src {
             notify(mut m, "Use the same sample rate for all recorded apps")
@@ -41,7 +41,10 @@ priv fn prepare_tape(mut tape: Tape, r: Audio, mut m: Model, folder: str)
         feeds.push(Feed { id: link.target.id.clone(), handle: link.handle, dropped: 0,
                           samples: Vec.filled(BLOCK_SAMPLES, 0.0), gain: balance.at_gain(mixer.recording(ch)) })
     }
-    if feeds.len() == 0 { notify(mut m, "No active recording sends"); return }
+    if feeds.len() == 0 || feeds.len() != m.record_plan.len() {
+        notify(mut m, "Sources changed · review recording again")
+        return
+    }
     if (try std.sys.Fs.make_dir_all(folder)) is .Err(_) {
         notify(mut m, "Can’t create the Music/Artery folder")
         return
@@ -88,7 +91,15 @@ priv fn write_tape(mut t: Tape, mut m: Model, r: Audio) -> bool needs { archive.
         let shared = BLOCK_SAMPLES
         for f in mut t.feeds {
             let .Some(i) = link_index(r, f.id) else { return false }
-            if r.links[i].handle != f.handle || transport.dropped(f.handle) != f.dropped { return false }
+            let link = r.links[i]
+            let h = if link.old != 0 { link.old } else if !link.meter { link.handle } else { 0u64 }
+            if h == 0 { return false }
+            if f.handle != h {
+                if transport.sample_rate(h) != t.rate { return false }
+                f.handle = h
+                f.dropped = transport.dropped(h)
+            }
+            if transport.dropped(f.handle) != f.dropped { return false }
             let offset = f.used
             let received = transport.read(f.handle, mut f.samples[offset..])
             f.used += received * 2
@@ -109,6 +120,7 @@ priv fn close_tape(mut t: Tape, mut m: Model, success: bool) needs { archive.Sys
     if t.file == 0 { return }
     let saved = archive.close(t.file)
     t = Tape {}
+    m.record_plan.clear()
     m.recording = false
     m.record_peak = 0.0
     if !saved { notify(mut m, "Disk error · check the WAV in Music/Artery") }

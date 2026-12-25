@@ -32,6 +32,7 @@ pub struct Settings {
     pub scenes: Vec<Scene>
     pub reduce_motion: bool = false
     pub shortcuts: u32 = 0
+    pub shortcut_overlay: bool = true
 }
 
 pub struct Session {

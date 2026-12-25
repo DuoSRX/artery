@@ -14,17 +14,26 @@ priv struct Link {
     target: Target
     ticket: u64
     handle: u64 = 0
+    old: u64 = 0 // plays until the replacement is accepted
     last_count: u64 = 0
+    last_faults: u64 = 0
+    opened_at: u64 = 0
+    waiting: bool = false
+    tries: u32 = 0
+    retry_at: u64 = 0
     progress: u64 = 0
     last_gain: f32 = -1.0
     error: str = ""
     meter: bool = true
     pending: bool = false
-    verified: bool = false
 }
+
+priv struct Held { id: str, handle: u64 }
+priv struct Proof { id: str, pid: i32 }
 
 priv struct Audio {
     links: Vec<Link> = []
+    proven: Vec<Proof> = []
     serial: u64 = 0
     busy: bool = false
     next_health: u64 = 0
@@ -72,7 +81,9 @@ priv fn should_manage(m: Model, a: Source) -> bool {
     if a.playing { return true }
     // Quiet speech never changes membership. While the app still has a HAL
     // client keep its current session ready briefly across a pause.
-    a.participated && (a.id == mixer.scene(m.mix).chat || m.recording || m.now < a.played_at + 10000)
+    let ch = mixer.channel(m.mix, a.id)
+    let changed = mixer.monitor(m.mix, ch) != 1.0 || ch.output != "" || mixer.scene(m.mix).output != ""
+    a.participated && (changed || a.id == mixer.scene(m.mix).chat || m.recording || m.now < a.played_at + 10000)
 }
 
 priv fn target_for(m: Model, a: Source) -> Option<Target> {
@@ -85,16 +96,21 @@ priv fn target_for(m: Model, a: Source) -> Option<Target> {
 }
 
 priv fn shutdown(mut r: Audio) needs { transport.Engine } {
-    for link in r.links { transport.stop(link.handle) }
+    for link in r.links { transport.stop(link.handle); transport.stop(link.old) }
     r.links.clear()
 }
 
-priv fn discard_link(mut link: Link, message: str) needs { transport.Engine } {
+priv fn back_off(mut link: Link, now: u64) {
+    link.tries += 1
+    link.retry_at = now + 2000 * link.tries.to_u64()
+}
+
+priv fn discard_link(mut link: Link, message: str, now: u64) needs { transport.Engine } {
     transport.stop(link.handle)
     link.handle = 0
     link.pending = false
-    link.verified = false
     link.error = message.clone()
+    back_off(mut link, now)
 }
 
 priv fn reflect(mut m: Model, r: Audio) {
@@ -103,10 +119,11 @@ priv fn reflect(mut m: Model, r: Audio) {
         let message = ""
         if link_index(r, m.sources[i].id) is .Some(j) {
             let item = r.links[j]
-            state = if item.error != "" { Health.Failed }
+            state = if item.old != 0 { Health.Opening }
+                else if item.error != "" { Health.Failed }
                 else if item.handle != 0 && !item.meter { Health.Live }
                 else { Health.Opening }
-            message = item.error.clone()
+            message = if item.waiting { "No signal · check system audio permission" } else { item.error.clone() }
         } else if should_manage(m, m.sources[i]) {
             state = .Missing
             message = "Output missing · macOS playback restored"
@@ -131,19 +148,46 @@ priv fn reconcile(mut r: Audio, mut m: Model) needs { transport.Engine } {
     for a in m.sources {
         if target_for(m, a) is .Some(t) { desired.push(t) }
     }
+    if !m.enabled { r.proven.clear() }
+    else {
+        r.proven.retain { proof =>
+            index_of(m.sources, proof.id) is .Some(i) && m.sources[i].pid == proof.pid
+        }
+    }
+    let held: Vec<Held> = []
     let i: u64 = 0
     while i < r.links.len() {
+        // A changed helper list can usually be applied to the existing tap.
+        // Preserving its ring also preserves the recording clock.
+        if r.links[i].handle != 0 && r.links[i].old == 0 {
+            for t in desired {
+                let prev = r.links[i].target
+                if t.id == prev.id && t.device == prev.device && t.output == prev.output && t.rate == prev.rate
+                    && !std.slice.eq(t.objects, prev.objects) && transport.rebind(r.links[i].handle, t.objects) {
+                    r.links[i].target.objects = t.objects.clone()
+                    break
+                }
+            }
+        }
         let keep = for target in desired {
-            if same_target(target, r.links[i].target) && (!m.retry || r.links[i].error == "") { break true }
+            if same_target(target, r.links[i].target) && (!m.retry || (r.links[i].error == "" && !r.links[i].waiting)) { break true }
         } else { false }
         if keep { i += 1; continue }
-        transport.stop(r.links[i].handle)
+        // Hand over: the working session keeps the original muted until its
+        // replacement runs, so the app never plays at full volume in between.
+        let id = r.links[i].target.id.clone()
+        let again = for target in desired { if target.id == id { break true } } else { false }
+        let working = if r.links[i].old != 0 { r.links[i].old } else if !r.links[i].meter { r.links[i].handle } else { 0u64 }
+        if r.links[i].handle != working { transport.stop(r.links[i].handle) }
+        if again && working != 0 { held.push(Held { id, handle: working }) } else { transport.stop(working) }
         if (try r.links.swap_remove(i)) is .Err(_) { break }
     }
     for t in move desired {
         if link_index(r, t.id).is_some() { continue }
         r.serial += 1
-        r.links.push(Link { target: t, ticket: r.serial })
+        let old: u64 = 0
+        for h in held { if h.id == t.id { old = h.handle } }
+        r.links.push(Link { target: t, ticket: r.serial, old })
     }
     m.retry = false
     m.rebuild = false
@@ -153,11 +197,16 @@ priv fn reconcile(mut r: Audio, mut m: Model) needs { transport.Engine } {
 priv fn next_job(mut r: Audio, m: Model) -> Option<Job> {
     if r.busy || !m.enabled || m.preview { return .None }
     for item in mut r.links {
-        if item.handle != 0 || item.error != "" || item.pending { continue }
+        if item.handle != 0 || item.pending { continue }
+        if item.error != "" && (item.tries > 3 || m.now < item.retry_at) { continue }
+        item.error = ""
         let ch = mixer.channel(m.mix, item.target.id)
-        item.last_gain = mixer.monitor(m.mix, ch)
+        item.last_gain = if item.old != 0 { 0.0 } else { mixer.monitor(m.mix, ch) }
         item.pending = true
-        item.meter = !item.verified
+        let proven = for proof in r.proven {
+            if proof.id == item.target.id { break true }
+        } else { false }
+        item.meter = item.old == 0 && !proven
         r.busy = true
         return .Some(Job {
             ticket: item.ticket, objects: item.target.objects.clone(), output: item.target.output.clone(),
@@ -175,9 +224,13 @@ priv fn accepted(mut r: Audio, mut m: Model, answer: Answer) needs { transport.E
         item.pending = false
         item.handle = result.handle
         item.progress = m.now
+        item.opened_at = m.now
+        item.waiting = false
         item.last_count = 0
+        item.last_faults = 0
         if result.handle == 0 {
             item.error = transport.explain(result)
+            back_off(mut item, m.now)
             notify(mut m, item.error)
         }
         reflect(mut m, r)
@@ -190,6 +243,10 @@ priv fn accepted(mut r: Audio, mut m: Model, answer: Answer) needs { transport.E
 
 priv fn apply_gains(mut r: Audio, m: Model) needs { transport.Engine } {
     for link in mut r.links {
+        if link.old != 0 {
+            transport.set_gain(link.old, mixer.monitor(m.mix, mixer.channel(m.mix, link.target.id)))
+            continue
+        }
         if link.handle == 0 || link.meter { continue }
         let level = mixer.monitor(m.mix, mixer.channel(m.mix, link.target.id))
         if link.last_gain != level {
@@ -206,28 +263,54 @@ priv fn observe(mut r: Audio, mut m: Model) needs { transport.Engine } {
     if meters { r.next_meter = m.now + (if m.mix.prefs.reduce_motion { 150 } else { 34 }) }
     if !meters && !check { return }
     let changed = false
+    let heard: Vec<Proof> = []
     for link in mut r.links {
         let h = link.handle
         if h == 0 { continue }
-        if check || link.meter {
+        if check || link.old != 0 {
             let calls = transport.calls(h)
-            if calls != link.last_count { link.progress = m.now; link.last_count = calls }
-            if transport.faults(h) > 5 || m.now > link.progress + 2500 {
-                discard_link(mut link, "Audio stalled · refresh devices to retry")
+            let faults = transport.faults(h)
+            let ran = calls - std.num.min(link.last_count, calls)
+            let bad = faults - std.num.min(link.last_faults, faults)
+            link.last_count = calls
+            link.last_faults = faults
+            if ran != 0 { link.progress = m.now }
+            // A handle alone does not prove the new IOProc ran. A late or
+            // failed replacement keeps the last working link alive.
+            if link.old != 0 && calls > faults {
+                // Audio in the new ring up to this instant overlaps the old
+                // feed. Drop that prefix before transferring recording ownership.
+                transport.discard(h)
+                transport.stop(link.old)
+                link.old = 0
+                changed = true
+            }
+            if ran > bad && m.now >= link.opened_at + 5000 { link.tries = 0 }
+            // Every callback in the window failed, not a few over a lifetime.
+            if (ran != 0 && bad >= ran && faults > 5) || m.now > link.progress + 2500 {
+                discard_link(mut link, "Audio stalled · refresh devices to retry", m.now)
                 changed = true
                 continue
             }
         }
         // The OS can report successful setup and only provide zeros when
         // capture is denied. Never suppress the original until a real signal
-        // has made it through a non-muting tap on this exact process group.
+        // has made it through a non-muting tap for this running app.
         if link.meter && transport.input_peak(h) > 0.0000001 {
             transport.stop(h)
             link.handle = 0
-            link.verified = true
             link.last_count = 0
+            link.last_faults = 0
+            if index_of(m.sources, link.target.id) is .Some(i) {
+                heard.push(Proof { id: link.target.id.clone(), pid: m.sources[i].pid })
+            }
+            link.waiting = false
             changed = true
             continue
+        }
+        if link.meter && !link.waiting && m.now >= link.opened_at + 4000 {
+            link.waiting = true
+            changed = true
         }
         if !m.recording { transport.discard(h) }
         if meters && index_of(m.sources, link.target.id) is .Some(i) {
@@ -238,5 +321,6 @@ priv fn observe(mut r: Audio, mut m: Model) needs { transport.Engine } {
             }
         }
     }
+    for proof in move heard { r.proven.push(proof) }
     if changed { reflect(mut m, r) }
 }

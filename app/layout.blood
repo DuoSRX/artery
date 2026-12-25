@@ -67,8 +67,8 @@ priv fn option_count(m: Model, kind: Menu) -> u64 {
         .Chat => m.sources.len() + (if index_of(m.sources, "com.hnc.Discord").is_some() { 0 } else { 1 }),
         .Details => 5,
         .Options => 8,
-        .Keys => 4,
-        .Reset | .Access | .Record | .Send | .None => 0,
+        .Keys => 5,
+        .Trouble | .Reset | .Access | .Record | .Send | .None => 0,
     }
 }
 
@@ -80,7 +80,7 @@ priv fn popup(mut m: Model, kind: Menu, left: f32, top: f32) {
     let x = std.f32.clamp(left, 10.0, width(m).to_f32() - w - 10.0)
     let y = std.f32.clamp(top, 10.0, height(m).to_f32() - h - 10.0)
     m.menu = Popup { kind, x, y, width: w, height: h }
-    if kind == .Reset || kind == .Access || kind == .Record || kind == .Send {
+    if kind == .Trouble || kind == .Reset || kind == .Access || kind == .Record || kind == .Send {
         m.menu.width = 346.0
         m.menu.height = 224.0
         m.menu.x = (width(m).to_f32() - 346.0) * 0.5
@@ -98,7 +98,7 @@ priv fn menu_index(m: Model, x: f32, y: f32) -> Option<u64> {
 
 priv fn source_error(m: Model, i: u64) -> bool {
     if i >= m.sources.len() { return false }
-    m.sources[i].health == .Failed || m.sources[i].health == .Missing
+    m.sources[i].error != "" || m.sources[i].health == .Failed || m.sources[i].health == .Missing
 }
 
 priv fn shown_gain(m: Model, ch: mixer.Channel) -> u32 {
@@ -110,7 +110,14 @@ priv fn gain_label(m: Model, ch: mixer.Channel) -> str {
     if value != ch.level && ch.listen && !ch.muted && (m.mix.solo == "" || m.mix.solo == ch.id) {
         return "${ch.level} → ${value}%"
     }
+    if ch.level == 100 && at_lift_ceiling(m, ch) { return "100% cap" }
     "${ch.level}%"
+}
+
+priv fn at_lift_ceiling(m: Model, ch: mixer.Channel) -> bool {
+    if !mixer.scene(m.mix).lift || ch.muted || !ch.listen { return false }
+    let group = mixer.group(m.mix, ch)
+    (m.mix.position < 0 && group == .Chat) || (m.mix.position > 0 && group == .Other)
 }
 
 priv fn routed(m: Model, index: u64, ch: mixer.Channel) -> bool {

@@ -38,7 +38,7 @@ priv struct Output {
 }
 
 @derive(Copy, Eq)
-priv enum Menu { None, Scenes, Output, Channel, Chat, Options, Access, Record, Send, Details, Reset, Keys }
+priv enum Menu { None, Scenes, Output, Channel, Chat, Options, Access, Record, Send, Details, Reset, Keys, Trouble }
 
 @derive(Copy, Eq)
 priv enum Drag { None, Master, Fader, Dial, Cable, Inspector, Send }
@@ -81,6 +81,7 @@ priv struct Model {
     rec_start: u64 = 0
     record_peak: f32 = 0.0
     request_record: bool = false
+    record_plan: Vec<str> = []
     reveal_recordings: bool = false
     dirty: bool = true
     changed: bool = false
@@ -156,6 +157,13 @@ priv fn chat_index(m: Model) -> Option<u64> {
     index_of(m.sources, mixer.scene(m.mix).chat)
 }
 
+priv fn trouble(m: Model) -> Option<u64> {
+    for i in 0..m.sources.len() {
+        if m.sources[i].error != "" { return .Some(i) }
+    }
+    .None
+}
+
 priv fn ready(m: Model, i: u64) -> bool {
     if i >= m.sources.len() || !m.sources[i].online { return false }
     if m.enabled && !m.preview && m.sources[i].health != .Live { return false }
@@ -171,7 +179,7 @@ priv fn can_balance(m: Model) -> bool {
 priv fn neutral_if_missing(mut m: Model) {
     if m.mix.solo != "" {
         let ix = index_of(m.sources, m.mix.solo)
-        if ix is .None || (ix is .Some(i) && !ready(m, i)) { m.mix.solo = "" }
+        if ix is .None || (ix is .Some(i) && m.sources[i].health != .Opening && !ready(m, i)) { m.mix.solo = "" }
     }
     if m.mix.position != 0 && !can_balance(m) {
         m.mix.position = 0

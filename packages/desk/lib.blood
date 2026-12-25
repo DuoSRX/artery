@@ -166,6 +166,7 @@ pub fn close(host: u64) needs { Native } {
     defer Native.pool_pop(pool)
     hide(host)
     remove_keys(host)
+    close_overlay(host)
     let app = get(host, APP)
     Native.off_apple_event(
         call(cls(c"NSAppleEventManager"), c"sharedAppleEventManager"),
@@ -190,7 +191,7 @@ pub fn reveal_recordings() -> bool needs { Native } {
     let pool = Native.pool_push()
     defer Native.pool_pop(pool)
     let path = call(text(c"~/Music/Artery"), c"stringByExpandingTildeInPath")
-    let url = call1(cls(c"NSURL"), c"fileURLWithPath:" , path)
+    let url = call1(cls(c"NSURL"), c"fileURLWithPath:", path)
     let ws = call(cls(c"NSWorkspace"), c"sharedWorkspace")
     (call1(ws, c"openURL:", url) & 1) == 1
 }

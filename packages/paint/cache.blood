@@ -6,7 +6,6 @@ namespace paint
 // Dropped objects are autoreleased, so whatever `find` returned or `keep` took stays valid
 // until the calling draw function drains its pool.
 @repr(C)
-@derive(Copy)
 priv struct Slot {
     hash: u64 = 0
     kind: u64 = 0
@@ -84,7 +83,7 @@ priv fn keep(c: u64, k: Canvas, text: [u8], slot: Slot) needs { Native } {
 }
 
 priv fn write_slot(at: u64, slot: Slot) needs { Native } {
-    let value: [Slot; 1] = [slot]
+    let value: [Slot; 1] = [slot.clone()]
     let _ = Native.save_slot(at, value, std.mem.size_of<Slot>())
 }
 

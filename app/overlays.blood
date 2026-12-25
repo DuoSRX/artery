@@ -28,14 +28,27 @@ priv fn draw_list(c: u64, m: Model) needs { paint.Native } {
     if end < count { glyph(c, p.x + p.width - 15.0, p.y + p.height - 14.0, 10.0, "chevron.down", SUB) }
 }
 
-priv fn armed_names(m: Model) -> str {
-    let names = ""
-    for a in m.sources {
-        if !mixer.channel(m.mix, a.id).record || a.health != .Live { continue }
-        if names != "" { names.push(", ") }
-        names.push(a.name)
+priv fn planned_recording(c: u64, m: Model) needs { paint.Native } {
+    let x = m.menu.x
+    let y = m.menu.y
+    let first = m.menu.first
+    let n = m.record_plan.len()
+    let end = std.num.min(n, first + 6)
+    let count = if n > 6 { "${first + 1}–$end of $n" } else { "$n" }
+    label(c, x + 21.0, y + 67.0, 231.0, "Stereo WAV · selected apps", 12.0, 0, SUB)
+    right(c, x + 324.0, y + 67.0, 80.0, count, 11.0, 3, SUB)
+    for i in first..end {
+        let cy = y + 96.0 + (i - first).to_f32() * 27.0
+        if index_of(m.sources, m.record_plan[i]) is .Some(j) {
+            let a = m.sources[j]
+            let ch = mixer.channel(m.mix, a.id)
+            source_icon(c, a, x + 21.0, cy - 9.0, 18.0)
+            label(c, x + 48.0, cy, 201.0, a.name, 13.0, 1, INK)
+            let status = if a.health != .Live { "Offline" } else if ch.muted { "Muted" } else { "${ch.send}%" }
+            right(c, x + 324.0, cy, 74.0, status, 11.5, 3, SUB)
+        }
     }
-    names
+    label(c, x + 21.0, y + m.menu.height - 85.0, 309.0, "Saved in Music/Artery. No microphone.", 12.0, 0, SUB)
 }
 
 priv fn draw_sheet(c: u64, m: Model) needs { paint.Native } {
@@ -43,18 +56,21 @@ priv fn draw_sheet(c: u64, m: Model) needs { paint.Native } {
     let x = p.x
     let y = p.y
     let title = match p.kind {
+        .Trouble => "Check audio",
         .Send => "Recording level",
         .Record => "Start recording?",
         .Reset => "Reset ${mixer.scene(m.mix).name}?",
         _ => "Enable the mixer?",
     }
     let action = match p.kind {
+        .Trouble => "Refresh",
         .Send => "Done",
         .Record => "Start recording",
         .Reset => "Reset scene",
         _ => "Enable",
     }
     let symbol = match p.kind {
+        .Trouble => "exclamationmark.triangle",
         .Record => "record.circle",
         .Reset => "arrow.uturn.backward",
         .Send => "slider.horizontal.3",
@@ -65,39 +81,52 @@ priv fn draw_sheet(c: u64, m: Model) needs { paint.Native } {
     glyph(c, x + 32.0, y + 32.0, 23.0, symbol, HOT)
     label(c, x + 55.0, y + 32.0, 260.0, title, 17.0, 1, INK)
     let left = x + 21.0
+    let buttons = y + p.height - 58.0
     if p.kind == .Send {
         let ch = current(m)
         if m.selected < m.sources.len() { label(c, left, y + 67.0, 211.0, m.sources[m.selected].name, 13.0, 1, INK) }
         right(c, x + 321.0, y + 67.0, 70.0, "${ch.send}%", 13.0, 3, INK)
         label(c, left, y + 91.0, 306.0, "Independent of chat balance, solo and master.", 12.0, 0, SUB)
         tube(c, x + 26.0, x + 320.0, y + 123.0, ch.send, true, true)
+    } else if p.kind == .Trouble {
+        if m.selected < m.sources.len() {
+            let a = m.sources[m.selected]
+            let hint = a.error.contains("permission")
+            label(c, left, y + 64.0, 304.0, a.name, 13.0, 1, INK)
+            label(c, left, y + 86.0, 304.0, a.error, 12.0, 0, 0xffffbb91)
+            let tip = if hint { "Play audio. If the meter stays silent, check" } else { "Check the output connection, then refresh." }
+            let next = if hint { "Artery in Privacy & Security and refresh." } else { "Bypass releases all routes back to macOS." }
+            label(c, left, y + 116.0, 304.0, tip, 12.0, 0, INK)
+            label(c, left, y + 136.0, 304.0, next, 12.0, 0, INK)
+        }
+    } else if p.kind == .Record {
+        planned_recording(c, m)
     } else {
         let line1 = match p.kind {
-            .Record => "The following apps will go to a stereo WAV.",
             .Reset => "Clear this scene’s faders, mutes, output pins",
             _ => "Allow system audio recording so Artery can",
         }
         let line2 = match p.kind {
-            .Record => armed_names(m),
             .Reset => "and recording sends. This cannot be undone.",
             _ => "mix the apps on this Mac as they play.",
         }
         let line3 = match p.kind {
-            .Record => "Saved locally in Music/Artery. No microphone.",
             .Reset => "Your other scenes will stay as they are.",
             _ => "No files are saved until you start a recording.",
         }
         label(c, left, y + 72.0, 305.0, line1, 13.0, 0, INK)
         label(c, left, y + 94.0, 305.0, line2, 13.0, if p.kind == .Record { 1 } else { 0 }, INK)
         label(c, left, y + 131.0, 305.0, line3, 12.0, 0, SUB)
-        chip(c, x + 20.0, y + 166.0, 146.0, 38.0, inside(m.x, m.y, x + 20.0, y + 166.0, 146.0, 38.0), false)
-        center(c, x + 93.0, y + 185.0, 125.0, "Cancel", 13.0, 1, INK)
     }
-    let hot = inside(m.x, m.y, x + 183.0, y + 166.0, 143.0, 38.0)
-    paint.gradient(c, x + 183.0, y + 166.0, 143.0, 38.0, 9.0,
+    if p.kind != .Send {
+        chip(c, x + 20.0, buttons, 146.0, 38.0, inside(m.x, m.y, x + 20.0, buttons, 146.0, 38.0), false)
+        center(c, x + 93.0, buttons + 19.0, 125.0, "Cancel", 13.0, 1, INK)
+    }
+    let hot = inside(m.x, m.y, x + 183.0, buttons, 143.0, 38.0)
+    paint.gradient(c, x + 183.0, buttons, 143.0, 38.0, 9.0,
                    if hot { 0xffeb4239 } else { 0xffca322d }, 0xff9d1519)
-    paint.stroke(c, x + 183.0, y + 166.0, 143.0, 38.0, 9.0, 0.85, 0x77ffb1ac)
-    center(c, x + 254.5, y + 185.0, 134.0, action, 13.0, 1, INK)
+    paint.stroke(c, x + 183.0, buttons, 143.0, 38.0, 9.0, 0.85, 0x77ffb1ac)
+    center(c, x + 254.5, buttons + 19.0, 134.0, action, 13.0, 1, INK)
 }
 
 priv fn overlay(mut s: Surface, m: Model) needs { paint.Native } {
