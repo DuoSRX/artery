@@ -33,6 +33,7 @@ priv fn select_output(mut m: Model, i: u64) {
 priv fn output_key(mut m: Model, key: u32) {
     if key == 36 { dismiss(mut m); return }
     if m.outputs.is_empty() || m.drag != .None { return }
+    if key != 125 && key != 126 && key != 46 && key != 123 && key != 124 && key != 24 && key != 27 { return }
     let i = m.menu.cursor
     if key == 125 && i + 1 < m.outputs.len() { i += 1 }
     if key == 126 && i > 0 { i -= 1 }

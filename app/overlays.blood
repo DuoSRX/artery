@@ -78,7 +78,7 @@ priv fn draw_sheet(c: u64, m: Model) needs { paint.Native } {
     let action = match p.kind {
         .Trouble => "Refresh",
         .Send => "Done",
-        .Record => if m.preview { "Apply sends" } else { "Start recording" },
+        .Record => if m.preview { "Apply sends  ⌘↩" } else { "Start recording  ⌘↩" },
         .Reset => "Reset scene",
         _ => "Enable",
     }
@@ -125,8 +125,8 @@ priv fn draw_sheet(c: u64, m: Model) needs { paint.Native } {
         label(c, left, y + 67.0, 305.0, "Allow system audio recording so Artery can", 13.0, 0, INK)
         label(c, left, y + 87.0, 305.0, "mix the apps on this Mac.", 13.0, 0, INK)
         paint.circle(c, left + 4.0, y + 119.0, 4.0, 0xff9a87ff)
-        label(c, left + 15.0, y + 119.0, 294.0, "macOS shows a purple dot while mixing.", 12.0, 0, INK)
-        label(c, left + 15.0, y + 138.0, 294.0, "Audio is saved only when you press Record.", 12.0, 0, SUB)
+        label(c, left + 15.0, y + 119.0, 294.0, "macOS may show a purple dot while mixing.", 12.0, 0, INK)
+        label(c, left + 15.0, y + 138.0, 294.0, "Only Start recording saves audio to disk.", 12.0, 0, SUB)
     } else {
         label(c, left, y + 72.0, 305.0, "Clear this scene’s faders, mutes, output pins", 13.0, 0, INK)
         label(c, left, y + 94.0, 305.0, "and recording sends. This cannot be undone.", 13.0, 0, INK)
@@ -154,7 +154,8 @@ priv fn overlay(mut s: Surface, m: Model) needs { paint.Native } {
     if m.menu.kind == .None && !has_banner(m) && help.is_none() { return }
     paint.replace_pixels(c, s.frame)
     if m.menu.kind != .None {
-        if settings_page(m.menu.kind) { draw_settings(c, m) }
+        if m.menu.kind == .Guide { draw_guide(c, m) }
+        else if settings_page(m.menu.kind) { draw_settings(c, m) }
         else if m.menu.kind == .Outputs { draw_outputs(c, m) }
         else if option_count(m, m.menu.kind) == 0 { draw_sheet(c, m) }
         else { draw_list(c, m) }

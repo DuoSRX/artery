@@ -680,3 +680,69 @@ test "the app inspector and its send are reachable by keyboard without changing 
     }
     assert m.menu.kind == .None && !current(m).muted && current(m).level == 60 && m.mix.solo == ""
 }
+
+test "keyboard help opens in either view and returns to the right settings page" {
+    for view in [PANEL, PATCH] {
+        let m = demo()
+        switch_view(mut m, view)
+        key_down(mut m, 44, 0x20000)
+        assert m.menu.kind == .Guide && m.menu.return_to == .None
+        assert m.menu.x >= 0.0 && m.menu.y >= 0.0 && m.menu.y + PREF_H <= height(m).to_f32()
+        click(mut m, m.menu.x + 180.0, m.menu.y + 490.0)
+        assert m.menu.kind == .Keys && m.menu.listening.is_none()
+        for page in [Menu.Options, .Playback, .Keys] {
+            popup(mut m, page, 0.0, 0.0)
+            click(mut m, m.menu.x + 250.0, m.menu.y + 31.0)
+            assert m.menu.kind == .Guide && m.menu.return_to == page
+            key_down(mut m, 46, 0)
+            assert !current(m).muted
+            key_down(mut m, 53, 0)
+            assert m.menu.kind == page && m.view_id == view
+        }
+        dismiss(mut m)
+        key_down(mut m, 8, 0)
+        assert m.menu.kind == .Chat
+        key_down(mut m, 44, 0x20000)
+        assert m.menu.kind == .Chat
+    }
+}
+
+test "keyboard recording requires explicit confirmation of a live selection" {
+    let m = playing()
+    m.sources[0].health = .Live
+    key_down(mut m, 15, 0x100000)
+    assert m.menu.kind == .Record && !m.request_record && plan_ready(m)
+    key_down(mut m, 15, 0x100000)
+    assert m.menu.kind == .Record && !m.request_record
+    key_down(mut m, 36, 0)
+    key_down(mut m, 36, 0x100000)
+    assert m.menu.kind == .Record && !m.request_record && m.record_plan.is_empty()
+    key_down(mut m, 49, 0)
+    m.sources[0].health = .Opening
+    key_down(mut m, 36, 0x100000)
+    assert m.menu.kind == .Record && !m.request_record
+    m.sources[0].health = .Live
+    m.sources[0].online = false
+    key_down(mut m, 36, 0x100000)
+    assert m.menu.kind == .Record && !m.request_record
+    m.sources[0].online = true
+    key_down(mut m, 36, 0x100000)
+    assert m.menu.kind == .None && m.request_record && m.record_plan.len() == 1
+    m.request_record = false
+    m.recording = true
+    key_down(mut m, 15, 0x100000)
+    assert m.request_record && m.menu.kind == .None
+}
+
+test "preview, bypass and consent dialogs cannot start recording with Return" {
+    let m = demo()
+    key_down(mut m, 15, 0x100000)
+    key_down(mut m, 36, 0x100000)
+    assert !m.request_record && !m.recording && m.menu.kind == .None
+    m.preview = false
+    key_down(mut m, 15, 0x100000)
+    assert !m.request_record && m.menu.kind == .None
+    request_enable(mut m)
+    key_down(mut m, 36, 0x100000)
+    assert m.menu.kind == .Access && !m.enabled && !m.request_record
+}

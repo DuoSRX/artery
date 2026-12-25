@@ -1,0 +1,67 @@
+namespace artery
+
+priv fn key_guide(mut m: Model) {
+    let origin = m.menu.kind
+    if origin != .None && !settings_page(origin) { return }
+    popup(mut m, .Guide, 0.0, 0.0)
+    m.menu.return_to = origin
+}
+
+priv fn close_guide(mut m: Model) {
+    let origin = m.menu.return_to
+    if settings_page(origin) { popup(mut m, origin, 0.0, 0.0) }
+    else { dismiss(mut m) }
+}
+
+priv fn guide_press(mut m: Model, x: f32, y: f32) {
+    let p = m.menu
+    if !inside(x, y, p.x, p.y, p.width, p.height) || inside(x, y, p.x + 266.0, p.y + 8.0, 85.0, 46.0) {
+        close_guide(mut m)
+    } else if inside(x, y, p.x + 15.0, p.y + 470.0, 330.0, 48.0) {
+        popup(mut m, .Keys, 0.0, 0.0)
+    }
+}
+
+priv fn guide_row(c: u64, x: f32, y: f32, action: str, binding: str) needs { paint.Native } {
+    label(c, x + 23.0, y, 222.0, action, 13.0, 0, INK)
+    let w = std.f32.max(31.0, paint.measure(c, binding, 12.0, 1, 88.0) + 19.0)
+    paint.rect(c, x + 337.0 - w, y - 10.5, w, 21.0, 5.0, 0xff1e1618)
+    paint.stroke(c, x + 337.0 - w, y - 10.5, w, 21.0, 5.0, 0.75, 0x44ffe1d4)
+    center(c, x + 337.0 - w * 0.5, y, w - 7.0, binding, 12.0, 1, INK)
+}
+
+priv fn guide_section(c: u64, x: f32, y: f32, name: str) needs { paint.Native } {
+    label(c, x + 23.0, y, 180.0, name, 11.0, 3, 0xffff9588)
+    let w = paint.measure(c, name, 11.0, 3, 180.0)
+    paint.line(c, x + 36.0 + w, y, x + 337.0, y, 0.7, DIM)
+}
+
+priv fn draw_guide(c: u64, m: Model) needs { paint.Native } {
+    let p = m.menu
+    let x = p.x
+    let y = p.y
+    paint.rect(c, 0.0, 0.0, width(m).to_f32(), height(m).to_f32(), 0.0, 0x94030001)
+    popover_base(c, p)
+    glyph(c, x + 31.0, y + 31.0, 22.0, "keyboard", HOT)
+    label(c, x + 55.0, y + 31.0, 201.0, "Keyboard controls", 17.0, 1, INK)
+    chip(c, x + 276.0, y + 16.0, 64.0, 30.0, inside(m.x, m.y, x + 276.0, y + 16.0, 64.0, 30.0), false)
+    center(c, x + 308.0, y + 31.0, 58.0, if p.return_to == .None { "Done" } else { "Back" }, 12.0, 1, INK)
+    guide_section(c, x, y + 67.0, "MIXER & PATCHBAY")
+    guide_row(c, x, y + 91.0, "Switch views", "Tab")
+    guide_row(c, x, y + 117.0, "Favor chat / other apps", "←   →")
+    guide_row(c, x, y + 143.0, "Center the dial", "0")
+    guide_row(c, x, y + 169.0, "Choose chat app", "C")
+    guide_row(c, x, y + 195.0, "Output volumes", "O")
+    guide_section(c, x, y + 224.0, "SELECTED APP")
+    guide_row(c, x, y + 248.0, "Select previous / next", "↑   ↓")
+    guide_row(c, x, y + 274.0, "Lower / raise volume", "−   +")
+    guide_row(c, x, y + 300.0, "Mute / solo", "M   S")
+    guide_row(c, x, y + 326.0, "Choose output", "Return")
+    guide_row(c, x, y + 352.0, "App options", "I")
+    guide_section(c, x, y + 381.0, "ARTERY")
+    guide_row(c, x, y + 405.0, "Review / stop recording", "⌘R")
+    guide_row(c, x, y + 431.0, "Bypass mixer", "⌘B")
+    guide_row(c, x, y + 457.0, "Open settings", "⌘,")
+    chip(c, x + 19.0, y + 478.0, 322.0, 33.0, inside(m.x, m.y, x + 19.0, y + 478.0, 322.0, 33.0), false)
+    center(c, x + 180.0, y + 494.5, 296.0, "Customize global shortcuts…", 12.5, 1, INK)
+}

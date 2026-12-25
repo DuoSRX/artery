@@ -141,6 +141,7 @@ priv fn settings_press(mut m: Model, x: f32, y: f32) {
         m.menu = Popup {}
         return
     }
+    if inside(dx, dy, 229.0, 10.0, 40.0, 42.0) { key_guide(mut m); return }
     if inside(dx, dy, 18.0, 59.0, 324.0, 36.0) {
         popup(mut m, settings_tab(((dx - 18.0) / 108.0).to_u64()), 0.0, 0.0)
         return
@@ -192,6 +193,8 @@ priv fn draw_settings(c: u64, m: Model) needs { paint.Native } {
     popover_base(c, p)
     glyph(c, x + 30.0, y + 31.0, 21.0, "gearshape", HOT)
     label(c, x + 51.0, y + 31.0, 200.0, "Settings", 17.0, 1, INK)
+    chip(c, x + 234.0, y + 16.0, 31.0, 30.0, inside(m.x, m.y, x + 229.0, y + 10.0, 40.0, 42.0), false)
+    center(c, x + 249.5, y + 31.0, 24.0, "?", 14.0, 1, INK)
     chip(c, x + 276.0, y + 16.0, 64.0, 30.0, inside(m.x, m.y, x + 276.0, y + 16.0, 64.0, 30.0), false)
     center(c, x + 308.0, y + 31.0, 58.0, "Done", 12.0, 1, INK)
     paint.rect(c, x + 18.0, y + 59.0, 324.0, 36.0, 10.0, 0xff171214)

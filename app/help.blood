@@ -72,6 +72,9 @@ priv fn issue_badge(c: u64, m: Model, i: u64, x: f32, y: f32) needs { paint.Nati
 
 priv fn hint_at(m: Model) -> Option<Hint> {
     if !m.mix.prefs.tooltips || !m.hint_visible || m.drag != .None || m.view_id == 0 { return .None }
+    if settings_page(m.menu.kind) && inside(m.x, m.y, m.menu.x + 229.0, m.menu.y + 10.0, 40.0, 42.0) {
+        return hint("Keyboard controls · ?", "See shortcuts for the mixer and patchbay.")
+    }
     if m.menu.kind == .Playback && settings_row(m.menu, m.x, m.y) is .Some(i) && i == 3 {
         return duck_hint(m)
     }

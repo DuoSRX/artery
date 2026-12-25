@@ -131,11 +131,11 @@ priv fn control_hint(m: Model) -> Option<Hint> {
         if pinned(m) { return hint("Unpin $name", "Return to normal window behavior.") }
         return hint("Keep $name on top", "Stay visible while you use another app.")
     }
-    if on_gear(m, x, y) { return hint("Settings · ⌘,", "Window behavior, audio and global shortcuts.") }
+    if on_gear(m, x, y) { return hint("Settings · ⌘,", "Adjust audio and shortcuts. Press ? for controls.") }
     if on_outputs(m, x, y) { return hint("Output volumes · O", "Set volume and mute for each listening device.") }
     if on_record(m, x, y) {
-        if m.recording { return hint("Stop recording", "Finish the stereo WAV in Music/Artery.") }
-        return hint("Record apps", "Choose the apps to save. No microphone audio.")
+        if m.recording { return hint("Stop recording · ⌘R", "Finish the stereo WAV in Music/Artery.") }
+        return hint("Record apps · ⌘R", "Choose the apps to save. No microphone audio.")
     }
     if on_state(m, x, y) {
         if m.preview { return hint("Interactive preview", "Sample apps only. No audio is captured.") }

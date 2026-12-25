@@ -53,6 +53,13 @@ priv fn snapshot(kind: str, path: str) -> bool needs { paint.Native, catalog.Nat
         if kind == "outputs" { show_outputs(mut m) }
     }
     if kind == "output-keys" { key_down(mut m, 31, 0); key_down(mut m, 125, 0); key_down(mut m, 123, 0) }
+    if kind == "key-guide" { key_guide(mut m) }
+    if kind == "record-live" {
+        m.preview = false
+        m.enabled = true
+        for a in mut m.sources { a.health = .Live }
+        ask_record(mut m)
+    }
     if kind == "send" { popup(mut m, .Send, 0.0, 0.0) }
     if kind == "record" { ask_record(mut m) }
     if kind == "recording" { m.recording = true; m.now = 376000 }
