@@ -91,7 +91,7 @@ priv fn ingest_apps(mut m: Model, apps: [catalog.App]) {
         m.dirty = true
         m.selected = index_of(m.sources, id) ?? 0
         m.drag = .None
-        m.menu = Popup {}
+        dismiss(mut m)
         neutral_if_missing(mut m)
         focus(mut m)
     }

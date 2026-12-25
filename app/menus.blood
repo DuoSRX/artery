@@ -231,8 +231,11 @@ priv fn menu_press(mut m: Model, x: f32, y: f32) {
             }
             if kind == .Access { toggle_enabled(mut m) }
             if kind == .Record { confirm_recording(mut m); return }
+            dismiss(mut m)
+            return
         }
-        m.menu = Popup {}
+        let cancel = kind != .Send && inside(dx, dy, 20.0, m.menu.height - 58.0, 146.0, 38.0)
+        if cancel || !inside(dx, dy, 0.0, 0.0, m.menu.width, m.menu.height) { dismiss(mut m) }
     } else if menu_index(m, x, y) is .Some(i) { choose(mut m, i) }
     else { m.menu = Popup {} }
 }

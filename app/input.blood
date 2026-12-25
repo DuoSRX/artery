@@ -297,7 +297,7 @@ priv fn key_down(mut m: Model, key: u32, mods: u32) {
     if command && key == 12 { m.quit = true; return } // Cmd-Q
     if command && key == 11 && m.enabled { toggle_enabled(mut m); return } // Cmd-B
     if key == 53 || (command && key == 13) {
-        if m.menu.kind != .None { m.menu = Popup {}; m.drag = .None }
+        if m.menu.kind != .None { dismiss(mut m) }
         else { switch_view(mut m, 0) }
         return
     }
