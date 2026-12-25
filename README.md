@@ -44,11 +44,12 @@ Artery uses macOS process taps to listen to individual apps. The system can show
 All app code is Blood, from the [Core Audio callback](packages/transport/render.blood) to the [glass meters](app/vials.blood) and [liquid faders](app/faders.blood). The app calls macOS frameworks directly. It requires no driver or third-party runtime. The Makefile finds `blood` on your path or in `~/.blood/bin`.
 
 ```sh
-make test       # Check the workspace and run release tests
-make smoke      # Render both views and exercise all three workers offscreen
-make build      # Build and verify dist/Artery.app
-make package    # Verify the ZIP and DMG, then write dist/SHA256SUMS
-make media      # Rebuild this page’s visuals and a silent MP4 with FFmpeg
+make test            # Check the workspace and run release tests
+make smoke           # Render both views and exercise all three workers offscreen
+make verify-offline  # Run the full suite and the app under three sanitizers
+make build           # Build and verify dist/Artery.app
+make package         # Verify the ZIP and DMG, then write dist/SHA256SUMS
+make media           # Rebuild this page’s visuals and a silent MP4 with FFmpeg
 ```
 
 Local builds are ad hoc signed and unnotarized. For an existing signing identity, use `make SIGN_IDENTITY="your signing identity" package`. Packaging stays on this Mac. [Validation and known limits](docs/architecture.md#validation) · [MIT license](LICENSE)

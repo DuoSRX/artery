@@ -4,7 +4,7 @@ APP := dist/Artery.app
 BIN := $(APP)/Contents/MacOS
 SOURCES := $(shell find app packages -name '*.blood') workspace.blood package.lock
 
-.PHONY: FORCE all build package run demo test check cover media clean verify-source verify-tap verify-sustained devices check-catalog shots showcase smoke
+.PHONY: FORCE all build package run demo test check cover media clean verify-source verify-tap verify-sustained verify-offline devices check-catalog shots showcase smoke
 all: build
 build: $(APP)/Contents/_CodeSignature/CodeResources
 
@@ -132,6 +132,22 @@ check:
 
 test: check
 	$(BLOOD) test --release
+
+# Local regression suite. The app's smoke path uses synthetic inventory, no
+# windows and no audio session. Never replace a user's running app to test it.
+verify-offline: check
+	$(BLOOD) lint
+	$(BLOOD) test
+	$(BLOOD) test --release
+	@set -eu; mkdir -p .build; work=$$(mktemp -d .build/offline.XXXXXX); \
+	trap 'rm -rf "$$work"' EXIT; \
+	for sanitizer in asan ubsan tsan; do \
+		echo "Testing $$sanitizer"; \
+		$(BLOOD) test --release --$$sanitizer; \
+		$(BLOOD) build artery.main --release --$$sanitizer -o "$$work/Artery-$$sanitizer"; \
+		ASAN_OPTIONS=halt_on_error=1 UBSAN_OPTIONS=halt_on_error=1 TSAN_OPTIONS=halt_on_error=1 \
+			"$$work/Artery-$$sanitizer" --smoke; \
+	done
 
 devices: build
 	$(BIN)/Artery --devices

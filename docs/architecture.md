@@ -61,7 +61,9 @@ Views are fixed size and custom drawn. Keyboard navigation covers the common con
 
 ## Validation
 
-Run from the repository root with Blood on your path.
+Run `make verify-offline` for the full app check. It runs lint, dev and release tests, then builds and runs the tests and the standalone app’s offscreen checks with the address, undefined behavior and thread sanitizers. It stages these executables in a temporary directory and leaves `dist/` untouched. The thread sanitizer cannot see every access made by external atomic library calls. The separate virtual output workspace has its [own checks](../experiments/virtual-output/README.md#run-it).
+
+To run individual checks, use the repository root with Blood on your path.
 
 ```sh
 make test
