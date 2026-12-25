@@ -7,6 +7,7 @@ priv const BLOCK_SAMPLES: u64 = 32768
 
 priv struct Feed {
     id: str
+    pid: i32 = 0
     handle: u64
     dropped: u64
     gain: balance.Ramp
@@ -32,13 +33,15 @@ priv fn prepare_tape(mut tape: Tape, r: Audio, mut m: Model, folder: str)
         if link.handle == 0 || link.meter { continue }
         let ch = mixer.channel(m.mix, link.target.id)
         if !ch.record || !m.record_plan.contains(ch.id) { continue }
+        let .Some(index) = index_of(m.sources, ch.id) else { continue }
+        if m.sources[index].pid != link.target.pid || m.sources[index].health != .Live || link.old != 0 { continue }
         let src = transport.sample_rate(link.handle)
         if rate != 0 && rate != src {
             notify(mut m, "Use the same sample rate for all recorded apps")
             return
         }
         rate = src
-        feeds.push(Feed { id: link.target.id.clone(), handle: link.handle, dropped: 0,
+        feeds.push(Feed { id: link.target.id.clone(), pid: link.target.pid, handle: link.handle, dropped: 0,
                           samples: Vec.filled(BLOCK_SAMPLES, 0.0), gain: balance.at_gain(mixer.recording(ch)) })
     }
     if feeds.len() == 0 || feeds.len() != m.record_plan.len() {
@@ -92,6 +95,9 @@ priv fn write_tape(mut t: Tape, mut m: Model, r: Audio) -> bool needs { archive.
         for f in mut t.feeds {
             let .Some(i) = link_index(r, f.id) else { return false }
             let link = r.links[i]
+            // Helper handoffs are allowed within the process that the user
+            // confirmed. A restarted app needs a new recording decision.
+            if link.target.pid != f.pid { return false }
             let h = if link.old != 0 { link.old } else if !link.meter { link.handle } else { 0u64 }
             if h == 0 { return false }
             if f.handle != h {

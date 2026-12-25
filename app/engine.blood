@@ -4,6 +4,7 @@ namespace artery
 // control thread owns live handles. Render callbacks use transport's atomics.
 priv struct Target {
     id: str
+    pid: i32
     objects: Vec<u32>
     output: str
     device: u32
@@ -65,7 +66,7 @@ priv fn worker(jobs: std.sync.Channel<Job>, results: std.sync.Channel<Answer>) n
 }
 
 priv fn same_target(a: Target, b: Target) -> bool {
-    a.id == b.id && a.output == b.output && a.device == b.device && a.rate == b.rate
+    a.id == b.id && a.pid == b.pid && a.output == b.output && a.device == b.device && a.rate == b.rate
         && std.slice.eq(a.objects, b.objects)
 }
 
@@ -92,7 +93,7 @@ priv fn target_for(m: Model, a: Source) -> Option<Target> {
     let idx = if ch.listen { destination(m, ch) } else { device_index(m.outputs, "") }
     let .Some(j) = idx else { return .None }
     let o = m.outputs[j]
-    .Some(Target { id: a.id.clone(), objects: a.objects.clone(), output: o.uid.clone(), device: o.object, rate: o.rate })
+    .Some(Target { id: a.id.clone(), pid: a.pid, objects: a.objects.clone(), output: o.uid.clone(), device: o.object, rate: o.rate })
 }
 
 priv fn shutdown(mut r: Audio) needs { transport.Engine } {
@@ -162,7 +163,7 @@ priv fn reconcile(mut r: Audio, mut m: Model) needs { transport.Engine } {
         if r.links[i].handle != 0 && r.links[i].old == 0 {
             for t in desired {
                 let prev = r.links[i].target
-                if t.id == prev.id && t.device == prev.device && t.output == prev.output && t.rate == prev.rate
+                if t.id == prev.id && t.pid == prev.pid && t.device == prev.device && t.output == prev.output && t.rate == prev.rate
                     && !std.slice.eq(t.objects, prev.objects) && transport.rebind(r.links[i].handle, t.objects) {
                     r.links[i].target.objects = t.objects.clone()
                     break
@@ -176,7 +177,9 @@ priv fn reconcile(mut r: Audio, mut m: Model) needs { transport.Engine } {
         // Hand over: the working session keeps the original muted until its
         // replacement runs, so the app never plays at full volume in between.
         let id = r.links[i].target.id.clone()
-        let again = for target in desired { if target.id == id { break true } } else { false }
+        let again = for target in desired {
+            if target.id == id && target.pid == r.links[i].target.pid { break true }
+        } else { false }
         let working = if r.links[i].old != 0 { r.links[i].old } else if !r.links[i].meter { r.links[i].handle } else { 0u64 }
         if r.links[i].handle != working { transport.stop(r.links[i].handle) }
         if again && working != 0 { held.push(Held { id, handle: working }) } else { transport.stop(working) }
@@ -200,11 +203,12 @@ priv fn next_job(mut r: Audio, m: Model) -> Option<Job> {
         if item.handle != 0 || item.pending { continue }
         if item.error != "" && (item.tries > 3 || m.now < item.retry_at) { continue }
         item.error = ""
-        let ch = mixer.channel(m.mix, item.target.id)
-        item.last_gain = if item.old != 0 { 0.0 } else { mixer.monitor(m.mix, ch) }
+        // The control thread might mute or bypass while the worker is in
+        // Core Audio. Only accepted jobs may ramp to the current fader.
+        item.last_gain = 0.0
         item.pending = true
         let proven = for proof in r.proven {
-            if proof.id == item.target.id { break true }
+            if proof.id == item.target.id && proof.pid == item.target.pid { break true }
         } else { false }
         item.meter = item.old == 0 && !proven
         r.busy = true
@@ -301,9 +305,7 @@ priv fn observe(mut r: Audio, mut m: Model) needs { transport.Engine } {
             link.handle = 0
             link.last_count = 0
             link.last_faults = 0
-            if index_of(m.sources, link.target.id) is .Some(i) {
-                heard.push(Proof { id: link.target.id.clone(), pid: m.sources[i].pid })
-            }
+            heard.push(Proof { id: link.target.id.clone(), pid: link.target.pid })
             link.waiting = false
             changed = true
             continue

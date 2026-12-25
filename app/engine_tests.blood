@@ -352,3 +352,89 @@ test "recording confirmation freezes the list of active apps" {
         assert !m.recording
     }
 }
+
+test "a relaunched app cannot inherit the tap, proof or recording confirmation of its previous process" {
+    provide { TestAudio } {
+        let m = playing()
+        let r = Audio {}
+        m.sources[0].pid = 101
+        reconcile(mut r, mut m)
+        let prior = r.links[0].ticket
+        r.links[0].handle = 14
+        r.links[0].meter = false
+        r.proven.push(Proof { id: "game", pid: 101 })
+        reflect(mut m, r)
+        ask_record(mut m)
+        assert m.menu.kind == .Record && m.record_plan.len() == 1
+        ingest_apps(mut m, [catalog.App { id: "game", name: "Game", pid: 102, playing: true, processes: [921] }])
+        assert m.menu.kind == .None && m.record_plan.is_empty() && !m.request_record
+        reconcile(mut r, mut m)
+        assert r.links.len() == 1 && r.links[0].ticket != prior && r.links[0].old == 0
+        assert r.links[0].target.pid == 102 && r.proven.is_empty()
+        let .Some(job) = next_job(mut r, m) else { assert false; return }
+        assert job.meter && job.objects[0] == 921
+    }
+}
+
+test "an idle relaunch cannot inherit a paused app’s participation" {
+    provide { TestAudio } {
+        let m = playing()
+        let r = Audio {}
+        m.sources[0].pid = 101
+        reconcile(mut r, mut m)
+        assert r.links.len() == 1
+        ingest_apps(mut m, [catalog.App { id: "game", name: "Game", pid: 102, playing: false, processes: [912, 916] }])
+        reconcile(mut r, mut m)
+        assert r.links.is_empty() && !m.sources[0].participated
+    }
+}
+
+test "a mute during a pending launch wins before a new route can emit a sample" {
+    provide { TestAudio } {
+        let m = playing()
+        let r = Audio {}
+        reconcile(mut r, mut m)
+        r.proven.push(Proof { id: "game", pid: m.sources[0].pid })
+        let .Some(job) = next_job(mut r, m) else { assert false; return }
+        assert !job.meter && job.gain == 0.0
+        mute(mut m)
+        accepted(mut r, mut m, Answer { ticket: job.ticket, opened: transport.Opened { handle: 11, status: 0, stage: 0 } })
+        apply_gains(mut r, m)
+        assert m.sources[0].health == .Live && r.links[0].last_gain == 0.0
+        mute(mut m)
+        apply_gains(mut r, m)
+        assert r.links[0].last_gain > 0.0
+    }
+}
+
+test "a recording follows a same-rate handoff but stops at an app restart" {
+    provide { std.sys.Host, TestAudio, archive.Native } {
+        let temp = std.r#test.TempDir.with_prefix("artery-handoff")?
+        defer std.r#test.TempDir.close(move temp)?
+        let m = playing()
+        m.sources[0].pid = 321
+        let r = Audio {}
+        let t = Tape {}
+        reconcile(mut r, mut m)
+        r.links[0].handle = 11
+        r.links[0].meter = false
+        reflect(mut m, r)
+        ask_record(mut m)
+        menu_press(mut m, m.menu.x + 215.0, m.menu.y + m.menu.height - 35.0)
+        run_tape(mut t, mut m, r, temp.path())
+        assert m.recording && t.feeds[0].pid == 321
+        r.links[0].old = 11
+        r.links[0].handle = 14
+        run_tape(mut t, mut m, r, temp.path())
+        assert t.frames == 128 && t.feeds[0].handle == 11
+        r.links[0].old = 0
+        run_tape(mut t, mut m, r, temp.path())
+        assert m.recording && t.frames == 256 && t.feeds[0].handle == 14
+        r.links[0].target.pid = 322
+        run_tape(mut t, mut m, r, temp.path())
+        assert !m.recording && t.file == 0 && m.banner.contains("interrupted")
+        let names = std.sys.Fs.list(temp.path())?
+        assert names.len() == 1
+        assert std.sys.Fs.read(std.path.join(temp.path(), names[0].name))?.len() == 94 + 256 * 8
+    }
+}

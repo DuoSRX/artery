@@ -36,7 +36,20 @@ priv fn add_sources(mut m: Model, apps: [catalog.App], playing: bool) {
         if a.playing != playing || a.id == "" || a.processes.len() == 0 { continue }
         if index_of(m.sources, a.id) is .Some(i) {
             let changed = !std.slice.eq(m.sources[i].objects, a.processes)
-            if changed || m.sources[i].pid != a.pid || m.sources[i].playing != a.playing {
+            let restarted = m.sources[i].pid != a.pid
+            if restarted {
+                m.sources[i].participated = false
+                m.sources[i].peak = 0.0
+                m.sources[i].health = .Idle
+                m.sources[i].error = ""
+                if !m.recording && (m.menu.kind == .Record || m.request_record) && m.record_plan.contains(a.id) {
+                    m.record_plan.clear()
+                    m.request_record = false
+                    m.menu = Popup {}
+                    notify(mut m, "App restarted · review recording again")
+                }
+            }
+            if changed || restarted || m.sources[i].playing != a.playing {
                 m.sources[i].objects = a.processes.clone()
                 m.sources[i].pid = a.pid
                 m.sources[i].name = a.name.clone()
