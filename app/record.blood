@@ -1,8 +1,8 @@
 namespace artery
 
-// The raw rings are filled by Core Audio. The UI/control thread consumes
-// bounded, common blocks. archive enqueues the resulting Float32 interleaved
-// WAV to the kernel asynchronously. No filesystem calls in the IOProc.
+// The control loop and tape worker take turns draining bounded common
+// blocks from the raw rings. The archive queue writes interleaved Float32
+// samples asynchronously. No filesystem calls run in the IOProc.
 priv const BLOCK_SAMPLES: u64 = 32768
 
 priv struct Feed {
@@ -22,6 +22,8 @@ priv struct Tape {
     mix: Vec<f32> = []
     frames: u64 = 0
     last_progress: u64 = 0
+    pending_peak: f32 = 0.0
+    interrupted: bool = false
 }
 
 // Two short takes or a clock change can reuse a local timestamp. Always
@@ -81,12 +83,29 @@ priv fn prepare_tape(mut tape: Tape, r: Audio, mut m: Model, folder: str)
     notify(mut m, "Recording to Music/Artery")
 }
 
-priv fn sum_feeds(mut t: Tape, s: mixer.Session, count: u64) -> f32 {
+// The control loop alone selects sources and updates send targets. The drainer
+// needs only the accepted handles and levels, never the model or the UI.
+priv fn sync_feeds(mut t: Tape, s: mixer.Session, r: Audio) -> bool needs { transport.Engine } {
+    for f in mut t.feeds {
+        let .Some(i) = link_index(r, f.id) else { return false }
+        let link = r.links[i]
+        if link.target.pid != f.pid { return false }
+        let h = if link.old != 0 { link.old } else if !link.meter { link.handle } else { 0u64 }
+        if h == 0 { return false }
+        if f.handle != h {
+            if transport.sample_rate(h) != t.rate { return false }
+            f.handle = h
+            f.dropped = transport.dropped(h)
+        }
+        balance.retarget(mut f.gain, mixer.recording(mixer.channel(s, f.id)), t.rate / 100)
+    }
+    true
+}
+
+priv fn sum_feeds(mut t: Tape, count: u64) -> f32 {
     let peak: f32 = 0.0
     for i in 0..count { t.mix[i] = 0.0 }
     for f in mut t.feeds {
-        let level = mixer.recording(mixer.channel(s, f.id))
-        balance.retarget(mut f.gain, level, t.rate / 100)
         for frame in 0..(count / 2) {
             let gain = balance.next_gain(mut f.gain)
             let i = frame * 2
@@ -100,24 +119,11 @@ priv fn sum_feeds(mut t: Tape, s: mixer.Session, count: u64) -> f32 {
     peak
 }
 
-priv fn write_tape(mut t: Tape, mut m: Model, r: Audio) -> bool needs { archive.System, transport.Engine } {
-    if t.file == 0 { return false }
-    let loud: f32 = 0.0
+priv fn drain_tape(mut t: Tape, now: u64) -> bool needs { archive.Native, transport.Engine } {
+    if t.file == 0 || t.interrupted { return false }
     for _ in 0..8 {
         let shared = BLOCK_SAMPLES
         for f in mut t.feeds {
-            let .Some(i) = link_index(r, f.id) else { return false }
-            let link = r.links[i]
-            // Helper handoffs are allowed within the process that the user
-            // confirmed. A restarted app needs a new recording decision.
-            if link.target.pid != f.pid { return false }
-            let h = if link.old != 0 { link.old } else if !link.meter { link.handle } else { 0u64 }
-            if h == 0 { return false }
-            if f.handle != h {
-                if transport.sample_rate(h) != t.rate { return false }
-                f.handle = h
-                f.dropped = transport.dropped(h)
-            }
             if transport.dropped(f.handle) != f.dropped { return false }
             let offset = f.used
             let received = transport.read(f.handle, mut f.samples[offset..])
@@ -125,17 +131,23 @@ priv fn write_tape(mut t: Tape, mut m: Model, r: Audio) -> bool needs { archive.
             shared = std.num.min(shared, f.used)
         }
         if shared == 0 { break }
-        loud = std.f32.max(loud, sum_feeds(mut t, m.mix, shared))
+        t.pending_peak = std.f32.max(t.pending_peak, sum_feeds(mut t, shared))
         if !archive.write(t.file, t.mix[..shared]) { return false }
         t.frames += shared / 2
-        t.last_progress = m.now
+        t.last_progress = now
         if shared < BLOCK_SAMPLES { break }
     }
-    let peak = std.f32.max(unit(loud), m.record_peak * 0.86)
+    now <= t.last_progress + 1300
+}
+
+priv fn write_tape(mut t: Tape, mut m: Model, r: Audio) -> bool needs { archive.Native, transport.Engine } {
+    if !sync_feeds(mut t, m.mix, r) || !drain_tape(mut t, m.now) { return false }
+    let peak = std.f32.max(unit(t.pending_peak), m.record_peak * 0.86)
+    t.pending_peak = 0.0
     if peak < 0.00001 { peak = 0.0 }
     if m.view_id == PATCH && peak_changed(m.record_peak, peak) { m.dirty = true }
     m.record_peak = peak
-    m.now <= t.last_progress + 1300
+    true
 }
 
 priv fn close_tape(mut t: Tape, mut m: Model, success: bool) needs { archive.System } {
@@ -176,7 +188,8 @@ test "recorded stereo samples and channel order survive listen mute and chat bal
         Feed { id: "chat", handle: 1, dropped: 0, gain: balance.at_gain(0.5), samples: [0.5, -0.25, 0.25, 0.5], used: 4 },
         Feed { id: "game", handle: 2, dropped: 0, gain: balance.at_gain(0.25), samples: [-0.5, 1.0, 0.25, 0.0, 1.0, 0.25], used: 6 },
     ] }
-    let peak = sum_feeds(mut t, s, 4)
+    for f in mut t.feeds { f.gain = balance.at_gain(mixer.recording(mixer.channel(s, f.id))) }
+    let peak = sum_feeds(mut t, 4)
     assert t.mix[0] == 0.125 && t.mix[1] == 0.125
     assert t.mix[2] == 0.1875 && t.mix[3] == 0.25
     assert t.feeds[1].used == 2 && t.feeds[1].samples[0] == 1.0 && peak == 0.25

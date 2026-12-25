@@ -47,9 +47,9 @@ A paused app with an active attenuation, mute or routing choice keeps its sessio
 
 The listening output and recording send each have their own gain. App mute affects both. Recording cables use the pre-fader input peak and the send gain. Before a take, the recording meter shows the largest individual send. During a take, it shows the peak of the summed stereo samples sent to the WAV writer.
 
-The control loop drains common blocks of stereo samples from rings of 65,536 frames per source. [Archive](../packages/archive/) queues file writes asynchronously, creates new files exclusively, and switches to RF64 above the RIFF size limit. The file contains the stereo sum and can hold samples above full scale. Leave headroom when monitoring the result.
+The control loop and a [recording worker](../app/tape_worker.blood) take turns draining common blocks of stereo samples from rings of 65,536 frames per source. A channel with one slot transfers exclusive ownership of the take while the app draws and waits for events. The worker checks every 16 ms during a take and sleeps between takes. It can continue writing during a long title-bar drag. Only the control loop can change the selected inputs, update send levels, open or close the file and stop taps. [Archive](../packages/archive/) queues file writes asynchronously, creates new files exclusively, and switches to RF64 above the RIFF size limit. The file contains the stereo sum and can hold samples above full scale. Leave headroom when monitoring the result.
 
-All contributing sessions must have the same nominal sample rate. There is no drift compensation between independently clocked devices. A handoff can leave a short discontinuity. A dropped block, stalled source, rate change or failed write can stop the take. Artery tries to finalize the partial file. Dragging the window for a long time can stall the control loop even while playback continues.
+All contributing sessions must have the same nominal sample rate. There is no drift compensation between independently clocked devices. A handoff can leave a short discontinuity. A dropped block, stalled source, rate change or failed write can stop the take. Artery tries to finalize the partial file. A long window drag can still delay controls, source discovery and route changes. A prolonged stall while the control loop owns the take, such as a device operation, can still overrun a ring.
 
 ## Drawing and interaction
 
@@ -73,7 +73,7 @@ blood test --release --ubsan
 blood test --release --tsan
 ```
 
-The tests use offline sample buffers, synthetic input, temporary files and fake services. The smoke check dispatches events to both real renderers, sends a synthetic inventory through the scan worker and passes an invalid request through the audio worker. Neither opens an audio session. Run `make check-catalog` to time 32 real, read-only background scans without printing names. Run `make devices` for a read-only inventory of local audio apps and devices.
+The tests use offline sample buffers, synthetic input, temporary files and fake services. The smoke check dispatches events to both real renderers, sends a synthetic inventory through the scan worker, passes an invalid request through the audio worker and hands an empty take to the recording worker. It never opens an audio session. A separate test pauses the control loop for 1.65 seconds and checks every frame of the resulting synthetic stereo WAV. Run `make check-catalog` to time 32 real, read-only background scans without printing names. Run `make devices` for a read-only inventory of local audio apps and devices.
 
 ### Packages and artwork
 

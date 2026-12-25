@@ -1,0 +1,139 @@
+namespace artery
+
+// Produce 48 frames per millisecond. A reader that waits for a long window
+// drag will overrun this many frames, just like the real callback ring.
+@derive(Copy)
+priv struct TestRing {
+    origin: u64
+    frames: u64 = 0
+    missed: bool = false
+}
+
+priv layer ClockedTrack(state: std.sync.Channel<TestRing>): transport.Engine needs { std.sys.Clock } {
+    fn start(processes: [u32], device_uid: str, gain: f32, meter_only: bool) -> transport.Opened {
+        transport.Opened { handle: 0, status: -50, stage: 6 }
+    }
+    fn stop(handle: u64) {}
+    fn set_gain(handle: u64, gain: f32) {}
+    fn peak(handle: u64) -> f32 { 0.5 }
+    fn input_peak(handle: u64) -> f32 { 0.5 }
+    fn calls(handle: u64) -> u64 { 1 }
+    fn faults(handle: u64) -> u64 { 0 }
+    fn sample_rate(handle: u64) -> u32 { 48000 }
+    fn read(handle: u64, mut interleaved: [f32]) -> u64 {
+        let .Ok(ring) = state.try_recv() else { return 0 }
+        let ready = (millis() - ring.origin) * 48 - ring.frames
+        if ready > 65536 { ring.missed = true }
+        let n = std.num.min(ready, interleaved.len() / 2)
+        for i in 0..n {
+            let value = ((ring.frames + i) % 1024).to_f32() / 1024.0
+            interleaved[2 * i] = value
+            interleaved[2 * i + 1] = -value
+        }
+        ring.frames += n
+        let _ = state.try_send(ring)
+        n
+    }
+    fn discard(handle: u64) {
+        let _ = state.try_recv()
+        let _ = state.try_send(TestRing { origin: millis() })
+    }
+    fn dropped(handle: u64) -> u64 {
+        let .Ok(ring) = state.try_recv() else { return 1 }
+        let _ = state.try_send(ring)
+        if ring.missed { 1 } else { 0 }
+    }
+}
+
+test "a title-bar wait longer than the capture ring preserves every recording sample" {
+    let state = std.sync.Channel.new<TestRing>(1)
+    let slot = std.sync.Channel.new<Tape>(1)
+    let wake = std.sync.Channel.unbounded<bool>()
+    defer std.sync.Channel.release(move state)
+    defer std.sync.Channel.release(move slot)
+    defer std.sync.Channel.release(move wake)
+    provide { std.sys.Host, ClockedTrack(state), archive.Native, std.tasks.PoolTasks } {
+        let temp = std.r#test.TempDir.with_prefix("artery-drag")?
+        defer std.r#test.TempDir.close(move temp)?
+        let m = playing()
+        m.now = millis()
+        let r = Audio {}
+        reconcile(mut r, mut m)
+        r.links[0].meter = false
+        r.links[0].handle = 20
+        reflect(mut m, r)
+        ask_record(mut m)
+        confirm_recording(mut m)
+        let start = Tape {}
+        run_tape(mut start, mut m, r, temp.path())
+        assert m.recording && start.file != 0
+        scope {
+            let reader = fork { tape_worker(wake, slot) }
+            lend_tape(move start, false, mut m, r, wake, slot)
+            std.sys.Clock.sleep(std.time.millis(1650))
+            // Simulate rapid event delivery as soon as the drag ends.
+            for _ in 0..256 {
+                let t = take_back(m, slot)
+                assert t.frames > 65536 && !t.interrupted
+                lend_tape(move t, true, mut m, r, wake, slot)
+            }
+            let t = take_back(m, slot)
+            ask_record(mut m)
+            m.now = millis()
+            run_tape(mut t, mut m, r, temp.path())
+            assert !m.recording && !m.banner.contains("interrupted")
+            lend_tape(move t, true, mut m, r, wake, slot)
+            wake.close()
+            std.tasks.Task.join_ok(move reader)
+        }
+        let .Ok(info) = state.try_recv() else { assert false; return }
+        let files = std.sys.Fs.list(temp.path())?
+        assert files.len() == 1 && !info.missed
+        let bytes = std.sys.Fs.read(std.path.join(temp.path(), files[0].name))?
+        assert bytes.len() == 94 + info.frames * 8 && info.frames >= 79200
+        for i in 0..info.frames {
+            let sample = (i % 1024).to_f32() / 1024.0
+            let left = std.f32.from_bits(wav_word(bytes, 94 + i * 8))
+            let right = std.f32.from_bits(wav_word(bytes, 98 + i * 8))
+            assert left == sample && right == -sample
+        }
+    }
+}
+
+test "discontinuities and a late process replacement close the take and disarm the worker" {
+    let slot = std.sync.Channel.new<Tape>(1)
+    let wake = std.sync.Channel.unbounded<bool>()
+    defer std.sync.Channel.release(move slot)
+    defer std.sync.Channel.release(move wake)
+    provide { std.sys.Host, TestAudio, archive.Native } {
+        let temp = std.r#test.TempDir.with_prefix("artery-transfer")?
+        defer std.r#test.TempDir.close(move temp)?
+        let m = playing()
+        let r = Audio {}
+        reconcile(mut r, mut m)
+        r.links[0].meter = false
+        r.links[0].handle = 11
+        reflect(mut m, r)
+        for i in 0..3 {
+            ask_record(mut m)
+            confirm_recording(mut m)
+            let t = Tape {}
+            run_tape(mut t, mut m, r, temp.path())
+            lend_tape(move t, false, mut m, r, wake, slot)
+            assert m.recording && wake.try_recv() is .Ok(true)
+            let returned = take_back(m, slot)
+            if i == 0 { returned.interrupted = true }
+            if i == 1 { returned.feeds[0].dropped = 1 }
+            run_tape(mut returned, mut m, r, temp.path())
+            if i == 2 {
+                assert m.recording
+                r.links[0].target.pid += 1
+            }
+            lend_tape(move returned, true, mut m, r, wake, slot)
+            assert !m.recording && m.banner.contains("interrupted")
+            assert wake.try_recv() is .Ok(false) && slot.try_recv() is .Err(_)
+            assert m.record_plan.is_empty()
+        }
+        assert std.sys.Fs.list(temp.path())?.len() == 3
+    }
+}

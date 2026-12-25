@@ -45,7 +45,7 @@ priv struct Control {
 }
 
 /// The C calls behind the queue. Every `u64` address points into a recording's own allocation.
-pub extern service Native {
+pub shareable extern service Native {
     priv fn aio_write(cb: u64) -> i32 fails { std.os.Errno } = "aio_write";
     priv fn aio_error(cb: u64) -> i32 = "aio_error";
     priv fn aio_return(cb: u64) -> std.ffi.CSsize = "aio_return";
@@ -347,7 +347,7 @@ pub fn open(path: str, rate: u32) -> u64 needs { System } {
 /// False means nothing from this call was recorded: the handle isn't open, the length is odd or
 /// over `MAX_WRITE_SAMPLES`, the queue is full, or an earlier write to disk failed. A full queue
 /// clears as the disk catches up. After a disk error every later call is false too.
-pub fn write(handle: u64, data: [f32]) -> bool needs { System } {
+pub fn write(handle: u64, data: [f32]) -> bool needs { Native } {
     if data.len() % 2 != 0 || data.len() > MAX_WRITE_SAMPLES { return false }
     let .Some(r) = std.hot.try_box_take<Recording>(handle) else { return false }
     pump(mut r)

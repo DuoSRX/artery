@@ -117,7 +117,8 @@ priv fn indicator(m: Model) -> desk.Indicator {
 }
 
 priv fn control_loop(host: u64, preview: bool, jobs: std.sync.Channel<Job>, results: std.sync.Channel<Answer>,
-        requests: std.sync.Channel<bool>, snapshots: std.sync.Channel<catalog.Inventory>) -> u8 needs { Platform } {
+        requests: std.sync.Channel<bool>, snapshots: std.sync.Channel<catalog.Inventory>,
+        wake: std.sync.Channel<bool>, slot: std.sync.Channel<Tape>) -> u8 needs { Platform } {
     let home = std.os.env("HOME") ?? ""
     let folder = if home == "" { "" } else { std.path.join(home, "Library/Application Support/Artery") }
     let library = if home == "" { "" } else { std.path.join(home, "Music/Artery") }
@@ -132,7 +133,6 @@ priv fn control_loop(host: u64, preview: bool, jobs: std.sync.Channel<Job>, resu
         return 1
     }
     let r = Audio {}
-    let tape = Tape {}
     let keys = KeyState {}
     let shown: u32 = 0
     let status = desk.Indicator.Bypassed
@@ -141,6 +141,8 @@ priv fn control_loop(host: u64, preview: bool, jobs: std.sync.Channel<Job>, resu
     let save_at: u64 = 0
     let hud_until: u64 = 0
     while !m.quit {
+        let was_recording = m.recording
+        let tape = take_back(m, slot)
         m.now = millis()
         if hud_until != 0 && (m.now >= hud_until || m.view_id != 0) {
             desk.hide_overlay(host)
@@ -172,6 +174,7 @@ priv fn control_loop(host: u64, preview: bool, jobs: std.sync.Channel<Job>, resu
         }
         run_tape(mut tape, mut m, r, library)
         schedule_audio(mut m, mut r, jobs, results)
+        lend_tape(move tape, was_recording, mut m, r, wake, slot)
         let next_status = indicator(m)
         if next_status != status {
             desk.indicator(host, next_status)
@@ -199,6 +202,7 @@ priv fn control_loop(host: u64, preview: bool, jobs: std.sync.Channel<Job>, resu
             hud_until = m.now + 1050
         }
     }
+    let tape = take_back(m, slot)
     run_tape(mut tape, mut m, r, library)
     shutdown(mut r)
     if writable && (save_at != 0 || m.changed) {
@@ -215,17 +219,24 @@ priv fn run_desktop(preview: bool) -> u8 needs { Platform } {
     let answers = std.sync.Channel.new<Answer>(1)
     let requests = std.sync.Channel.new<bool>(1)
     let snapshots = std.sync.Channel.new<catalog.Inventory>(1)
+    let wake = std.sync.Channel.unbounded<bool>()
+    let slot = std.sync.Channel.new<Tape>(1)
     let status: u8 = 1
     scope {
         let audio = fork { worker(jobs, answers) }
         let scanner = fork { scan_worker(requests, snapshots) }
-        status = control_loop(host, preview, jobs, answers, requests, snapshots)
+        let recorder = fork { tape_worker(wake, slot) }
+        status = control_loop(host, preview, jobs, answers, requests, snapshots, wake, slot)
+        wake.close()
         requests.close()
         jobs.close()
+        std.tasks.Task.join_ok(move recorder)
         std.tasks.Task.join_ok(move scanner)
         std.tasks.Task.join_ok(move audio)
     }
     while answers.try_recv() is .Ok(reply) { transport.stop(reply.opened.handle) }
+    std.sync.Channel.release(move slot)
+    std.sync.Channel.release(move wake)
     std.sync.Channel.release(move snapshots)
     std.sync.Channel.release(move requests)
     std.sync.Channel.release(move answers)

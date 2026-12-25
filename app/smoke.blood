@@ -93,7 +93,7 @@ priv fn smoke_idle(mut s: Surface) -> bool needs { paint.Native, std.sys.Stdio }
     true
 }
 
-// Keep packaging and CI entirely offline while exercising both workers.
+// Keep packaging and CI entirely offline while exercising all three workers.
 priv layer SampleSurvey: catalog.Survey {
     fn read() -> catalog.Inventory {
         catalog.Inventory {
@@ -103,17 +103,20 @@ priv layer SampleSurvey: catalog.Survey {
     }
 }
 
-priv fn smoke_worker() -> bool needs { std.tasks.Tasks, transport.Engine, catalog.Survey } {
+priv fn smoke_worker() -> bool needs { std.tasks.Tasks, transport.Engine, catalog.Survey, archive.Native, std.sys.Clock } {
     // The empty group is rejected at the argument boundary, before any
     // Core Audio query. This still crosses the actual task and both queues.
     let jobs = std.sync.Channel.new<Job>(1)
     let results = std.sync.Channel.new<Answer>(1)
     let requests = std.sync.Channel.new<bool>(1)
     let snapshots = std.sync.Channel.new<catalog.Inventory>(1)
+    let slot = std.sync.Channel.new<Tape>(1)
+    let wake = std.sync.Channel.unbounded<bool>()
     let ok = false
     scope {
         let task = fork { worker(jobs, results) }
         let scanner = fork { scan_worker(requests, snapshots) }
+        let reader = fork { tape_worker(wake, slot) }
         let req = Job { ticket: 1234, objects: [], output: "", gain: 0.0, meter: true }
         if jobs.send(move req) is .Ok(_) && results.recv_timeout(4_000_000_000) is .Ok(a) {
             ok = a.ticket == 1234 && a.opened.handle == 0 && a.opened.stage == transport.STAGE_ARGUMENTS
@@ -122,11 +125,26 @@ priv fn smoke_worker() -> bool needs { std.tasks.Tasks, transport.Engine, catalo
             ok = ok && items.apps.len() == 1 && items.apps[0].processes.len() == 2 &&
                 items.outputs.len() == 1 && items.outputs[0].uid == "demo"
         } else { ok = false }
+        // An empty take fails before touching a file or an audio session.
+        // Its return proves all three tasks can run at the same time.
+        let responded = false
+        let _ = wake.send(true)
+        for _ in 0..40 {
+            let _ = slot.send(Tape {})
+            std.sys.Clock.sleep(std.time.millis(25))
+            let .Ok(t) = slot.recv_timeout(1_000_000_000) else { break }
+            if t.interrupted { responded = true; break }
+        }
+        ok = ok && responded
+        wake.close()
         requests.close()
         jobs.close()
+        std.tasks.Task.join_ok(move reader)
         std.tasks.Task.join_ok(move scanner)
         std.tasks.Task.join_ok(move task)
     }
+    std.sync.Channel.release(move wake)
+    std.sync.Channel.release(move slot)
     std.sync.Channel.release(move snapshots)
     std.sync.Channel.release(move requests)
     std.sync.Channel.release(move jobs)
@@ -134,8 +152,8 @@ priv fn smoke_worker() -> bool needs { std.tasks.Tasks, transport.Engine, catalo
     ok
 }
 
-priv fn smoke() -> u8 needs { std.tasks.Tasks, transport.Engine, catalog.Survey, paint.Native, std.sys.Stdio, std.sys.Clock } {
-    if !smoke_worker() { std.sys.Stdio.eprintln("Audio or catalog worker self-check failed"); return 1 }
+priv fn smoke() -> u8 needs { std.tasks.Tasks, transport.Engine, catalog.Survey, archive.Native, paint.Native, std.sys.Stdio, std.sys.Clock } {
+    if !smoke_worker() { std.sys.Stdio.eprintln("Worker self-check failed"); return 1 }
     if !smoke_views() { std.sys.Stdio.eprintln("View self-check failed"); return 1 }
     std.sys.Stdio.eprintln("Offscreen checks passed")
     0

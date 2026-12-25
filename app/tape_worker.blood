@@ -1,0 +1,36 @@
+namespace artery
+
+// AppKit can hold sendEvent: for an entire title-bar drag. Keep draining the
+// confirmed inputs during such waits. The single slot transfers the Tape by
+// ownership, so the app and worker can never read the same ring concurrently.
+// Only the control loop can change a handle, stop a tap, start or close a WAV.
+priv fn tape_worker(wake: std.sync.Channel<bool>, slot: std.sync.Channel<Tape>)
+        needs { archive.Native, transport.Engine, std.sys.Clock } {
+    while (try wake.recv()).ok() is .Some(active) {
+        if !active { continue }
+        while wake.recv_timeout(16_000_000) is .Err(.Timeout) {
+            if slot.try_recv() is .Ok(t) {
+                if !t.interrupted && !drain_tape(mut t, millis()) { t.interrupted = true }
+                // The slot outlives this task. There is only one Tape.
+                let _ = slot.send(move t)
+            }
+        }
+    }
+}
+
+priv fn take_back(m: Model, slot: std.sync.Channel<Tape>) -> Tape {
+    if !m.recording { return Tape {} }
+    // No outstanding reader means an immediate transfer. Otherwise wait for
+    // at most one bounded drain. The worker never opens or closes the file.
+    let .Some(t) = (try slot.recv()).ok() else { return Tape { interrupted: true } }
+    t
+}
+
+priv fn lend_tape(move t: Tape, was_recording: bool, mut m: Model, r: Audio,
+        wake: std.sync.Channel<bool>, slot: std.sync.Channel<Tape>) needs { archive.System, transport.Engine } {
+    // A handoff or restart can occur in schedule_audio between the normal
+    // control-loop write and this transfer. Validate the bindings again.
+    if t.file != 0 && !sync_feeds(mut t, m.mix, r) { close_tape(mut t, mut m, false) }
+    if m.recording != was_recording { let _ = wake.send(m.recording) }
+    if m.recording { let _ = slot.send(move t) }
+}
