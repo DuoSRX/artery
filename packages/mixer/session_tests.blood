@@ -144,7 +144,7 @@ test "output levels are independent of recording, other devices and other scenes
 test "output settings migrate and reject ambiguous or invalid destinations" {
     let legacy = "{\"scenes\":[{\"name\":\"Gaming\"},{\"name\":\"Everyday\"},{\"name\":\"Focus\"},{\"name\":\"Studio\"}]}"
     let .Some(s) = decode(legacy) else { assert false; return }
-    assert scene(s).outputs.len() == 0
+    assert scene(s).outputs.len() == 0 && scene(s).duck_db == 0 && !duck_enabled(s)
     set_output(mut s, OutputLevel { uid: "", level: 30 })
     set_output(mut s, OutputLevel { uid: "out", level: 101 })
     assert scene(s).outputs.len() == 0
@@ -178,4 +178,33 @@ test "legacy key presets migrate to stable physical key codes and malformed maps
     s.prefs.bindings[3] = 0x1000
     let .Some(ok) = decode(std.json.encode(s.prefs)) else { assert false; return }
     assert keymap(ok.prefs)[3] == 0x1000
+}
+
+test "ducking belongs to its scene and affects only other apps on the listening bus" {
+    let s = defaults()
+    let game = Channel { id: "game", level: 80, record: true, send: 75 }
+    let voice = Channel { id: "com.hnc.Discord", level: 70 }
+    let music = Channel { id: "music", exempt: true }
+    assert !duck_enabled(s)
+    duck_depth(mut s, 12)
+    assert duck_enabled(s) && balance.follow_chat(mut s.duck, 20, 0.9, 12)
+    assert effective(s, game) > 0.20 && effective(s, game) < 0.202
+    assert effective(s, voice) == 0.7 && effective(s, music) == 1.0
+    assert recording(game) == 0.75
+    tilt(mut s, -50)
+    assert !duck_enabled(s) && effective(s, game) == 0.4
+    tilt(mut s, 50)
+    assert effective(s, game) == 0.8
+    tilt(mut s, 0)
+    s.prefs.on_demand = true
+    assert !duck_enabled(s) && effective(s, game) == 0.8
+    s.prefs.on_demand = false
+    select(mut s, 1)
+    assert !duck_enabled(s) && scene(s).duck_db == 0 && s.duck.gain == 1.0
+    select(mut s, 0)
+    assert duck_enabled(s) && scene(s).duck_db == 12
+    let .Some(saved) = decode(std.json.encode(s.prefs)) else { assert false; return }
+    assert scene(saved).duck_db == 12 && saved.duck.gain == 1.0
+    s.prefs.scenes[0].duck_db = 99
+    assert !valid(s.prefs)
 }

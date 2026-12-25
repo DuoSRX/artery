@@ -1,0 +1,78 @@
+namespace balance
+
+// The optional chat sidechain lives on the control thread. A hit starts
+// attenuation immediately. The transport's ordinary 10 ms gain ramp handles
+// the attack. Wall time controls the hold and release, even with the UI shut.
+@derive(Copy)
+pub struct Duck {
+    pub gain: f32 = 1.0
+    priv last_hit: u64 = 0
+    priv active: bool = false
+}
+
+pub fn neutral_duck() -> Duck { Duck {} }
+
+pub fn valid_depth(db: u32) -> bool { db == 0 || db == 6 || db == 12 || db == 18 }
+
+priv fn floor_gain(db: u32) -> f32 {
+    match db {
+        6 => 0.5011872,
+        12 => 0.25118864,
+        18 => 0.12589255,
+        _ => 1.0,
+    }
+}
+
+@budget(max_heap_allocs: 0)
+pub fn follow_chat(mut d: Duck, now: u64, raw_peak: f32, db: u32) -> bool {
+    let before = d.gain
+    if db == 0 || !valid_depth(db) || now < d.last_hit {
+        d = Duck {}
+        return before != d.gain
+    }
+    // About -32 dBFS. Only the chosen app's output can trigger the effect.
+    if std.f32.is_finite(raw_peak) && raw_peak >= 0.025 {
+        d.active = true
+        d.last_hit = now
+    }
+    if !d.active { return false }
+    let age = now - d.last_hit
+    if age >= 850 { d = Duck {} }
+    else {
+        let t = if age <= 350 { 0.0 } else { (age - 350).to_f32() / 500.0 }
+        let depth = floor_gain(db)
+        d.gain = depth + (1.0 - depth) * t * t * (3.0 - 2.0 * t)
+    }
+    before != d.gain
+}
+
+test "chat holds across syllables and releases smoothly on a wall clock" {
+    let d = Duck {}
+    assert !follow_chat(mut d, 0, 0.02, 12)
+    assert follow_chat(mut d, 5, 0.8, 12) && d.gain > 0.25 && d.gain < 0.252
+    let quiet = d.gain
+    assert !follow_chat(mut d, 330, 0.0, 12)
+    assert !follow_chat(mut d, 355, 0.025, 12)
+    assert !follow_chat(mut d, 705, 0.0, 12) && d.gain == quiet
+    for i in 1..501u64 {
+        let previous = d.gain
+        let _ = follow_chat(mut d, 705 + i, 0.0, 12)
+        assert d.gain >= previous && d.gain <= 1.0
+    }
+    assert d.gain == 1.0 && !d.active
+}
+
+test "the sidechain never amplifies, never latches and resets on bypass or a clock rewind" {
+    let d = Duck {}
+    let infinity: f32 = 1.0e38 * 10.0
+    for x in [infinity, infinity - infinity, -1.0f32, 0.0] { assert !follow_chat(mut d, 10, x, 12) }
+    for db in [6u32, 12, 18] {
+        assert follow_chat(mut d, 1000, 0.8, db)
+        assert d.gain > 0.12 && d.gain < 0.51
+        assert follow_chat(mut d, 3000, 0.0, db) && d.gain == 1.0
+    }
+    assert !follow_chat(mut d, 4000, 1.0, 11)
+    assert follow_chat(mut d, 4100, 1.0, 6) && follow_chat(mut d, 4200, 1.0, 0)
+    assert follow_chat(mut d, 4300, 1.0, 6) && follow_chat(mut d, 1, 1.0, 6)
+    assert d.gain == 1.0
+}

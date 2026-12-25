@@ -28,6 +28,7 @@ pub struct Scene {
     pub chat: str = "com.hnc.Discord"
     pub chat_name: str = "Discord"
     pub lift: bool = false
+    pub duck_db: u32 = 0
     pub master: u32 = 100
     pub output: str = ""
     pub channels: Vec<Channel> = []
@@ -55,6 +56,7 @@ pub struct Session {
     pub position: i32 = 0
     pub solo: str = ""
     pub quiet: bool = false
+    pub duck: balance.Duck = balance.neutral_duck()
 }
 
 pub fn defaults() -> Session {
@@ -73,6 +75,7 @@ pub fn scene(s: Session) -> view Scene from { s } {
 pub fn select(mut s: Session, index: u64) {
     if index >= s.prefs.scenes.len() || s.prefs.active == index { return }
     s.prefs.active = index
+    s.duck = balance.neutral_duck()
     s.position = 0
     s.solo = ""
     s.quiet = false
@@ -82,6 +85,7 @@ pub fn chat(mut s: Session, id: str, name: str) {
     let i = s.prefs.active
     s.prefs.scenes[i].chat = id.clone()
     s.prefs.scenes[i].chat_name = name.clone()
+    s.duck = balance.neutral_duck()
     s.position = 0
 }
 
@@ -91,6 +95,19 @@ pub fn lift(mut s: Session, on: bool) {
         s.prefs.scenes[i].lift = on
         s.position = 0
     }
+}
+
+pub fn duck_depth(mut s: Session, db: u32) {
+    if !balance.valid_depth(db) { return }
+    let i = s.prefs.active
+    s.prefs.scenes[i].duck_db = db
+    s.duck = balance.neutral_duck()
+}
+
+// On-demand users have explicitly opted out of continuous taps. Keep their
+// saved depth but never open a tap just to drive the detector.
+pub fn duck_enabled(s: Session) -> bool {
+    scene(s).duck_db != 0 && !s.prefs.on_demand && s.position == 0 && s.solo == "" && !s.quiet
 }
 
 pub fn master(mut s: Session, level: u32) {
@@ -161,7 +178,9 @@ pub fn isolate(mut s: Session, id: str) {
 pub fn effective(s: Session, ch: Channel) -> f32 {
     if ch.muted || !ch.listen || (s.solo != "" && s.solo != ch.id) { return 0.0 }
     let mode = if scene(s).lift { balance.Mode.Lift } else { balance.Mode.Headset }
-    balance.target(ch.level.to_f32() / 100.0, group(s, ch), .Listen, mode, s.position)
+    let side = group(s, ch)
+    let base = balance.target(ch.level.to_f32() / 100.0, side, .Listen, mode, s.position)
+    if side == .Other && duck_enabled(s) { base * s.duck.gain } else { base }
 }
 
 pub fn monitor(s: Session, ch: Channel) -> f32 {
