@@ -37,11 +37,18 @@ priv fn refuse(why: str) -> u8 needs { std.sys.Stdio } {
 
 priv fn rehearse(path: str, benchmark: bool) -> u8 needs { std.sys.Stdio, std.sys.Clock, std.Unsafe, driver.System, Table, Lab, Loader } {
     let url = Loader.url(0, path, path.len().to_i64(), 1)
-    let plugin = if url == 0 { 0 } else { Loader.plugin(0, url) }
+    if url == 0 { return refuse("invalid plug-in URL") }
+    defer Lab.release(url)
+    let plugin = Loader.plugin(0, url)
     if plugin == 0 { return refuse("${path} is not a CFPlugIn bundle") }
+    defer Lab.release(plugin)
     let kind = Lab.uuid(0, driver.PLUGIN_TYPE.low, driver.PLUGIN_TYPE.high)
+    if kind == 0 { return refuse("no AudioServerPlugIn type") }
+    defer Lab.release(kind)
     let factories = Loader.factories(kind, plugin)
-    if factories == 0 || Loader.count(factories) != 1 { return refuse("no factory for the AudioServerPlugIn type") }
+    if factories == 0 { return refuse("no factory for the AudioServerPlugIn type") }
+    defer Lab.release(factories)
+    if Loader.count(factories) != 1 { return refuse("expected one AudioServerPlugIn factory") }
     let unknown = Loader.instance(0, Loader.item(factories, 0), kind)
     if unknown == 0 { return refuse("the factory returned nothing") }
 
@@ -52,7 +59,18 @@ priv fn rehearse(path: str, benchmark: bool) -> u8 needs { std.sys.Stdio, std.sy
     say("loaded through CFPlugIn, driver interface found")
 
     let host = adopt(found[0])
-    let accessor = Loader.function(Loader.bundle(plugin), text("ArteryVirtualOutputBoard"))
+    let function = text("ArteryVirtualOutputBoard")
+    if function == 0 { let _ = host.close(); return refuse("no board symbol name") }
+    defer Lab.release(function)
+    let outcome = exercise(host, Loader.function(Loader.bundle(plugin), function), benchmark)
+    if host.close() != 0 { return refuse("references were left over") }
+    if outcome != 0 { return outcome }
+    say("device hidden and driver released, rehearsal passed")
+    0
+}
+
+priv fn exercise(host: FakeHost, accessor: u64, benchmark: bool) -> u8
+        needs { std.sys.Stdio, std.sys.Clock, std.Unsafe, driver.System, Table, Lab } {
     if accessor == 0 { return refuse("the bundle does not export its board") }
     let board = Table.board(accessor, host.this)
 
@@ -105,8 +123,6 @@ priv fn rehearse(path: str, benchmark: bool) -> u8 needs { std.sys.Stdio, std.sy
     for app in apps { if host.disconnect(app.client) != driver.OK { return refuse("${app.name} could not leave") } }
     let _ = host.set(driver.PLUGIN, driver.SHOWN, "", 0.0)
     if host.word(driver.PLUGIN, driver.DEVICE_LIST) != 0 { return refuse("the device stayed behind") }
-    if host.close() != 0 { return refuse("references were left over") }
-    say("device hidden and driver released, rehearsal passed")
     0
 }
 
