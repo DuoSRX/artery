@@ -171,3 +171,26 @@ test "one missing producer callback exhausts the short reserve and only that rea
         assert !follow_route(mut invalid, board, 0, mut scratch, mut out) && all_near(out, 0.0, 0.0)
     } }
 }
+
+test "a backwards timeline jump without a clock restart recovers instead of latching silence" {
+    provide { std.Unsafe } { provide { driver.System, driver.Exports, Table, Lab } {
+        let h = build()
+        defer h.close()
+        let board = Table.board(driver.Exports.board().raw(), h.this)
+        let f = Follower { reserve: 512 }
+        let scratch = constant(MAX_PULL + 8, 0.0, 0.0)
+        let out = constant(256, 0.0, 0.0)
+        assert h.connect(5, 100, MUSIC) == driver.OK
+        let high = constant(2048, 0.5, -0.5)
+        assert h.play(5, 8192.0, mut high) == driver.OK
+        assert follow_route(mut f, board, 0, mut scratch, mut out)
+        // Producer jumps backwards without StopIO/StartIO (same TIMELINE generation).
+        let low = constant(1024, 0.25, -0.25)
+        assert h.play(5, 1024.0, mut low) == driver.OK
+        assert !follow_route(mut f, board, 0, mut scratch, mut out) && all_near(out, 0.0, 0.0)
+        // Once fresh frames fill past the new lower mark + reserve, playback resumes.
+        assert h.play(5, 2048.0, mut low) == driver.OK
+        assert follow_route(mut f, board, 0, mut scratch, mut out)
+        assert all_near(out[256..], 0.25, -0.25)
+    } }
+}

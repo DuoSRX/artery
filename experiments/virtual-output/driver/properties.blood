@@ -43,6 +43,7 @@ priv enum Value {
 
 /// Every fixed property in one place, which `HasProperty`, the size and the data all come from.
 priv fn describe(object: u32, address: Address, shown: bool, running: bool) -> Value {
+    if address.element != 0 { return .Missing }
     match object {
         1 => match address.selector {
             0x62636c73 => .Word(0x616f626a) // 'bcls': 'aobj'
@@ -68,16 +69,16 @@ priv fn describe(object: u32, address: Address, shown: bool, running: bool) -> V
             0x6c69766e => .Word(1) // 'livn'
             RUNNING => .Word(if running { 1 } else { 0 })
             0x64666c74 => .Word(if address.scope == INPUT { 0 } else { 1 }) // 'dflt'
-            0x73666c74 => .Word(0) // 'sflt', alerts stay elsewhere
-            0x6c746e63 | 0x73616674 => .Word(0) // 'ltnc', 'saft'
+            0x73666c74 => if address.scope == INPUT { .Missing } else { .Word(0) } // 'sflt', alerts stay elsewhere
+            0x6c746e63 | 0x73616674 => if address.scope == INPUT { .Missing } else { .Word(0) } // 'ltnc', 'saft'
             OWNED | 0x73746d23 => .Objects(if address.scope == INPUT { 0 } else { STREAM }) // 'stm#'
             0x6374726c => .Objects(0) // 'ctrl'
             0x6869646e => .Word(0) // 'hidn'
             0x72696e67 => .Word(CLOCK_PERIOD) // 'ring'
             NOMINAL_RATE => .Rate
             0x6e737223 => .Rates // 'nsr#'
-            0x64636832 => .Pair { left: 1, right: 2 } // 'dch2'
-            0x73726e64 => .Stereo // 'srnd'
+            0x64636832 => if address.scope == INPUT { .Missing } else { .Pair { left: 1, right: 2 } } // 'dch2'
+            0x73726e64 => if address.scope == INPUT { .Missing } else { .Stereo } // 'srnd'
             CUSTOM_LIST => .Custom { first: 1, count: 3 }
             _ => .Missing
         }

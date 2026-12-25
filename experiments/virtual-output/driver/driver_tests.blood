@@ -128,3 +128,24 @@ test "strip reuse waits for the last writer of a disconnected client" {
         assert reclaimable(board, i)
     }
 }
+
+test "output-only properties reject input scope and non-zero elements, and late join starts at its own frame" {
+    assert describe(DEVICE, Address { selector: 0x64636832, scope: INPUT }, true, false) is .Missing
+    assert describe(DEVICE, Address { selector: 0x73726e64, scope: INPUT }, true, false) is .Missing
+    assert describe(DEVICE, Address { selector: 0x6c746e63, scope: INPUT }, true, false) is .Missing
+    assert describe(DEVICE, Address { selector: 0x64636832, scope: OUTPUT, element: 1 }, true, false) is .Missing
+    provide { std.Unsafe, System } {
+        let board = new_board()
+        assert board != 0
+        defer { let _ = System.unmap(board, BOARD_BYTES) }
+        let .Some(s) = claim_strip(board, "Late") else { assert false; return }
+        assert open_lane(board, 8, 50, s)
+        let lane = find_lane(board, 8)
+        System.store32(lane + IO, 1, RELEASE)
+        let buf = System.aligned(128, 1024)
+        defer System.free(buf)
+        let _ = System.fill(buf, 0, 1024)
+        assert process(board, 8, 1024, 64, buf)
+        assert System.load64(lane + START, ACQUIRE) == 1024 && System.load64(lane + END, ACQUIRE) == 1088
+    }
+}

@@ -59,7 +59,7 @@ priv fn follow_route(mut f: Follower, board: u64, route: u32, mut work: [f32], m
         f.fade = START_FADE
     }
     if end < f.cursor || end - f.cursor >= driver.HISTORY_FRAMES {
-        f = Follower { reserve, generation: clock, earliest: std.num.max(end, f.cursor) }
+        f = Follower { reserve, generation: clock, earliest: end }
         return false
     }
 
@@ -75,7 +75,7 @@ priv fn follow_route(mut f: Follower, board: u64, route: u32, mut work: [f32], m
     let _ = driver.mix(board, route, first, mut work[..2 * needed])
     let after = driver.newest(board)
     if after < end || after - first > driver.HISTORY_FRAMES || driver.timeline(board) != clock {
-        f = Follower { reserve, generation: clock, earliest: std.num.max(end, after) }
+        f = Follower { reserve, generation: clock, earliest: after }
         return false
     }
     for i in 0..frames {

@@ -53,6 +53,7 @@ priv const END: u64 = 152
 priv const RELAXED: i32 = 0
 priv const ACQUIRE: i32 = 2
 priv const RELEASE: i32 = 3
+priv const SEQ_CST: i32 = 5
 
 /// Memory, clock, lock and atomics, straight from libSystem. A companion provides it to read a board.
 pub shareable extern service System {
@@ -65,10 +66,12 @@ pub shareable extern service System {
     priv fn timebase(@ptr mut ratio: [u32]) -> i32 = "mach_timebase_info"
     priv fn lock(address: u64) = "os_unfair_lock_lock"
     priv fn unlock(address: u64) = "os_unfair_lock_unlock"
+    priv fn yield_now() -> i32 = "sched_yield"
     priv fn load32(address: u64, order: i32) -> u32 = "__atomic_load_4"
     priv fn load64(address: u64, order: i32) -> u64 = "__atomic_load_8"
     priv fn store32(address: u64, value: u32, order: i32) = "__atomic_store_4"
     priv fn store64(address: u64, value: u64, order: i32) = "__atomic_store_8"
+    priv fn cas32(address: u64, @ptr mut expected: [u32], desired: u32, success: i32, failure: i32) -> bool = "__atomic_compare_exchange_4"
     priv fn add32(address: u64, value: u32, order: i32) -> u32 = "__atomic_fetch_add_4"
     priv fn sub32(address: u64, value: u32, order: i32) -> u32 = "__atomic_fetch_sub_4"
     priv fn add64(address: u64, value: u64, order: i32) -> u64 = "__atomic_fetch_add_8"
@@ -115,7 +118,7 @@ priv fn reclaimable(board: u64, index: u32) -> bool needs { System } {
     for i in 0..LANES {
         let lane = lane_at(board, i)
         if System.load32(lane + STRIP, RELAXED) != index { continue }
-        if System.load32(lane + CLIENT, ACQUIRE) != 0 || System.load32(lane + WRITERS, ACQUIRE) != 0 { return false }
+        if System.load32(lane + CLIENT, SEQ_CST) != 0 || System.load32(lane + WRITERS, SEQ_CST) != 0 { return false }
     }
     true
 }
@@ -161,9 +164,8 @@ priv fn release_writer(lane: u64) needs { System } {
 }
 
 priv fn claim_writer(lane: u64) -> bool needs { System } {
-    if System.add32(lane + WRITERS, 1, ACQUIRE) == 0 { return true }
-    release_writer(lane)
-    false
+    let expected: [u32; 1] = [0]
+    System.cas32(lane + WRITERS, mut expected, 1, SEQ_CST, ACQUIRE)
 }
 
 priv fn clear_audio(lane: u64) needs { std.Unsafe, System } {
@@ -194,7 +196,7 @@ priv fn open_lane(board: u64, client: u32, pid: i32, strip: u32) -> bool needs {
 priv fn close_lane(board: u64, client: u32) -> bool needs { System } {
     let lane = find_lane(board, client)
     if lane == 0 { return false }
-    System.store32(lane + CLIENT, 0, RELEASE)
+    System.store32(lane + CLIENT, 0, SEQ_CST)
     System.store32(lane + IO, 0, RELEASE)
     true
 }
@@ -247,7 +249,7 @@ priv fn writer_for(board: u64, client: u32) -> u64 needs { System } {
         let epoch = System.load64(lane + EPOCH, ACQUIRE)
         if System.load32(lane + CLIENT, ACQUIRE) != client { continue }
         if !claim_writer(lane) { return 0 }
-        if System.load64(lane + EPOCH, ACQUIRE) == epoch && System.load32(lane + CLIENT, ACQUIRE) == client
+        if System.load64(lane + EPOCH, ACQUIRE) == epoch && System.load32(lane + CLIENT, SEQ_CST) == client
             && System.load32(lane + IO, ACQUIRE) != 0 { return lane }
         release_writer(lane)
         return 0
@@ -278,9 +280,9 @@ priv fn process(board: u64, client: u32, at: u64, frames: u64, samples: u64) -> 
     }
 
     let from = System.load64(lane + END, RELAXED)
-    if at < from || at - from > MAX_FRAMES {
-        // A new clock timeline or a long pause. Nothing from before it can be read again. END goes
-        // first, so that a reader in the middle of a copy notices before its slots are used again.
+    if from == 0 || at < from || at - from > MAX_FRAMES {
+        // First callback on a fresh lane, a new clock timeline or a long pause. Nothing from before
+        // it can be read again. END goes first so a reader in the middle of a copy notices early.
         System.store64(lane + END, 0, RELEASE)
         System.store64(lane + START, at, RELEASE)
         let _ = System.add64(lane + EPOCH, 1, RELEASE)
@@ -325,7 +327,8 @@ pub fn newest(board: u64) -> u64 needs { std.Unsafe, System } {
 pub fn mix(board: u64, route: u32, from: u64, mut out: [f32]) -> u32 needs { std.Unsafe, System } {
     for x in mut out { x = 0.0 }
     let frames = std.num.min(out.len() / 2, HISTORY_FRAMES)
-    if board == 0 || from >= 9007199254740992 || System.load64(board, ACQUIRE) != MAGIC { return 0 }
+    let gen = timeline(board)
+    if gen == 0 || from >= 9007199254740992 { return 0 }
     let heard: u32 = 0
     for index in 0..LANES {
         let lane = lane_at(board, index)
@@ -359,6 +362,10 @@ pub fn mix(board: u64, route: u32, from: u64, mut out: [f32]) -> u32 needs { std
             next += count
         }
         if next > first { heard += 1 }
+    }
+    if timeline(board) != gen {
+        for x in mut out { x = 0.0 }
+        return 0
     }
     heard
 }
