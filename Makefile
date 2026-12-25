@@ -49,9 +49,9 @@ $(APP)/Contents/_CodeSignature/CodeResources: .build/Artery .build/ArteryProbe .
 	codesign --force --sign "$(SIGN_IDENTITY)" --identifier com.duosrx.artery.probe "$$bin/ArteryProbe"; \
 	codesign --force --sign "$(SIGN_IDENTITY)" "$$app"; \
 	codesign --verify --strict --deep "$$app"; \
-	if test -e "$(APP)"; then mv "$(APP)" "$$stage/previous.app"; fi; \
+	if test -e "$(APP)" || test -L "$(APP)"; then mv "$(APP)" "$$stage/previous.app"; fi; \
 	if ! mv "$$app" "$(APP)"; then \
-		trap - EXIT; test ! -d "$$stage/previous.app" || mv "$$stage/previous.app" "$(APP)"; exit 1; \
+		if test -e "$$stage/previous.app" || test -L "$$stage/previous.app"; then mv "$$stage/previous.app" "$(APP)" || { trap - EXIT; exit 1; }; fi; exit 1; \
 	fi
 	@echo "Built $(APP)"
 
