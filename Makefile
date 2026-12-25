@@ -81,7 +81,7 @@ package: build
 	hdiutil verify -quiet "$$tmp/$$base.dmg"; \
 	(cd "$$tmp"; shasum -a 256 "$$base.zip" "$$base.dmg" > SHA256SUMS); \
 	mv "$$tmp/$$base.zip" "$$tmp/$$base.dmg" "$$tmp/SHA256SUMS" dist/; \
-	cd dist; shasum -a 256 -c SHA256SUMS
+	(cd dist; shasum -a 256 -c SHA256SUMS)
 
 run: build
 	open $(APP)
