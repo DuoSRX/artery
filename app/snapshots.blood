@@ -52,6 +52,7 @@ priv fn snapshot(kind: str, path: str) -> bool needs { paint.Native, catalog.Nat
         mixer.set_output(mut m.mix, mixer.OutputLevel { uid: "builtin", level: 57, muted: true })
         if kind == "outputs" { show_outputs(mut m) }
     }
+    if kind == "output-keys" { key_down(mut m, 31, 0); key_down(mut m, 125, 0); key_down(mut m, 123, 0) }
     if kind == "send" { popup(mut m, .Send, 0.0, 0.0) }
     if kind == "record" { ask_record(mut m) }
     if kind == "recording" { m.recording = true; m.now = 376000 }

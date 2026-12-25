@@ -628,3 +628,55 @@ test "bypass dismisses a pending recording and releases its prepared tap" {
         assert r.links.is_empty()
     }
 }
+
+test "O starts on the main output and keyboard focus follows the selected device across pages" {
+    for view in [PANEL, PATCH] {
+        let m = demo()
+        switch_view(mut m, view)
+        for i in 0..5 { m.outputs.push(Output { uid: "extra$i", name: "Screen" }) }
+        mixer.device(mut m.mix, "extra3")
+        m.mix.prefs.volume_step = 2
+        key_down(mut m, 31, 0)
+        assert m.menu.kind == .Outputs && m.menu.cursor == 6 && m.menu.first == 2 && m.menu.key_focus
+        key_down(mut m, 125, 0)
+        assert m.menu.cursor == 7 && m.menu.first == 3
+        key_down(mut m, 123, 0)
+        key_down(mut m, 27, 0)
+        key_down(mut m, 46, 0)
+        assert mixer.output_level(m.mix, "extra4").level == 96
+        assert mixer.output_level(m.mix, "extra4").muted
+        key_down(mut m, 46, 0x100000)
+        assert mixer.output_level(m.mix, "extra4").muted
+        key_down(mut m, 124, 0)
+        assert mixer.output_level(m.mix, "extra4").level == 98
+        assert mixer.output_level(m.mix, "extra3").level == 100
+        for _ in 0..10 { key_down(mut m, 126, 0) }
+        assert m.menu.first == 0 && m.menu.cursor == 0
+        key_down(mut m, 36, 0)
+        assert m.menu.kind == .None && m.mix.position == 0 && mixer.scene(m.mix).master == 76
+        assert current(m).level == 60 && current(m).send == 100 && !current(m).muted
+        ingest_devices(mut m, [])
+        key_down(mut m, 31, 0)
+        for code in [125u32, 46, 123, 36] { key_down(mut m, code, 0) }
+        assert m.menu.kind == .None
+    }
+}
+
+test "the app inspector and its send are reachable by keyboard without changing listening volume" {
+    let m = demo()
+    key_down(mut m, 34, 0)
+    assert m.menu.kind == .Details
+    for _ in 0..3 { key_down(mut m, 125, 0) }
+    key_down(mut m, 36, 0)
+    assert m.menu.kind == .Send
+    key_down(mut m, 123, 0)
+    key_down(mut m, 27, 0)
+    key_down(mut m, 124, 0)
+    assert current(m).send == 95 && current(m).level == 60 && m.mix.position == 0
+    key_down(mut m, 36, 0)
+    assert m.menu.kind == .None
+    for mods in [0x100000u32, 0x40000, 0x80000] {
+        for code in [46u32, 1, 31, 34, 24] { key_down(mut m, code, mods) }
+    }
+    assert m.menu.kind == .None && !current(m).muted && current(m).level == 60 && m.mix.solo == ""
+}

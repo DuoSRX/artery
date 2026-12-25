@@ -231,18 +231,24 @@ priv fn nudge_output(mut m: Model, i: u64, dir: i32) {
     save_level(mut m, move o)
 }
 
+priv fn nudge_send(mut m: Model, dir: i32) {
+    let ch = current(m)
+    if ch.id == "" || ch.bypassed { return }
+    ch.send = stepped(m, ch.send, dir)
+    commit(mut m, move ch, false)
+}
+
 // Only the actual slider accepts changes. Names, icons and surrounding
 // whitespace keep scrolling through the list, even on a short trackpad.
 priv fn scroll_slider(mut m: Model, x: f32, y: f32, dir: i32) -> bool {
     let p = m.menu
     if p.kind == .Send && inside(x, y, p.x + 14.0, p.y + 101.0, 318.0, 43.0) {
-        let ch = current(m)
-        ch.send = stepped(m, ch.send, dir)
-        commit(mut m, move ch, false)
+        nudge_send(mut m, dir)
         return true
     }
     if p.kind == .Outputs && output_row(m, x, y) is .Some(i) {
         if inside(x, y, p.x + 15.0, output_y(m, i) - 13.0, 268.0, 26.0) {
+            m.menu.cursor = i
             nudge_output(mut m, i, dir)
             return true
         }
@@ -307,6 +313,17 @@ priv fn key_down(mut m: Model, key: u32, mods: u32) {
         return
     }
     if settings_page(m.menu.kind) { settings_key(mut m, key, mods); return }
+    if m.menu.kind == .Outputs {
+        if (mods & 0x1c0000) == 0 { output_key(mut m, key) }
+        return
+    }
+    if m.menu.kind == .Send {
+        if (mods & 0x1c0000) != 0 { return }
+        if key == 123 || key == 27 { nudge_send(mut m, -1) }
+        if key == 124 || key == 24 { nudge_send(mut m, 1) }
+        if key == 36 { dismiss(mut m) }
+        return
+    }
     if m.menu.kind != .None {
         if key == 125 || key == 126 { menu_step(mut m, key == 125) }
         if m.menu.kind == .Record && (key == 36 || key == 49) {
@@ -314,16 +331,23 @@ priv fn key_down(mut m: Model, key: u32, mods: u32) {
             return
         }
         if key == 36 {
-            if m.menu.kind == .Send || m.menu.kind == .Outputs { m.menu = Popup {} }
-            else if option_count(m, m.menu.kind) > 0 { choose(mut m, m.menu.cursor) }
+            if option_count(m, m.menu.kind) > 0 { choose(mut m, m.menu.cursor) }
         }
+        return
+    }
+    if key == 43 && command { popup(mut m, .Options, 0.0, 0.0); return }
+    if (mods & 0x1c0000) != 0 { return }
+    if key == 31 {
+        let primary = device_index(m.outputs, mixer.scene(m.mix).output) ?? 0
+        show_outputs(mut m)
+        select_output(mut m, primary)
         return
     }
     if key == 123 || key == 124 { adjust_dial(mut m, if key == 123 { -5 } else { 5 }) }
     if key == 29 || key == 82 { adjust_dial(mut m, 0) }
     if key == 48 { switch_view(mut m, if m.view_id == PANEL { PATCH } else { PANEL }); return }
-    if key == 43 && command { popup(mut m, .Options, 0.0, 0.0); return }
     if m.selected >= m.sources.len() { return }
+    if key == 34 { popup(mut m, .Details, 110.0, 220.0); return }
     if key == 125 && m.selected + 1 < m.sources.len() { m.selected += 1; focus(mut m) }
     if key == 126 && m.selected > 0 { m.selected -= 1; focus(mut m) }
     if current(m).bypassed {

@@ -83,6 +83,8 @@ Open the gear in either view or press **⌘,**. **General** includes pins, toolt
 | **−** / **+** | Adjust the selected app |
 | **M** / **S** | Toggle mute or solo |
 | **Return** | Choose the selected app’s output |
+| **I** | Open the selected app’s options. In Recording level, use **←** or **→** to adjust the send. |
+| **O** | Open Output volumes. Use **↑** and **↓** to select, **←** and **→** to adjust, and **M** to mute. |
 | **←** / **→** / **0** | Favor chat, favor other apps or center |
 | **Tab** | Switch views or switch Settings tabs |
 | **Space** or **Return** in Record | Toggle the highlighted source |

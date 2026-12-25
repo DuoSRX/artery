@@ -54,6 +54,7 @@ priv struct Popup {
     first: u64 = 0
     cursor: u64 = 0
     listening: Option<u64> = .None
+    key_focus: bool = false
 }
 
 priv struct Model {

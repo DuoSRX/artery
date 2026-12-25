@@ -34,7 +34,7 @@ priv fn channel_hint(m: Model, i: u64, action: u32) -> Option<Hint> {
             if a.health == .Opening { return hint("${a.name} · Connecting", "Waiting for an audio signal. Try playing sound.") }
             if direct(m, ch) { return hint("${a.name} · Direct", "Audio goes through macOS until you adjust it.") }
             if ch.exempt { return hint("${a.name} · Excluded from balance", "Click to let the chat dial control this app again.") }
-            hint("${a.name} · App settings", "Choose chat, balance, recording send or bypass.")
+            hint("${a.name} · App settings · I", "Choose chat, balance, recording send or bypass.")
         },
     }
 }
@@ -132,7 +132,7 @@ priv fn control_hint(m: Model) -> Option<Hint> {
         return hint("Keep $name on top", "Stay visible while you use another app.")
     }
     if on_gear(m, x, y) { return hint("Settings · ⌘,", "Window behavior, audio and global shortcuts.") }
-    if on_outputs(m, x, y) { return hint("Output volumes", "Set volume and mute for each listening device.") }
+    if on_outputs(m, x, y) { return hint("Output volumes · O", "Set volume and mute for each listening device.") }
     if on_record(m, x, y) {
         if m.recording { return hint("Stop recording", "Finish the stereo WAV in Music/Artery.") }
         return hint("Record apps", "Choose the apps to save. No microphone audio.")

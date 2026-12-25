@@ -21,6 +21,28 @@ priv fn show_outputs(mut m: Model) {
     m.menu.y = (height(m).to_f32() - m.menu.height) * 0.5
 }
 
+priv fn select_output(mut m: Model, i: u64) {
+    if i >= m.outputs.len() { return }
+    m.menu.cursor = i
+    m.menu.key_focus = true
+    if i < m.menu.first { m.menu.first = i }
+    if i >= m.menu.first + OUTPUT_ROWS { m.menu.first = i + 1 - OUTPUT_ROWS }
+    m.dirty = true
+}
+
+priv fn output_key(mut m: Model, key: u32) {
+    if key == 36 { dismiss(mut m); return }
+    if m.outputs.is_empty() || m.drag != .None { return }
+    let i = m.menu.cursor
+    if key == 125 && i + 1 < m.outputs.len() { i += 1 }
+    if key == 126 && i > 0 { i -= 1 }
+    if i >= m.outputs.len() { return }
+    select_output(mut m, i)
+    if key == 46 { toggle_output(mut m, i) }
+    if key == 123 || key == 27 { nudge_output(mut m, i, -1) }
+    if key == 124 || key == 24 { nudge_output(mut m, i, 1) }
+}
+
 priv fn output_row(m: Model, x: f32, y: f32) -> Option<u64> {
     let p = m.menu
     if p.kind != .Outputs || !inside(x, y, p.x + 10.0, p.y + 77.0, 326.0, OUTPUT_ROW * OUTPUT_ROWS.to_f32()) { return .None }
@@ -67,6 +89,7 @@ priv fn drag_output(mut m: Model, i: u64, x: f32) {
 priv fn page_outputs(mut m: Model, forward: bool) {
     if forward && m.menu.first + OUTPUT_ROWS < m.outputs.len() { m.menu.first += 1 }
     if !forward && m.menu.first > 0 { m.menu.first -= 1 }
+    m.menu.cursor = std.num.clamp(m.menu.cursor, m.menu.first, m.menu.first + OUTPUT_ROWS - 1)
     m.dirty = true
 }
 
@@ -79,6 +102,8 @@ priv fn outputs_press(mut m: Model, x: f32, y: f32) {
         return
     }
     if output_row(m, x, y) is .Some(i) {
+        m.menu.cursor = i
+        m.menu.key_focus = false
         if dx >= 289.0 { toggle_output(mut m, i) }
         else if y >= output_y(m, i) - 15.0 { drag_output(mut m, i, x) }
     } else if dx >= 270.0 && dy >= p.height - 46.0 { page_outputs(mut m, dx >= 302.0) }
@@ -112,6 +137,10 @@ priv fn draw_outputs(c: u64, m: Model) needs { paint.Native } {
         let o = mixer.output_level(m.mix, device.uid)
         let cy = output_y(m, i)
         let active = main is .Some(j) && j == i
+        if p.key_focus && p.cursor == i {
+            paint.rect(c, x + 12.0, cy - 40.0, 322.0, 60.0, 9.0, 0x22ff5249)
+            paint.stroke(c, x + 12.0, cy - 40.0, 322.0, 60.0, 9.0, 1.0, 0x99ff8b76)
+        }
         paint.line(c, x + 19.0, cy - 41.0, x + 327.0, cy - 41.0, 0.7, DIM)
         glyph(c, x + 31.0, cy - 22.0, 17.0, output_symbol(device.name), if active { HOT } else { SUB })
         label(c, x + 49.0, cy - 22.0, if active { 123.0 } else { 160.0 }, device.name, 13.0, 1, INK)
@@ -125,7 +154,8 @@ priv fn draw_outputs(c: u64, m: Model) needs { paint.Native } {
         label(c, x + 21.0, fy, 246.0, "Outputs ${p.first + 1}–$end of $count", 12.0, 0, SUB)
         draw_pages(c, x + 290.0, fy, p.first > 0, end < count)
     } else {
-        label(c, x + 21.0, fy, 305.0, "Saved per scene  ·  Recording is unaffected.", 12.0, 0, SUB)
+        let footer = if p.key_focus { "↑ ↓  Select     ← →  Volume     M  Mute" } else { "Saved per scene  ·  Recording is unaffected." }
+        label(c, x + 21.0, fy, 305.0, footer, 12.0, 0, SUB)
     }
 }
 
