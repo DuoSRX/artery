@@ -106,7 +106,7 @@ priv fn on_should_close(this: u64, _cmd: u64, _window: u64) -> bool {
 priv fn on_resign(this: u64, _cmd: u64, note: u64) {
     provide { Native } {
         let host = host_of(this)
-        if host == 0 || get(host, SHOWN) != 1 || get(host, PENDING) != 0 { return }
+        if host == 0 || get(host, SHOWN) != 1 || get(host, PENDING) != 0 || panel_pinned(host) { return }
         if call(note, c"object") != get(host, PANEL) { return }
         // The pointer often rests on the icon, so only a press there leaves the panel to its click.
         let pressed = call(cls(c"NSEvent"), c"pressedMouseButtons") != 0
@@ -150,7 +150,7 @@ priv fn on_reopen(this: u64, _cmd: u64, _app: u64, _visible: bool) -> bool {
 priv fn on_outside(block: u64, _event: u64) {
     provide { Native } {
         let host = get(block, 4)
-        if host != 0 && get(host, SHOWN) == 1 && !over_icon(host) { dismiss(host) }
+        if host != 0 && get(host, SHOWN) == 1 && !panel_pinned(host) && !over_icon(host) { dismiss(host) }
     }
 }
 

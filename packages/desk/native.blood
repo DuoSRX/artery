@@ -111,7 +111,8 @@ priv const HEAD: u64 = 21
 priv const TAIL: u64 = 22
 priv const BLOCK: u64 = 24 // an Objective-C block literal and its descriptor, 7 words
 priv const ANCHOR_UNTIL: u64 = 31 // first layout may precede the menu bar
-priv const SLOTS: u64 = 32
+priv const PINS: u64 = 32
+priv const SLOTS: u64 = 33
 
 priv const RING: u64 = 64
 priv const EVENT_BYTES: u64 = 24

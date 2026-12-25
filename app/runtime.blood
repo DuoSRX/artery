@@ -135,6 +135,7 @@ priv fn control_loop(host: u64, preview: bool, jobs: std.sync.Channel<Job>, resu
             desk.hide_overlay(host)
             hud_until = 0
         }
+        desk.keep_on_top(host, desk.Pins { mixer: m.mix.prefs.pin_mixer, patchbay: m.mix.prefs.pin_patchbay })
         if m.view_id != shown {
             shown = m.view_id
             desk.show(host, shown, width(m), height(m))

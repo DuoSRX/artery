@@ -186,3 +186,20 @@ test "the Lift ceiling remains visible when a favored fader is already at unity"
     adjust_dial(mut m, 0)
     assert gain_label(m, current(m)) == "100%"
 }
+
+test "each pin stays with its window across views and scene changes" {
+    let m = demo()
+    click(mut m, 321.0, 634.0)
+    assert pinned(m) && m.changed && !m.enabled
+    switch_view(mut m, PATCH)
+    assert !pinned(m)
+    click(mut m, 178.0, 32.0)
+    assert pinned(m) && m.mix.prefs.pin_mixer
+    mixer.select(mut m.mix, 2)
+    switch_view(mut m, PANEL)
+    assert pinned(m)
+    click(mut m, 321.0, 634.0)
+    assert !pinned(m) && m.mix.prefs.pin_patchbay
+    key_down(mut m, 53, 0)
+    assert m.view_id == 0
+}

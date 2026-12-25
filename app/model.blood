@@ -94,6 +94,18 @@ priv fn width(m: Model) -> u32 { if m.view_id == PATCH { PATCH_W } else { PANEL_
 priv fn height(m: Model) -> u32 { if m.view_id == PATCH { PATCH_H } else { PANEL_H } }
 priv fn slots(m: Model) -> u64 { if m.view_id == PATCH { RACK } else { PAGE } }
 
+priv fn pinned(m: Model) -> bool {
+    if m.view_id == PATCH { m.mix.prefs.pin_patchbay } else { m.mix.prefs.pin_mixer }
+}
+
+priv fn toggle_pin(mut m: Model) {
+    let on = !pinned(m)
+    if m.view_id == PATCH { m.mix.prefs.pin_patchbay = on }
+    else { m.mix.prefs.pin_mixer = on }
+    m.changed = true
+    m.dirty = true
+}
+
 priv fn notify(mut m: Model, value: str) {
     m.banner = value.clone()
     m.banner_until = m.now + 3200

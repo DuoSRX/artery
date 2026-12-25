@@ -136,8 +136,7 @@ priv fn press_panel(mut m: Model, x: f32, y: f32) {
     if y >= 610.0 {
         if m.recording && x >= 211.0 && x < 295.0 { ask_record(mut m); return }
         if x >= 347.0 { popup(mut m, .Options, 136.0, 415.0) }
-        else if x >= 296.0 { request_enable(mut m) }
-        else { switch_view(mut m, PATCH) }
+        else if x < 296.0 { switch_view(mut m, PATCH) }
     }
 }
 
@@ -180,6 +179,7 @@ priv fn press(mut m: Model, x: f32, y: f32) {
     m.dirty = true
     m.banner_until = 0
     if m.menu.kind != .None { menu_press(mut m, x, y); return }
+    if on_pin(m, x, y) { toggle_pin(mut m); return }
     if m.view_id == PANEL { press_panel(mut m, x, y) }
     else if m.view_id == PATCH { press_patch(mut m, x, y) }
 }

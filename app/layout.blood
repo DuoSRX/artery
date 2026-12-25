@@ -34,6 +34,13 @@ priv fn fraction(x: f32, left: f32, right: f32) -> u32 {
     std.f32.round(std.f32.clamp((x - left) / (right - left), 0.0, 1.0) * 100.0).to_u32()
 }
 
+priv fn pin_x(m: Model) -> f32 { if m.view_id == PATCH { 178.0 } else { 321.0 } }
+priv fn pin_y(m: Model) -> f32 { if m.view_id == PATCH { 32.0 } else { 634.0 } }
+
+priv fn on_pin(m: Model, x: f32, y: f32) -> bool {
+    inside(x, y, pin_x(m) - 17.0, pin_y(m) - 17.0, 34.0, 34.0)
+}
+
 priv fn row_at(m: Model, x: f32, y: f32) -> Option<u64> {
     for row in 0..slots(m) {
         let i = m.first + row

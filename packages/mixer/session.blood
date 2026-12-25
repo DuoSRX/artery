@@ -31,6 +31,8 @@ pub struct Settings {
     pub active: u64 = 0
     pub scenes: Vec<Scene>
     pub reduce_motion: bool = false
+    pub pin_mixer: bool = false
+    pub pin_patchbay: bool = false
     pub shortcuts: u32 = 0
     pub shortcut_overlay: bool = true
 }

@@ -197,6 +197,25 @@ pub fn shortcuts(host: u64, preset: u32) -> bool needs { Native } {
     true
 }
 
+priv fn panel_pinned(host: u64) -> bool needs { Native } { get(host, PINS) & 1 != 0 }
+
+@derive(Copy)
+pub struct Pins { pub mixer: bool, pub patchbay: bool }
+
+/// The mixer is already a status-level panel, but usually closes when it
+/// loses focus. The patchbay is a normal titled window until pinned.
+pub fn keep_on_top(host: u64, pins: Pins) needs { Native } {
+    if host == 0 || Native.on_main() == 0 { return }
+    let flags: u64 = (if pins.mixer { 1 } else { 0 }) | (if pins.patchbay { 2 } else { 0 })
+    if get(host, PINS) == flags { return }
+    let pool = Native.pool_push()
+    defer Native.pool_pop(pool)
+    set(host, PINS, flags)
+    let board = get(host, BOARD)
+    tell1(board, c"setLevel:", if pins.patchbay { 3 } else { 0 }) // NSFloatingWindowLevel, NSNormalWindowLevel
+    if get(host, SHOWN) == 1 && get(host, PENDING) == 0 { watch_outside(host, !pins.mixer) }
+}
+
 /// Reports clicks in other apps, which a non-activating panel would not hear about.
 priv fn watch_outside(host: u64, on: bool) needs { Native } {
     let events = cls(c"NSEvent")
@@ -298,7 +317,7 @@ priv fn reveal(host: u64) needs { Native } {
         let panel = get(host, PANEL)
         tell(panel, c"orderFrontRegardless")
         tell(panel, c"makeKeyWindow")
-        watch_outside(host, true)
+        watch_outside(host, !panel_pinned(host))
         flag(get(host, BUTTON), c"highlight:", true)
     } else {
         flag(app, c"activateIgnoringOtherApps:", true)

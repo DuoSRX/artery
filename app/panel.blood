@@ -7,6 +7,17 @@ priv fn clock_label(m: Model) -> str {
     "${a / 10}${a % 10}:${b / 10}${b % 10}"
 }
 
+priv fn draw_pin(c: u64, m: Model) needs { paint.Native } {
+    let x = pin_x(m)
+    let y = pin_y(m)
+    let on = pinned(m)
+    let hot = m.menu.kind == .None && on_pin(m, m.x, m.y)
+    if on || hot {
+        paint.rect(c, x - 14.0, y - 14.0, 28.0, 28.0, 8.0, if on { 0x39ff453a } else { 0x16ffffff })
+    }
+    glyph(c, x, y, 17.0, if on { "pin.fill" } else { "pin" }, if on { 0xffff7461 } else { SUB })
+}
+
 priv fn heading(c: u64, m: Model) needs { paint.Native } {
     let board = m.view_id == PATCH
     let scene_x: f32 = if board { 493.0 } else { 266.0 }
@@ -27,6 +38,7 @@ priv fn heading(c: u64, m: Model) needs { paint.Native } {
     center(c, scene_x + 57.0, cy, 66.0, mixer.scene(m.mix).name, 12.0, 1, INK)
     chevron(c, scene_x + 97.0, cy, SUB)
     if board {
+        draw_pin(c, m)
         let recording = m.recording
         chip(c, 367.0, cy - 15.0, 116.0, 30.0, over(m, 367.0, 17.0, 116.0, 30.0), recording)
         if recording { paint.rect(c, 379.0, cy - 5.0, 10.0, 10.0, 2.0, HOT) }
@@ -131,9 +143,8 @@ priv fn panel(mut s: Surface, m: Model) needs { paint.Native } {
         paint.rect(c, 222.0, 629.0, 10.0, 10.0, 2.0, HOT)
         label(c, 239.0, 634.0, 65.0, clock_label(m), 11.0, 3, INK)
     }
-    if over(m, 296.0, 611.0, 50.0, 46.0) { paint.circle(c, 321.0, 634.0, 15.0, 0x16ffffff) }
+    draw_pin(c, m)
     if over(m, 347.0, 611.0, 43.0, 46.0) { paint.circle(c, 365.0, 634.0, 15.0, 0x16ffffff) }
-    glyph(c, 321.0, 634.0, 17.0, "power", if m.enabled { HOT } else { SUB })
     glyph(c, 365.0, 634.0, 19.0, "gearshape", SUB)
     paint.stroke(c, 0.0, 0.0, 396.0, 658.0, PANEL_RADIUS, 1.0, 0x37ffffff)
     paint.copy_pixels(c, mut s.frame)

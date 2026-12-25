@@ -109,3 +109,14 @@ test "atomic save and reload preserve the last good file on invalid edits" {
         assert scene(t).master == 100 && channel(t, "game").level == 60
     }
 }
+
+test "upgrading keeps existing scenes and shortcuts and starts with both windows unpinned" {
+    let s = example()
+    let old = "{\"version\":1,\"active\":0,\"scenes\":${std.json.encode(s.prefs.scenes)},\"shortcuts\":2,\"reduce_motion\":true,\"shortcut_overlay\":false}"
+    let .Some(loaded) = decode(old) else { assert false; return }
+    assert !loaded.prefs.pin_mixer && !loaded.prefs.pin_patchbay && loaded.prefs.shortcuts == 2
+    assert loaded.prefs.reduce_motion && !loaded.prefs.shortcut_overlay && channel(loaded, "game").level == 60
+    loaded.prefs.pin_patchbay = true
+    let .Some(saved) = decode(std.json.encode(loaded.prefs)) else { assert false; return }
+    assert !saved.prefs.pin_mixer && saved.prefs.pin_patchbay
+}
