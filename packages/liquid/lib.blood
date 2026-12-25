@@ -113,13 +113,19 @@ fn frame_for(r: Renderer, width: u32, height: u32, scale: f32, t: f32) -> Option
     let x1: f32 = -1.0e9
     let y0: f32 = 1.0e9
     let y1: f32 = -1.0e9
+    let port_y0: f32 = 1.0e9
+    let port_y1: f32 = -1.0e9
     let span: f32 = 0.0
     for s in r.strands {
         let c = s.cable
         x0 = std.f32.min(x0, std.f32.min(c.ax, c.bx))
         x1 = std.f32.max(x1, std.f32.max(c.ax, c.bx))
-        y0 = std.f32.min(y0, std.f32.min(c.ay, c.by))
-        y1 = std.f32.max(y1, std.f32.max(c.ay, c.by))
+        let lo = std.f32.min(c.ay, c.by)
+        let hi = std.f32.max(c.ay, c.by)
+        y0 = std.f32.min(y0, lo)
+        y1 = std.f32.max(y1, hi)
+        port_y0 = std.f32.min(port_y0, lo)
+        port_y1 = std.f32.max(port_y1, hi)
         span = std.f32.max(span, std.f32.abs(c.bx - c.ax))
     }
     for s in r.specks {
@@ -127,6 +133,8 @@ fn frame_for(r: Renderer, width: u32, height: u32, scale: f32, t: f32) -> Option
         x1 = std.f32.max(x1, s.x)
         y0 = std.f32.min(y0, s.y)
         y1 = std.f32.max(y1, s.y)
+        port_y0 = std.f32.min(port_y0, s.ay)
+        port_y1 = std.f32.max(port_y1, s.ay)
     }
     let w = width.to_f32()
     let h = height.to_f32()
@@ -142,8 +150,8 @@ fn frame_for(r: Renderer, width: u32, height: u32, scale: f32, t: f32) -> Option
     .Some(Frame {
         t, scale,
         unit: 1.08 * fluid,
-        low: y0,
-        high: y1,
+        low: port_y0,
+        high: port_y1,
         left: left - GUARD,
         top: top - GUARD,
         cols: (cols + TILE - 1) / TILE * TILE,

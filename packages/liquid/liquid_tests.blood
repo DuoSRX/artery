@@ -308,6 +308,7 @@ test "falling droplets stay inside the render frame and glow does not wrap rows"
     r.specks.push(Speck { ax: 20.0, ay: 40.0, selected: true, x: 150.0, y: 170.0, vx: 0.0, vy: 0.0, r: 4.0, life: 1.0 })
     let .Some(f) = frame_for(r, 600, 400, 2.0, 0.0) else { assert false; return }
     assert f.top <= 300 && f.top + f.bottom.to_i32() >= 340
+    assert f.low == 40.0 && f.high == 40.0
 
     let g = Grid { cell: 8, cols: 8, rows: 6 }
     let src = std.Vec.filled(g.cols * g.rows, 0.0f32)
