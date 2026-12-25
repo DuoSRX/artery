@@ -15,6 +15,13 @@ pub struct Channel {
 }
 
 @derive(std.Json)
+pub struct OutputLevel {
+    pub uid: str
+    pub level: u32 = 100
+    pub muted: bool = false
+}
+
+@derive(std.Json)
 pub struct Scene {
     pub name: str
     pub chat: str = "com.hnc.Discord"
@@ -23,6 +30,7 @@ pub struct Scene {
     pub master: u32 = 100
     pub output: str = ""
     pub channels: Vec<Channel> = []
+    pub outputs: Vec<OutputLevel> = []
 }
 
 @derive(std.Json)
@@ -90,6 +98,24 @@ pub fn device(mut s: Session, uid: str) {
     s.prefs.scenes[i].output = uid.clone()
 }
 
+// Use the actual stable device UID, never the default-device alias or
+// a transient Core Audio object number. Disconnected devices keep their mix.
+pub fn output_level(s: Session, uid: str) -> OutputLevel {
+    for item in scene(s).outputs {
+        if item.uid == uid { return item.clone() }
+    }
+    OutputLevel { uid: uid.clone() }
+}
+
+pub fn set_output(mut s: Session, move value: OutputLevel) {
+    if value.uid == "" || value.uid.len() > 1024 || value.level > 100 { return }
+    let i = s.prefs.active
+    for item in mut s.prefs.scenes[i].outputs {
+        if item.uid == value.uid { item = value; return }
+    }
+    if s.prefs.scenes[i].outputs.len() < 1024 { s.prefs.scenes[i].outputs.push(value) }
+}
+
 pub fn channel(s: Session, id: str) -> Channel {
     for ch in scene(s).channels {
         if ch.id == id { return ch.clone() }
@@ -136,6 +162,14 @@ pub fn effective(s: Session, ch: Channel) -> f32 {
 pub fn monitor(s: Session, ch: Channel) -> f32 {
     if s.quiet { return 0.0 }
     effective(s, ch) * (scene(s).master.to_f32() / 100.0)
+}
+
+pub fn monitor_at(s: Session, ch: Channel, uid: str) -> f32 {
+    let gain = monitor(s, ch)
+    for item in scene(s).outputs {
+        if item.uid == uid { return if item.muted { 0.0 } else { gain * (item.level.to_f32() / 100.0) } }
+    }
+    gain
 }
 
 // Recording is explicitly opted in per source, independently of listening.

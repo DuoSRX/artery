@@ -27,8 +27,8 @@ priv fn ingest_devices(mut m: Model, devices: [catalog.Device]) {
     m.out_first = 0
     m.rebuild = true
     m.dirty = true
-    if m.menu.kind == .Output || m.menu.kind == .Channel { m.menu = Popup {} }
-    if m.drag == .Cable { m.drag = .None }
+    if m.menu.kind == .Outputs || m.menu.kind == .Output || m.menu.kind == .Channel { m.menu = Popup {} }
+    if m.drag == .Cable || m.drag == .OutputFader { m.drag = .None }
 }
 
 priv fn add_sources(mut m: Model, apps: [catalog.App], playing: bool) {

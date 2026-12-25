@@ -40,8 +40,10 @@ priv fn smoke_views() -> bool needs { paint.Native, std.sys.Clock, std.sys.Stdio
     if current(m).output != "builtin" || current(m).level != 100 { return false }
     handle(mut m, desk.Event { kind: desk.DOWN, x: 642.0, y: 30.0 })
     if m.view_id != PANEL { return false }
-    for kind in [Menu.Chat, Menu.Output, Menu.Options, Menu.Send, Menu.Keys, Menu.Access, Menu.Record, Menu.Reset] {
-        popup(mut m, kind, 18.0, 45.0)
+    for kind in [Menu.Chat, Menu.Output, Menu.Outputs, Menu.Options, Menu.Send, Menu.Keys, Menu.Access, Menu.Record, Menu.Reset] {
+        if kind == .Record { ask_record(mut m) }
+        else if kind == .Outputs { show_outputs(mut m) }
+        else { popup(mut m, kind, 18.0, 45.0) }
         draw(mut small, m, 1.0)
         handle(mut m, desk.Event { kind: desk.KEY, key: 53 })
         if m.menu.kind != .None { return false }

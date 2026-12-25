@@ -7,6 +7,12 @@ pub fn valid(p: Settings) -> bool {
     for item in p.scenes {
         if item.master > 100 || item.name.len() == 0 || item.name.len() > 128 { return false }
         if item.channels.len() > 1024 || item.chat.len() > 512 || item.output.len() > 1024 { return false }
+        if item.outputs.len() > 1024 { return false }
+        let devices: Set<str> = []
+        for out in item.outputs {
+            if out.uid == "" || out.uid.len() > 1024 || out.level > 100 || devices.contains(out.uid) { return false }
+            devices.insert(out.uid.clone())
+        }
         let seen: Set<str> = []
         for ch in item.channels {
             if ch.id == "" || ch.id.len() > 512 || ch.output.len() > 1024 { return false }

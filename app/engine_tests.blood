@@ -438,3 +438,41 @@ test "a recording follows a same-rate handoff but stops at an app restart" {
         assert std.sys.Fs.read(std.path.join(temp.path(), names[0].name))?.len() == 94 + 256 * 8
     }
 }
+
+test "output changes use each playing device’s own fader throughout two handovers" {
+    provide { TestAudio } {
+        let m = playing()
+        let r = Audio {}
+        mixer.master(mut m.mix, 100)
+        mixer.set(mut m.mix, mixer.Channel { id: "game", level: 100, record: true })
+        reconcile(mut r, mut m)
+        let ticket = r.links[0].ticket
+        r.links[0].handle = 11
+        r.links[0].meter = false
+        mixer.set_output(mut m.mix, mixer.OutputLevel { uid: "pods", level: 25 })
+        mixer.set_output(mut m.mix, mixer.OutputLevel { uid: "builtin", level: 75 })
+        apply_gains(mut r, m)
+        assert r.links[0].ticket == ticket && r.links[0].last_gain == 0.25
+        m.sources[0].playing = false
+        m.now += 20000
+        assert should_manage(m, m.sources[0])
+        m.sources[0].playing = true
+        m.outputs[0].primary = false
+        m.outputs[1].primary = true
+        reconcile(mut r, mut m)
+        assert r.links[0].old_output == "pods" && r.links[0].target.output == "builtin"
+        mixer.device(mut m.mix, "display")
+        reconcile(mut r, mut m)
+        assert r.links[0].old_output == "pods" && r.links[0].target.output == "display"
+        assert r.links[0].old == 11
+        let .Some(job) = next_job(mut r, m) else { assert false; return }
+        assert !job.meter && job.gain == 0.0
+        accepted(mut r, mut m, Answer { ticket: job.ticket, opened: transport.Opened { handle: 14, status: 0, stage: 0 } })
+        observe(mut r, mut m)
+        apply_gains(mut r, m)
+        assert r.links[0].old == 0 && r.links[0].last_gain == 1.0
+        toggle_output(mut m, 2)
+        apply_gains(mut r, m)
+        assert r.links[0].last_gain == 0.0 && mixer.recording(current(m)) == 1.0
+    }
+}

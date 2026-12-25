@@ -120,3 +120,38 @@ test "upgrading keeps existing scenes and shortcuts and starts with both windows
     let .Some(saved) = decode(std.json.encode(loaded.prefs)) else { assert false; return }
     assert !saved.prefs.pin_mixer && saved.prefs.pin_patchbay
 }
+
+test "output levels are independent of recording, other devices and other scenes" {
+    let s = defaults()
+    let ch = Channel { id: "voice", level: 80, record: true, send: 75 }
+    master(mut s, 50)
+    set_output(mut s, OutputLevel { uid: "DAC", level: 50 })
+    assert monitor_at(s, ch, "DAC") == 0.2
+    assert monitor_at(s, ch, "USB") == 0.4
+    assert recording(ch) == 0.75
+    set_output(mut s, OutputLevel { uid: "DAC", level: 34, muted: true })
+    assert monitor_at(s, ch, "DAC") == 0.0 && recording(ch) == 0.75
+    assert scene(s).outputs.len() == 1
+    select(mut s, 1)
+    assert monitor_at(s, ch, "DAC") == 0.8
+    select(mut s, 0)
+    let .Some(loaded) = decode(std.json.encode(s.prefs)) else { assert false; return }
+    let gain = output_level(loaded, "DAC")
+    assert gain.level == 34 && gain.muted
+    assert output_level(loaded, "new").level == 100
+}
+
+test "output settings migrate and reject ambiguous or invalid destinations" {
+    let legacy = "{\"scenes\":[{\"name\":\"Gaming\"},{\"name\":\"Everyday\"},{\"name\":\"Focus\"},{\"name\":\"Studio\"}]}"
+    let .Some(s) = decode(legacy) else { assert false; return }
+    assert scene(s).outputs.len() == 0
+    set_output(mut s, OutputLevel { uid: "", level: 30 })
+    set_output(mut s, OutputLevel { uid: "out", level: 101 })
+    assert scene(s).outputs.len() == 0
+    s.prefs.scenes[0].outputs = [OutputLevel { uid: "out" }, OutputLevel { uid: "out" }]
+    assert !valid(s.prefs)
+    s.prefs.scenes[0].outputs = [OutputLevel { uid: "out", level: 101 }]
+    assert !valid(s.prefs)
+    s.prefs.scenes[0].outputs = [OutputLevel { uid: "" }]
+    assert !valid(s.prefs)
+}

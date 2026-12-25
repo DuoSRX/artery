@@ -63,7 +63,7 @@ priv fn preview_peaks(mut m: Model, elapsed: f32) {
         let t = elapsed + i.to_f32() * 1.31
         let level = unit(0.42 + 0.22 * std.f32.sin(t * 4.2) + 0.13 * std.f32.cos(9.1 * t))
         let ch = mixer.channel(m.mix, m.sources[i].id)
-        m.sources[i].peak = level * mixer.monitor(m.mix, ch)
+        m.sources[i].peak = level * listen_gain(m, ch)
     }
     m.dirty = true
 }

@@ -16,6 +16,7 @@ priv struct Link {
     ticket: u64
     handle: u64 = 0
     old: u64 = 0 // plays until the replacement is accepted
+    old_output: str = ""
     last_count: u64 = 0
     last_faults: u64 = 0
     opened_at: u64 = 0
@@ -29,7 +30,7 @@ priv struct Link {
     pending: bool = false
 }
 
-priv struct Held { id: str, handle: u64 }
+priv struct Held { id: str, handle: u64, output: str }
 priv struct Proof { id: str, pid: i32 }
 
 priv struct Audio {
@@ -83,7 +84,7 @@ priv fn should_manage(m: Model, a: Source) -> bool {
     // Quiet speech never changes membership. While the app still has a HAL
     // client keep its current session ready briefly across a pause.
     let ch = mixer.channel(m.mix, a.id)
-    let changed = mixer.monitor(m.mix, ch) != 1.0 || ch.output != "" || mixer.scene(m.mix).output != ""
+    let changed = listen_gain(m, ch) != 1.0 || ch.output != "" || mixer.scene(m.mix).output != ""
     a.participated && (changed || a.id == mixer.scene(m.mix).chat || m.recording || m.now < a.played_at + 10000)
 }
 
@@ -182,15 +183,21 @@ priv fn reconcile(mut r: Audio, mut m: Model) needs { transport.Engine } {
         } else { false }
         let working = if r.links[i].old != 0 { r.links[i].old } else if !r.links[i].meter { r.links[i].handle } else { 0u64 }
         if r.links[i].handle != working { transport.stop(r.links[i].handle) }
-        if again && working != 0 { held.push(Held { id, handle: working }) } else { transport.stop(working) }
+        if again && working != 0 {
+            let output = if r.links[i].old != 0 { r.links[i].old_output.clone() } else { r.links[i].target.output.clone() }
+            held.push(Held { id, handle: working, output })
+        } else { transport.stop(working) }
         if (try r.links.swap_remove(i)) is .Err(_) { break }
     }
     for t in move desired {
         if link_index(r, t.id).is_some() { continue }
         r.serial += 1
         let old: u64 = 0
-        for h in held { if h.id == t.id { old = h.handle } }
-        r.links.push(Link { target: t, ticket: r.serial, old })
+        let old_output = ""
+        for h in held {
+            if h.id == t.id { old = h.handle; old_output = h.output.clone(); break }
+        }
+        r.links.push(Link { target: t, ticket: r.serial, old, old_output })
     }
     m.retry = false
     m.rebuild = false
@@ -248,11 +255,12 @@ priv fn accepted(mut r: Audio, mut m: Model, answer: Answer) needs { transport.E
 priv fn apply_gains(mut r: Audio, m: Model) needs { transport.Engine } {
     for link in mut r.links {
         if link.old != 0 {
-            transport.set_gain(link.old, mixer.monitor(m.mix, mixer.channel(m.mix, link.target.id)))
+            // The old handle is still playing on the previous device.
+            transport.set_gain(link.old, mixer.monitor_at(m.mix, mixer.channel(m.mix, link.target.id), link.old_output))
             continue
         }
         if link.handle == 0 || link.meter { continue }
-        let level = mixer.monitor(m.mix, mixer.channel(m.mix, link.target.id))
+        let level = mixer.monitor_at(m.mix, mixer.channel(m.mix, link.target.id), link.target.output)
         if link.last_gain != level {
             transport.set_gain(link.handle, level)
             link.last_gain = level
@@ -287,6 +295,7 @@ priv fn observe(mut r: Audio, mut m: Model) needs { transport.Engine } {
                 transport.discard(h)
                 transport.stop(link.old)
                 link.old = 0
+                link.old_output = ""
                 changed = true
             }
             if ran > bad && m.now >= link.opened_at + 5000 { link.tries = 0 }

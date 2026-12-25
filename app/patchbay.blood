@@ -3,7 +3,7 @@ namespace artery
 priv fn wire_strength(m: Model, ch: mixer.Channel, idx: u64) -> f32 {
     if !routed(m, idx, ch) { return 0.0 }
     if idx == m.outputs.len() { return mixer.recording(ch) }
-    mixer.monitor(m.mix, ch)
+    listen_gain(m, ch)
 }
 
 priv fn wire_list(m: Model) -> Vec<liquid.Cable> {
@@ -107,7 +107,13 @@ priv fn rack_output(c: u64, m: Model, row: u64, idx: u64) needs { paint.Native }
     glyph(c, 536.0, y - 7.0, 18.0, symbol, if selected || (recorder && m.recording) { HOT } else { SUB })
     label(c, 552.0, y - 7.0, 111.0, name, 13.0, 1, INK)
     if selected { glyph(c, 676.0, y - 7.0, 15.0, "checkmark.circle.fill", 0xffffb187) }
-    led_meter(c, 526.0, y + 11.0, peak)
+    if recorder { led_meter(c, 526.0, y + 11.0, peak) }
+    else {
+        let o = mixer.output_level(m.mix, m.outputs[idx].uid)
+        speaker(c, 532.0, y + 14.0, o.muted, over(m, 519.0, y + 2.0, 25.0, 26.0))
+        tube(c, OUT_LEFT, OUT_RIGHT, y + 14.0, o.level, false, !o.muted)
+        right(c, 682.0, y + 14.0, 36.0, "${o.level}%", 10.5, 3, if o.muted { SUB } else { INK })
+    }
     socket(c, TO_X, y, linked, selected)
 }
 
@@ -122,7 +128,9 @@ priv fn board(mut s: Surface, m: Model, seconds: f32) needs { paint.Native } {
     heading(c, m)
     paint.line(c, 0.0, 64.0, 716.0, 64.0, 0.75, DIM)
     label(c, 24.0, 88.0, 150.0, "SOURCES", 11.0, 3, SUB)
-    right(c, 692.0, 88.0, 151.0, "OUTPUTS", 11.0, 3, SUB)
+    chip(c, 593.0, 74.0, 99.0, 27.0, m.menu.kind == .None && on_outputs(m, m.x, m.y), false)
+    glyph(c, 609.0, 88.0, 14.0, "slider.horizontal.3", SUB)
+    right(c, 678.0, 88.0, 59.0, "OUTPUTS", 11.0, 3, SUB)
     pulse_line(c)
     if m.sources.len() > RACK { draw_pages(c, 170.0, 88.0, m.first > 0, m.first + RACK < m.sources.len()) }
     if m.outputs.len() >= RACK { draw_pages(c, 528.0, 88.0, m.out_first > 0, m.out_first + RACK - 1 < m.outputs.len()) }
@@ -149,6 +157,10 @@ priv fn board(mut s: Surface, m: Model, seconds: f32) needs { paint.Native } {
     } else { label(c, 24.0, 548.0, 620.0, "No source selected", 13.0, 0, SUB) }
     paint.copy_pixels(c, mut s.frame)
     if ch.id != "" { thumb(mut s, BUS_LEFT, BUS_RIGHT, 548.0, ch.level, true, active) }
+    for j in 0..count {
+        let o = mixer.output_level(m.mix, m.outputs[m.out_first + j].uid)
+        thumb(mut s, OUT_LEFT, OUT_RIGHT, out_y(m, j) + 14.0, o.level, false, !o.muted)
+    }
     let seen: [bool; 5] = [false; 5]
     for cable in wires {
         stamp(mut s.frame, s.base.w, s.port, cable.ax - 6.5, cable.ay - 6.5)

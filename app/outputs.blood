@@ -1,0 +1,138 @@
+namespace artery
+
+// A drag follows a device UID, so rearranging the hardware list can never
+// redirect a level change to a different device.
+priv const OUT_LEFT: f32 = 553.0
+priv const OUT_RIGHT: f32 = 637.0
+priv const OUTPUT_ROWS: u64 = 5
+priv const OUTPUT_ROW: f32 = 62.0
+priv const OUTPUT_LEFT: f32 = 27.0
+priv const OUTPUT_RIGHT: f32 = 269.0
+
+priv fn on_outputs(m: Model, x: f32, y: f32) -> bool {
+    if m.view_id == PATCH { return inside(x, y, 579.0, 69.0, 115.0, 36.0) }
+    inside(x, y, 200.0, 64.0, 88.0, 34.0)
+}
+
+priv fn show_outputs(mut m: Model) {
+    popup(mut m, .Outputs, 0.0, 0.0)
+    let n = std.num.clamp(m.outputs.len(), 1, OUTPUT_ROWS)
+    m.menu.height = 127.0 + n.to_f32() * OUTPUT_ROW
+    m.menu.y = (height(m).to_f32() - m.menu.height) * 0.5
+}
+
+priv fn output_row(m: Model, x: f32, y: f32) -> Option<u64> {
+    let p = m.menu
+    if p.kind != .Outputs || !inside(x, y, p.x + 10.0, p.y + 77.0, 326.0, OUTPUT_ROW * OUTPUT_ROWS.to_f32()) { return .None }
+    let i = p.first + ((y - p.y - 77.0) / OUTPUT_ROW).to_u64()
+    if i < m.outputs.len() { .Some(i) } else { .None }
+}
+
+priv fn output_y(m: Model, i: u64) -> f32 {
+    m.menu.y + 118.0 + (i - m.menu.first).to_f32() * OUTPUT_ROW
+}
+
+priv fn save_level(mut m: Model, move o: mixer.OutputLevel) {
+    mixer.set_output(mut m.mix, move o)
+    m.changed = true
+    m.dirty = true
+}
+
+priv fn output_silent(m: Model, i: u64) -> bool {
+    let o = mixer.output_level(m.mix, m.outputs[i].uid)
+    o.muted || o.level == 0
+}
+
+priv fn toggle_output(mut m: Model, i: u64) {
+    if i >= m.outputs.len() { return }
+    let level = mixer.output_level(m.mix, m.outputs[i].uid)
+    level.muted = !level.muted
+    save_level(mut m, move level)
+}
+
+priv fn move_output(mut m: Model, x: f32) {
+    if device_index(m.outputs, m.drag_uid).is_none() { m.drag = .None; return }
+    let o = mixer.output_level(m.mix, m.drag_uid)
+    o.level = if m.menu.kind == .Outputs { fraction(x - m.menu.x, OUTPUT_LEFT, OUTPUT_RIGHT) }
+        else { fraction(x, OUT_LEFT, OUT_RIGHT) }
+    save_level(mut m, move o)
+}
+
+priv fn drag_output(mut m: Model, i: u64, x: f32) {
+    m.drag_uid = m.outputs[i].uid.clone()
+    m.drag = .OutputFader
+    move_output(mut m, x)
+}
+
+priv fn page_outputs(mut m: Model, forward: bool) {
+    if forward && m.menu.first + OUTPUT_ROWS < m.outputs.len() { m.menu.first += 1 }
+    if !forward && m.menu.first > 0 { m.menu.first -= 1 }
+    m.dirty = true
+}
+
+priv fn outputs_press(mut m: Model, x: f32, y: f32) {
+    let p = m.menu
+    let dx = x - p.x
+    let dy = y - p.y
+    if !inside(dx, dy, 0.0, 0.0, p.width, p.height) || inside(dx, dy, 257.0, 9.0, 83.0, 41.0) {
+        m.menu = Popup {}
+        return
+    }
+    if output_row(m, x, y) is .Some(i) {
+        if dx >= 289.0 { toggle_output(mut m, i) }
+        else if y >= output_y(m, i) - 15.0 { drag_output(mut m, i, x) }
+    } else if dx >= 270.0 && dy >= p.height - 46.0 { page_outputs(mut m, dx >= 302.0) }
+}
+
+priv fn rack_level_at(m: Model, x: f32, y: f32) -> Option<u64> {
+    let .Some(i) = out_at(m, x, y) else { return .None }
+    if i == m.outputs.len() || x < 519.0 || y < out_y(m, i - m.out_first) + 2.0 { return .None }
+    .Some(i)
+}
+
+priv fn draw_outputs(c: u64, m: Model) needs { paint.Native } {
+    let p = m.menu
+    let x = p.x
+    let y = p.y
+    let sc = mixer.scene(m.mix)
+    let count = m.outputs.len()
+    let end = std.num.min(count, p.first + OUTPUT_ROWS)
+    paint.rect(c, 0.0, 0.0, width(m).to_f32(), height(m).to_f32(), 0.0, 0x85030001)
+    popover_base(c, p)
+    glyph(c, x + 30.0, y + 31.0, 21.0, "slider.horizontal.3", HOT)
+    label(c, x + 51.0, y + 31.0, 185.0, "Output volumes", 17.0, 1, INK)
+    chip(c, x + 262.0, y + 16.0, 64.0, 30.0, inside(m.x, m.y, x + 262.0, y + 16.0, 64.0, 30.0), false)
+    center(c, x + 294.0, y + 31.0, 58.0, "Done", 12.0, 1, INK)
+    let master = if m.mix.quiet { "Master muted" } else { "Master ${sc.master}%" }
+    label(c, x + 21.0, y + 61.0, 310.0, "$master  ·  Hardware volume stays the same.", 12.0, 0, SUB)
+    if count == 0 { center(c, x + 173.0, y + 109.0, 300.0, "No outputs connected", 13.0, 1, SUB) }
+    let main = device_index(m.outputs, sc.output)
+    for i in p.first..end {
+        let device = m.outputs[i]
+        let o = mixer.output_level(m.mix, device.uid)
+        let cy = output_y(m, i)
+        let active = main is .Some(j) && j == i
+        paint.line(c, x + 19.0, cy - 41.0, x + 327.0, cy - 41.0, 0.7, DIM)
+        glyph(c, x + 31.0, cy - 22.0, 17.0, output_symbol(device.name), if active { HOT } else { SUB })
+        label(c, x + 49.0, cy - 22.0, if active { 123.0 } else { 160.0 }, device.name, 13.0, 1, INK)
+        if active { right(c, x + 217.0, cy - 22.0, 40.0, "Main", 11.0, 1, 0xffff9386) }
+        right(c, x + 274.0, cy - 22.0, 51.0, "${o.level}%", 12.0, 3, if o.muted { SUB } else { INK })
+        speaker(c, x + 310.0, cy - 6.0, o.muted, inside(m.x, m.y, x + 289.0, cy - 38.0, 46.0, 57.0))
+        tube(c, x + OUTPUT_LEFT, x + OUTPUT_RIGHT, cy, o.level, false, !o.muted)
+    }
+    let fy = y + p.height - 25.0
+    if count > OUTPUT_ROWS {
+        label(c, x + 21.0, fy, 246.0, "Outputs ${p.first + 1}–$end of $count", 12.0, 0, SUB)
+        draw_pages(c, x + 290.0, fy, p.first > 0, end < count)
+    } else {
+        label(c, x + 21.0, fy, 305.0, "Saved per scene  ·  Recording is unaffected.", 12.0, 0, SUB)
+    }
+}
+
+priv fn output_thumbs(mut s: Surface, m: Model) {
+    let p = m.menu
+    for i in p.first..std.num.min(m.outputs.len(), p.first + OUTPUT_ROWS) {
+        let o = mixer.output_level(m.mix, m.outputs[i].uid)
+        thumb(mut s, p.x + OUTPUT_LEFT, p.x + OUTPUT_RIGHT, output_y(m, i), o.level, false, !o.muted)
+    }
+}

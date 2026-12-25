@@ -150,7 +150,8 @@ priv fn overlay(mut s: Surface, m: Model) needs { paint.Native } {
     if m.menu.kind == .None && !has_banner(m) && help.is_none() { return }
     paint.replace_pixels(c, s.frame)
     if m.menu.kind != .None {
-        if option_count(m, m.menu.kind) == 0 { draw_sheet(c, m) }
+        if m.menu.kind == .Outputs { draw_outputs(c, m) }
+        else if option_count(m, m.menu.kind) == 0 { draw_sheet(c, m) }
         else { draw_list(c, m) }
     } else if help is .Some(h) {
         draw_hint(c, m, h)
@@ -163,6 +164,7 @@ priv fn overlay(mut s: Surface, m: Model) needs { paint.Native } {
         center(c, cx, y, w - 24.0, m.banner, 12.0, 1, INK)
     }
     paint.copy_pixels(c, mut s.frame)
+    if m.menu.kind == .Outputs { output_thumbs(mut s, m) }
     if m.menu.kind == .Send {
         thumb(mut s, m.menu.x + 26.0, m.menu.x + 320.0, m.menu.y + 123.0, current(m).send, true, true)
     }

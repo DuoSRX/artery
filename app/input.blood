@@ -41,6 +41,7 @@ priv fn move_value(mut m: Model, x: f32, y: f32) {
             mixer.master(mut m.mix, fraction(x, MASTER_LEFT, MASTER_RIGHT))
             m.changed = true
         },
+        .OutputFader => move_output(mut m, x),
         .Fader => set_level(mut m, fraction(x, APP_LEFT, APP_RIGHT)),
         .Inspector => set_level(mut m, fraction(x, BUS_LEFT, BUS_RIGHT)),
         .Send => {
@@ -146,6 +147,11 @@ priv fn press_patch(mut m: Model, x: f32, y: f32) {
         m.drag = .Cable
         return
     }
+    if rack_level_at(m, x, y) is .Some(i) {
+        if x < 544.0 { toggle_output(mut m, i) }
+        else if x < 649.0 { drag_output(mut m, i, x) }
+        return
+    }
     if out_at(m, x, y) is .Some(i) { connect(mut m, i); return }
     if y >= 514.0 && m.selected < m.sources.len() {
         if x < 153.0 { popup(mut m, .Details, 18.0, 342.0) }
@@ -174,6 +180,7 @@ priv fn press(mut m: Model, x: f32, y: f32) {
         popup(mut m, .Trouble, 0.0, 0.0)
         return
     }
+    if on_outputs(m, x, y) { show_outputs(mut m); return }
     if on_record(m, x, y) { ask_record(mut m); return }
     if on_state(m, x, y) { request_enable(mut m); return }
     if on_pin(m, x, y) { toggle_pin(mut m); return }
@@ -230,7 +237,7 @@ priv fn key_down(mut m: Model, key: u32, mods: u32) {
             return
         }
         if key == 36 {
-            if m.menu.kind == .Send { m.menu = Popup {} }
+            if m.menu.kind == .Send || m.menu.kind == .Outputs { m.menu = Popup {} }
             else if option_count(m, m.menu.kind) > 0 { choose(mut m, m.menu.cursor) }
         }
         return

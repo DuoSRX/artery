@@ -17,7 +17,7 @@ priv fn snapshot(kind: str, path: str) -> bool needs { paint.Native, catalog.Nat
         }
     }
     if kind == "tilt" { m.mix.position = -50 }
-    if kind == "patch" || kind == "patch-warning" { switch_view(mut m, PATCH) }
+    if kind == "levels" || kind == "patch" || kind == "patch-warning" { switch_view(mut m, PATCH) }
     if kind == "warning" || kind == "patch-warning" {
         m.sources[1].health = .Opening
         m.sources[1].error = "No signal · check system audio permission"
@@ -29,6 +29,11 @@ priv fn snapshot(kind: str, path: str) -> bool needs { paint.Native, catalog.Nat
     let s = create_surface(m.view_id == PATCH)
     if s.canvas == 0 { return false }
     defer paint.destroy(s.canvas)
+    if kind == "outputs" || kind == "levels" {
+        mixer.set_output(mut m.mix, mixer.OutputLevel { uid: "pods", level: 81 })
+        mixer.set_output(mut m.mix, mixer.OutputLevel { uid: "builtin", level: 57, muted: true })
+        if kind == "outputs" { show_outputs(mut m) }
+    }
     if kind == "record" { ask_record(mut m) }
     if kind == "recording" { m.recording = true; m.now = 376000 }
     if kind == "access" { popup(mut m, .Access, 0.0, 0.0) }
