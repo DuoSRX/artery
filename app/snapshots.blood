@@ -11,7 +11,8 @@ priv fn snapshot(kind: str, path: str) -> bool needs { paint.Native, catalog.Nat
         defer paint.destroy(canvas)
         m.enabled = true
         m.mix.position = -40
-        draw_hud(canvas, m, if kind == "hud" { desk.BALANCE_LEFT } else { desk.APP_DOWN })
+        let pixels = hud_pixels(canvas, m, if kind == "hud" { desk.BALANCE_LEFT } else { desk.APP_DOWN })
+        paint.replace_pixels(canvas, pixels)
         return paint.save_png(canvas, path)
     }
     if kind == "inventory" {
@@ -50,6 +51,7 @@ priv fn snapshot(kind: str, path: str) -> bool needs { paint.Native, catalog.Nat
         mixer.set_output(mut m.mix, mixer.OutputLevel { uid: "builtin", level: 57, muted: true })
         if kind == "outputs" { show_outputs(mut m) }
     }
+    if kind == "send" { popup(mut m, .Send, 0.0, 0.0) }
     if kind == "record" { ask_record(mut m) }
     if kind == "recording" { m.recording = true; m.now = 376000 }
     if kind == "access" { popup(mut m, .Access, 0.0, 0.0) }

@@ -11,13 +11,10 @@ priv struct Surface {
     canvas: u64
     base: Sprite
     frame: Vec<u32>
-    ruby: Sprite
-    onyx: Sprite
-    knob: Sprite
-    dark_knob: Sprite
     port: Sprite
     vessels: liquid.Renderer
     vials: Vials
+    tides: FaderTides
 }
 
 priv fn create_surface(board: bool) -> Surface needs { paint.Native } {
@@ -27,8 +24,8 @@ priv fn create_surface(board: bool) -> Surface needs { paint.Native } {
     stamp(mut base.data, base.w, logo, if board { 19.0 } else { 16.0 }, 14.0)
     if !board { stamp(mut base.data, base.w, dial_texture(), DIAL_X - 58.0, DIAL_Y - 58.0) }
     let frame = Vec.filled<u32>(base.data.len(), 0)
-    Surface { canvas: c, base, frame, ruby: bead(30, true), onyx: bead(30, false),
-              knob: bead(40, true), dark_knob: bead(40, false), port: bead(26, true), vessels: liquid.create(), vials: create_vials() }
+    Surface { canvas: c, base, frame, port: port_bead(26), vessels: liquid.create(),
+              vials: create_vials(), tides: FaderTides {} }
 }
 
 priv fn label(c: u64, x: f32, y: f32, w: f32, value: str, size: f32, style: u32, color: u32)
@@ -100,39 +97,17 @@ priv fn solo_badge(c: u64, x: f32, y: f32, active: bool, hot: bool) needs { pain
     center(c, x, y, 16.0, "S", 10.0, 1, if active { 0xff351f09 } else { SUB })
 }
 
+// The empty channel. `thumb` pours the glass highlights and the liquid over it.
 priv fn tube(c: u64, l: f32, r: f32, y: f32, percent: u32, large: bool, active: bool) needs { paint.Native } {
+    let b = fader_bore(l, r, y, percent, large)
+    let top = y - b.glass
     let w = r - l
-    let fill = w * percent.to_f32() / 100.0
-    let t: f32 = if large { 5.0 } else { 3.8 }
-    let top = y - t
-    paint.rect(c, l - 1.0, top, w + 2.0, 2.0 * t + 1.5, t, 0x1effffff)
-    paint.gradient(c, l, top, w, 2.0 * t, t, 0xff040304, 0xff170f10)
-    if fill > 0.3 {
-        if active {
-            paint.rect(c, l - 1.0, top - 1.8, fill + 2.0, 2.0 * t + 3.6, t + 2.0, 0x24ff1514)
-            paint.gradient(c, l, top, fill, t * 2.0, t, 0xffff6952, 0xff8e0008)
-            paint.rect(c, l, top + t * 0.49, fill, t * 0.92, t * 0.47, 0xeffd130e)
-            paint.rect(c, l + 1.2, top + 1.1, std.f32.max(0.0, fill - 1.2), 1.0, 0.5, 0xd1ffe5c9)
-            paint.rect(c, l + 1.5, y + t - 1.2, std.f32.max(0.0, fill - 1.5), 0.8, 0.4, 0x8bff5f50)
-        } else {
-            paint.gradient(c, l, top, fill, 2.0 * t, t, 0xff615b5a, 0xff252222)
-            paint.rect(c, l + 1.0, top + 1.2, std.f32.max(0.0, fill - 1.0), 0.75, 0.4, 0x7fffffff)
-        }
-    }
-    let rad: f32 = if large { 10.0 } else { 7.5 }
-    paint.circle(c, l + fill, y + 1.4, rad + 1.0, 0x7d000000)
-    if active {
-        paint.circle(c, l + fill, y, rad + 4.0, 0x12ff160e)
-        paint.circle(c, l + fill, y, rad + 2.0, 0x1dff160e)
-    }
+    paint.rect(c, l - 0.5, top, w + 1.0, 2.0 * b.glass + 0.8, b.glass + 0.5, 0x17ffffff)
+    paint.gradient(c, l, top, w, 2.0 * b.glass, b.glass, 0xff060304, if active { 0xff241315 } else { 0xff1c1718 })
 }
 
 priv fn thumb(mut s: Surface, l: f32, r: f32, y: f32, percent: u32, large: bool, active: bool) {
-    let x = l + (r - l) * percent.to_f32() / 100.0
-    let stride = s.base.w
-    if large {
-        if active { stamp(mut s.frame, stride, s.knob, x - 10.0, y - 10.0) }
-        else { stamp(mut s.frame, stride, s.dark_knob, x - 10.0, y - 10.0) }
-    } else if active { stamp(mut s.frame, stride, s.ruby, x - 7.5, y - 7.5) }
-    else { stamp(mut s.frame, stride, s.onyx, x - 7.5, y - 7.5) }
+    let b = fader_bore(l, r, y, percent, large)
+    let f = fader_flow(mut s.tides, b)
+    pour_fader(mut s.frame, s.base.w, b, active, f)
 }

@@ -125,7 +125,7 @@ priv fn drop(res: u32) -> Sprite {
     s
 }
 
-priv fn bead_pixel(x: f32, y: f32, radius: f32, active: bool) -> u32 {
+priv fn bead_pixel(x: f32, y: f32, radius: f32) -> u32 {
     let r = std.f32.sqrt(x * x + y * y)
     let a = unit((1.0 - r) * radius + 0.5)
     let low = bell((r - 0.79) / 0.245) * unit(0.27 + y * 0.85 + x * 0.3)
@@ -135,23 +135,19 @@ priv fn bead_pixel(x: f32, y: f32, radius: f32, active: bool) -> u32 {
     let arc = bell((r - 0.78) * 15.0) * unit((0.0 - y - x - 0.60) * 2.5)
     let shine = unit(light + arc * 0.82 + 0.15 * edge)
     let v = 0.8 * low + 0.69 * upper + edge * 0.18
-    if !active {
-        let l = 24.0 + v * 48.0 + 128.0 * shine
-        return rgba(l + 3.0, l, l, a)
-    }
     rgba(119.0 + 226.0 * v + 95.0 * shine + 50.0 * r,
         2.0 + 14.0 * v + 253.0 * shine + 36.0 * edge,
         5.0 + 6.0 * v + 219.0 * shine + 25.0 * edge, a)
 }
 
-priv fn bead(d: u32, active: bool) -> Sprite {
+priv fn port_bead(d: u32) -> Sprite {
     let r = d.to_f32() * 0.5
     let s = blank(d, d)
     for j in 0..d.to_u64() {
         for i in 0..d.to_u64() {
             let x = (i.to_f32() + 0.5 - r) / r
             let y = (j.to_f32() + 0.5 - r) / r
-            s.data[j * d.to_u64() + i] = bead_pixel(x, y, r, active)
+            s.data[j * d.to_u64() + i] = bead_pixel(x, y, r)
         }
     }
     s

@@ -196,9 +196,10 @@ priv fn control_loop(host: u64, preview: bool, jobs: std.sync.Channel<Job>, resu
             if m.dirty || animate || m.recording {
                 if m.view_id == PANEL { present(host, mut small, m, elapsed) }
                 else { present(host, mut large, m, elapsed) }
-                m.dirty = false
+                // Stirred faders ask for frames until they come to rest.
+                m.dirty = if m.view_id == PANEL { small.tides.restless } else { large.tides.restless }
             }
-            next_frame = m.now + (if m.drag != .None { 16 } else if m.mix.prefs.reduce_motion { 100 } else { 33 })
+            next_frame = m.now + (if m.drag != .None || m.dirty { 16 } else if m.mix.prefs.reduce_motion { 100 } else { 33 })
         }
         let event = desk.poll(host, wait_ms(m, r, next_frame))
         m.now = millis()

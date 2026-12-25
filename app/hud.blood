@@ -15,13 +15,8 @@ priv fn draw_hud(c: u64, m: Model, kind: u32) needs { paint.Native } {
             else if muted { "Muted" } else { "${level}%" }
         label(c, 21.0, 23.0, 162.0, title, 13.0, 1, INK)
         right(c, 302.0, 23.0, 115.0, value, 12.0, 1, if muted { HOT } else { SUB })
-        let at = 22.0 + 2.8 * level.to_f32()
-        paint.line(c, 22.0, 49.0, 302.0, 49.0, 6.0, 0xff080607)
-        if !disabled {
-            paint.line(c, 22.0, 49.0, at, 49.0, 4.0, if muted { SUB } else { HOT })
-            paint.circle(c, at, 49.0, 6.0, if muted { SUB } else { HOT })
-            paint.circle(c, at - 1.0, 47.0, 2.2, 0xffffd8c3)
-        }
+        if disabled { paint.line(c, 22.0, 49.0, 302.0, 49.0, 6.0, 0xff080607) }
+        else { tube(c, 22.0, 302.0, 49.0, level, false, !muted) }
         return
     }
     let pos = m.mix.position
@@ -39,12 +34,25 @@ priv fn draw_hud(c: u64, m: Model, kind: u32) needs { paint.Native } {
     paint.circle(c, at - 1.0, 47.0, 3.0, 0xffffd8c3)
 }
 
+priv fn hud_pixels(c: u64, m: Model, kind: u32) -> Vec<u32> needs { paint.Native } {
+    draw_hud(c, m, kind)
+    let pixels = Vec.filled<u32>(648 * 148, 0)
+    paint.copy_pixels(c, mut pixels)
+    if kind >= desk.MASTER_DOWN && m.enabled {
+        let app = kind >= desk.APP_DOWN
+        let ch = current(m)
+        if !app || (!ch.bypassed && ch.id != "") {
+            let level = if app { ch.level } else { mixer.scene(m.mix).master }
+            let active = if app { !ch.muted } else { !m.mix.quiet }
+            pour_fader(mut pixels, 648, fader_bore(22.0, 302.0, 49.0, level, false), active, FaderFlow {})
+        }
+    }
+    pixels
+}
+
 priv fn hud(host: u64, m: Model, kind: u32) needs { desk.Native, paint.Native } {
     let c = paint.create(324, 74, 2.0)
     if c == 0 { return }
     defer paint.destroy(c)
-    draw_hud(c, m, kind)
-    let pixels = Vec.filled<u32>(648 * 148, 0)
-    paint.copy_pixels(c, mut pixels)
-    desk.overlay(host, pixels, 648, 148)
+    desk.overlay(host, hud_pixels(c, m, kind), 648, 148)
 }

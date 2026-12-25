@@ -1,0 +1,131 @@
+namespace artery
+
+priv const DARK_PANEL: u32 = 0xff1f1617
+
+priv fn poured(l: f32, r: f32, y: f32, percent: u32, large: bool, active: bool, f: FaderFlow) -> Vec<u32> {
+    let px: Vec<u32> = Vec.filled(840 * 80, DARK_PANEL)
+    pour_fader(mut px, 840, fader_bore(l, r, y, percent, large), active, f)
+    px
+}
+
+priv fn channel8(p: u32, shift: u32) -> i32 { ((p >> shift) & 255).to_i32() }
+
+// Horizontal middle of the liquid that stands above the glass, in points.
+priv fn bead_center(px: [u32], y: f32, glass: f32) -> f32 {
+    let row = ((y - glass - 1.0) * 2.0).to_u64()
+    let sum: f32 = 0.0
+    let n: f32 = 0.0
+    for x in 0..840 {
+        if channel8(px[row * 840 + x], 16) < 95 { continue }
+        sum += (x.to_f32() + 0.5) * 0.5
+        n += 1.0
+    }
+    if n > 0.0 { sum / n } else { -1.0 }
+}
+
+test "the bead marks the exact level on every fader" {
+    for percent in [0u32, 1, 3, 25, 50, 75, 99, 100] {
+        for size in 0..4u64 {
+            let widths: [f32; 4] = [84.0, 168.0, 332.0, 374.0]
+            let w = widths[size]
+            let large = size > 1
+            let b = fader_bore(20.0, 20.0 + w, 20.0, percent, large)
+            let px = poured(20.0, 20.0 + w, 20.0, percent, large, true, FaderFlow {})
+            let at = bead_center(px, 20.0, b.glass)
+            // The neck behind the bead can pull the middle back a little.
+            assert std.f32.abs(at - (20.0 + w * percent.to_f32() / 100.0)) < 2.0
+        }
+    }
+}
+
+test "liquid fills the channel up to the level and leaves the rest empty" {
+    let px = poured(20.0, 352.0, 20.0, 50, true, true, FaderFlow {})
+    let row = 43 * 840
+    let weakest: i32 = 255
+    let brightest: i32 = 0
+    for x in 60..340u64 { weakest = std.num.min(weakest, channel8(px[row + x], 16)) }
+    for x in 440..700u64 { brightest = std.num.max(brightest, channel8(px[row + x], 16)) }
+    assert weakest >= 60 && brightest <= 90
+}
+
+test "live blood is red and muted liquid is gray" {
+    let live = poured(20.0, 188.0, 20.0, 60, false, true, FaderFlow {})
+    let mute = poured(20.0, 188.0, 20.0, 60, false, false, FaderFlow {})
+    let reds: u64 = 0
+    for i in 0..live.len() {
+        if live[i] >> 24 != 255 || mute[i] >> 24 != 255 { assert false }
+        if channel8(live[i], 16) > channel8(live[i], 8) + 90 { reds += 1 }
+        if channel8(mute[i], 16) > channel8(mute[i], 8) + 30 { assert false }
+    }
+    assert reds > 2500
+}
+
+test "a fader only touches its own strip and survives any edge" {
+    let px = poured(100.0, 268.0, 20.0, 40, false, true, FaderFlow { lag: 9.0, slosh: 1.0, seconds: 3.0 })
+    for i in 0..px.len() {
+        let x = (i % 840).to_f32() * 0.5
+        let y = (i / 840).to_f32() * 0.5
+        if (x < 86.0 || x > 282.0 || y < 6.0 || y > 34.0) && px[i] != DARK_PANEL { assert false }
+    }
+    let small: Vec<u32> = Vec.filled(64 * 24, DARK_PANEL)
+    for x in [-300.0f32, -20.0, 0.0, 25.0, 400.0] {
+        for y in [-40.0f32, 0.0, 6.0, 12.0, 90.0] {
+            for lag in [-22.0f32, 0.0, 22.0] {
+                pour_fader(mut small, 64, fader_bore(x, x + 168.0, y, 60, true), true, FaderFlow { lag, slosh: 1.0, seconds: 2.0 })
+            }
+        }
+    }
+    pour_fader(mut small, 0, fader_bore(0.0, 84.0, 5.0, 50, false), true, FaderFlow {})
+    let changed: u64 = 0
+    for p in small {
+        if p >> 24 != 255 { assert false }
+        if p != DARK_PANEL { changed += 1 }
+    }
+    assert changed > 0
+}
+
+test "a change stirs the liquid and it comes to rest within a second" {
+    let t = FaderTides {}
+    turn_faders(mut t, 1.0, false)
+    let quiet = fader_flow(mut t, fader_bore(0.0, 168.0, 20.0, 40, false))
+    assert quiet.lag == 0.0 && quiet.slosh == 0.0 && !t.restless
+    // The panel stops drawing while nothing changes, so the clock can skip.
+    turn_faders(mut t, 9.0, false)
+    let up = fader_flow(mut t, fader_bore(0.0, 168.0, 20.0, 60, false))
+    assert up.lag > 5.0 && up.slosh > 0.5 && t.restless
+    let frames: u32 = 0
+    while t.restless && frames < 200 {
+        frames += 1
+        turn_faders(mut t, 9.0 + frames.to_f32() / 60.0, false)
+        let f = fader_flow(mut t, fader_bore(0.0, 168.0, 20.0, 60, false))
+        if std.f32.abs(f.lag) > 22.0 { assert false }
+        if frames > 4 && f.lag < -1.5 { assert false }
+    }
+    assert frames > 10 && frames <= 75
+    turn_faders(mut t, 11.0, false)
+    turn_faders(mut t, 11.016, false)
+    assert fader_flow(mut t, fader_bore(0.0, 168.0, 20.0, 10, false)).lag == 0.0
+}
+
+test "reduced motion holds the liquid still" {
+    let t = FaderTides {}
+    for k in 0u32..20 {
+        turn_faders(mut t, k.to_f32() / 60.0, true)
+        let f = fader_flow(mut t, fader_bore(0.0, 168.0, 20.0, k * 5, false))
+        assert f.lag == 0.0 && f.slosh == 0.0 && f.seconds == 0.0 && !t.restless
+    }
+}
+
+test "pouring never allocates" {
+    let t = FaderTides {}
+    let px: Vec<u32> = Vec.filled(840 * 80, DARK_PANEL)
+    let before = std.perf.heap_allocs()
+    for k in 0u32..120 {
+        turn_faders(mut t, k.to_f32() / 60.0, false)
+        for i in 0..10u64 {
+            let b = fader_bore(10.0, 384.0, 10.0 + i.to_f32() * 2.0, (k * 7) % 101, i == 0)
+            pour_fader(mut px, 840, b, i != 3, fader_flow(mut t, b))
+        }
+    }
+    assert std.perf.heap_allocs() == before
+}

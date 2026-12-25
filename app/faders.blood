@@ -1,0 +1,361 @@
+namespace artery
+
+// Blood in a glass channel. The liquid is a body of revolution: every column
+// of pixels keeps the square of its radius, and a smooth maximum of those
+// squares pulls the column, its tail and the bead into one skin. Each pixel is
+// then lit from the true surface normal. All lengths below are in points.
+priv const FADER_COLS: u64 = 840
+
+// What the liquid is doing. All zeros is a still.
+@derive(Copy)
+priv struct FaderFlow {
+    // How far the body trails the bead. Positive while the level rises.
+    lag: f32 = 0.0
+    // Height of the waves running back through the channel, 0 to 1.
+    slosh: f32 = 0.0
+    seconds: f32 = 0.0
+}
+
+@derive(Copy)
+priv struct FaderBore {
+    l: f32
+    r: f32
+    y: f32
+    // Center of the bead. Always the exact level, however the liquid moves.
+    x: f32
+    // Glass radius, liquid radius and bead radius.
+    glass: f32
+    liquid: f32
+    bead: f32
+}
+
+priv fn fader_bore(l: f32, r: f32, y: f32, percent: u32, large: bool) -> FaderBore {
+    let x = l + (r - l) * std.num.min(percent, 100).to_f32() / 100.0
+    if large { FaderBore { l, r, y, x, glass: 6.0, liquid: 4.9, bead: 10.8 } }
+    else { FaderBore { l, r, y, x, glass: 4.5, liquid: 3.6, bead: 7.9 } }
+}
+
+// Everything that depends on the column alone.
+priv struct FaderColumns {
+    power: [f32; 840]  // squared radius, negative outside the liquid
+    slope: [f32; 840]  // minus half its derivative: the normal's x
+    mid: [f32; 840]    // height of the axis
+    swell: [f32; 840]  // 1 where the bead stands proud of the glass
+    cap: [f32; 840]    // distance past the straight part of the glass
+    shine: [f32; 840]  // strength of the long reflection
+    sway: [f32; 840]   // how far it wanders from its line
+    cast: [f32; 840]   // red light thrown down the empty channel
+    sa: [f32; 840]
+    ca: [f32; 840]
+    sb: [f32; 840]
+    cb: [f32; 840]
+}
+
+priv fn melted(a: f32, b: f32, k: f32) -> f32 {
+    let v = std.f32.max(0.0, k - std.f32.abs(a - b))
+    std.f32.max(a, b) + v * v * 0.25 / k
+}
+
+priv fn fader_ball(x: f32, at: f32, rx: f32, ry: f32) -> f32 {
+    let d = (x - at) / rx
+    ry * ry * (1.0 - d * d)
+}
+
+priv fn shape_fader(mut c: FaderColumns, b: FaderBore, f: FaderFlow, left: f32, count: u64) {
+    let fill = b.x - b.l
+    let t = f.seconds
+    let unit_x = 5.7 / b.liquid
+    let seed = b.y * 0.37 + b.l * 0.11
+    let pull = std.f32.abs(f.lag)
+    // Stretching thins the bead a little, so it keeps its volume.
+    let ry = b.bead * (1.0 - std.f32.min(0.12, pull * 0.009))
+    let rx = b.bead * (1.05 + std.f32.min(0.20, pull * 0.014))
+    // Below a bead's width there is only the bead.
+    let wet = unit((fill - 0.55 * b.bead) / (1.6 * b.liquid))
+    // Surface tension holds the bead like dew on a thread. Its neck stretches
+    // while the level rises. While it falls, the channel ahead is still wet and
+    // a tongue of liquid runs back into the bead.
+    let neck = b.bead * 3.3 + std.f32.max(0.0, f.lag) * 1.6
+    let proud = 0.78 * (ry - b.liquid) * wet * unit(fill / neck)
+    let trail = std.f32.max(0.0, 0.0 - f.lag)
+    let wake = std.f32.min(b.x + b.bead * 0.4 + trail, b.r - b.liquid)
+    let wake_r = b.liquid * 0.95 * unit(trail / 4.0) * unit((b.r - b.x) / b.bead)
+    let k = b.bead * b.liquid
+    for i in 0..count {
+        let x = left + (i.to_f32() + 0.5) * 0.5
+        let back = b.x - x
+        // Slow, uneven swelling keeps the edge from ever reading as a ruler.
+        let u = x * unit_x
+        let calm = unit((x - b.l) / 14.0) * unit((back - b.bead * 0.5) / 12.0)
+        let wave = 0.6 * std.f32.sin(u * 0.123 + seed + t * 0.7) + 0.4 * std.f32.sin(u * 0.291 - seed - t * 0.45)
+        let ring = f.slosh * std.f32.sin(u * 0.36 + t * 15.0) * (0.35 + 0.65 * bell(back / 46.0))
+        let draw = unit(1.0 - std.f32.max(back, 0.0) / neck)
+        let h = b.liquid * wet * (0.975 + calm * (0.025 * wave + 0.07 * ring)) + proud * draw * draw
+        let into = std.f32.max(0.0, b.l + h - x)
+        let past = std.f32.max(0.0, x - b.x)
+        let p = h * h - into * into - past * past * 2.0
+        if wake_r > 0.4 {
+            let beyond = (std.f32.max(0.0, x - wake) + std.f32.min(0.0, x - b.x)) / 1.6
+            p = melted(p, wake_r * wake_r - beyond * beyond, k * 0.5)
+        }
+        p = melted(p, fader_ball(x, b.x, rx, ry), k)
+        c.power[i] = p
+        let radius = std.f32.sqrt(std.f32.max(p, 0.0))
+        let swell = unit((radius - b.liquid) / (0.45 * (b.bead - b.liquid)))
+        c.swell[i] = swell
+        // The bead sags a hair, and waves rock the axis.
+        c.mid[i] = b.y + 0.35 * swell + calm * f.slosh * 0.7 * std.f32.sin(u * 0.21 + t * 11.0 + 1.0)
+        c.sway[i] = (0.11 * wave + 0.16 * ring) * (0.35 + 0.65 * calm)
+        c.cap[i] = std.f32.max(0.0, std.f32.max(b.l + b.glass - x, x - b.r + b.glass))
+        let run = 0.5 + 0.34 * std.f32.sin(u * 0.067 + seed * 1.7 + t * 0.31) + 0.24 * std.f32.sin(u * 0.151 - seed + 2.0 - t * 0.5)
+        c.shine[i] = std.f32.max(unit(run * 1.25), swell)
+        let dark = std.f32.max(0.0, x - std.f32.max(b.x, wake) - b.bead * 0.7) / 13.0
+        c.cast[i] = if x > b.x { 1.0 / (1.0 + dark * dark * 3.0) } else { 0.0 }
+        let pa = u * 0.075 + 1.5 * std.f32.sin(u * 0.052 + seed + t * 0.33) + 0.5 * std.f32.sin(u * 0.17 - t * 0.6)
+        let pb = 2.0 - u * 0.047 + 1.7 * std.f32.sin(u * 0.081 - seed * 2.0 - t * 0.27)
+        let (sa, ca) = std.f32.sin_cos(pa + seed)
+        let (sb, cb) = std.f32.sin_cos(pb - seed)
+        c.sa[i] = sa
+        c.ca[i] = ca
+        c.sb[i] = sb
+        c.cb[i] = cb
+    }
+    // Measured over three points of width, so reflections glide over the fillet.
+    for i in 0..count {
+        let a = if i > 3 { i - 3 } else { 0 }
+        let z = std.num.min(i + 3, count - 1)
+        c.slope[i] = (c.power[a] - c.power[z]) / (z - a).to_f32()
+    }
+}
+
+@inline(always)
+priv fn four(x: f32) -> simd<f32, 4> { std.simd.f32x4.splat(x) }
+
+// Close to exp(-(d * k)^2), and exactly zero two widths out.
+@inline(always)
+priv fn fader_lobe(d: simd<f32, 4>, k: f32) -> simd<f32, 4> {
+    let v = std.simd.f32x4.max(four(1.0) - d * d * four(k * k * 0.25), four(0.0))
+    let w = v * v
+    w * w
+}
+
+@inline(always)
+priv fn sat(x: simd<f32, 4>) -> simd<f32, 4> { std.simd.f32x4.clamp(x, 0.0, 1.0) }
+
+@inline(always)
+priv fn lane8(p: simd<u32, 4>, shift: u32) -> simd<f32, 4> {
+    std.simd.u32x4.to_f32((p >> std.simd.u32x4.splat(shift)) & std.simd.u32x4.splat(255))
+}
+
+// Paints the glass highlights and the liquid over an opaque 2x frame. `tube`
+// has already cut the channel into it.
+priv fn pour_fader(mut pixels: [u32], stride: u32, b: FaderBore, active: bool, f: FaderFlow) {
+    if stride == 0 { return }
+    let halo: f32 = if b.bead > 9.0 { 2.9 } else { 2.2 }
+    let reach = b.bead + 2.0 * halo + 0.5
+    let rows = (pixels.len() / stride.to_u64()).to_f32()
+    let x0 = std.f32.clamp(std.f32.floor((b.l - reach) * 2.0), 0.0, stride.to_f32())
+    let x1 = std.f32.clamp(std.f32.ceil((b.r + reach) * 2.0), 0.0, stride.to_f32())
+    let y0 = std.f32.clamp(std.f32.floor((b.y - reach) * 2.0), 0.0, rows).to_u64()
+    let y1 = std.f32.clamp(std.f32.ceil((b.y + reach) * 2.0), 0.0, rows).to_u64()
+    let count = std.num.min((x1 - x0).to_u64(), FADER_COLS) / 4 * 4
+    if count < 8 { return }
+    let c = FaderColumns {
+        power: [0.0; 840], slope: [0.0; 840], mid: [0.0; 840], swell: [0.0; 840], cap: [0.0; 840], shine: [0.0; 840],
+        sway: [0.0; 840],        cast: [0.0; 840], sa: [0.0; 840], ca: [0.0; 840], sb: [0.0; 840], cb: [0.0; 840],
+    }
+    // Muted liquid has stopped flowing. It still gives way when it is dragged.
+    shape_fader(mut c, b, FaderFlow { seconds: if active { f.seconds } else { 0.0 }, ..f }, x0 * 0.5, count)
+    let one = four(1.0)
+    let zero = four(0.0)
+    let half = four(0.5)
+    let full = four(255.0)
+    let light: f32 = if active { 1.0 } else { 0.0 }
+    let deep = 1.0 / b.liquid
+    let inv_glass = 1.0 / b.glass
+    // Filaments are never finer than a pixel, or they break into dots.
+    let fine = b.liquid * 0.64
+    let faint = b.liquid * 0.56
+    for row in y0..y1 {
+        let y = (row.to_f32() + 0.5) * 0.5
+        let v0 = y - b.y
+        let (ya, wa) = std.f32.sin_cos(v0 * deep * 3.1)
+        let (yb, wb) = std.f32.sin_cos(v0 * deep * 3.7)
+        let g = v0 * inv_glass
+        // Two reflections in the front of the glass: the softbox above, and
+        // light gathered along the floor.
+        let upper = bell((g + 0.70) / 0.13) * 0.30
+        let floor = bell((g - 0.70) / 0.15) * 0.10
+        let below = unit(0.5 + g)
+        let start = row * stride.to_u64() + x0.to_u64()
+        let i: u64 = 0
+        while i < count {
+            let at = start + i
+            let n = i
+            i += 4
+            let was = std.simd.u32x4.load_slice(pixels, at)
+            let red = lane8(was, 16)
+            let green = lane8(was, 8)
+            let blue = lane8(was, 0)
+            let swell = std.simd.f32x4.load_slice(c.swell, n)
+
+            // Glass.
+            let cap = std.simd.f32x4.load_slice(c.cap, n)
+            let out = std.simd.f32x4.sqrt(cap * cap + four(v0 * v0)) * four(inv_glass)
+            let inside = sat((one - out) * four(2.0 * b.glass) + half)
+            let rim = fader_lobe(out - four(0.93), 11.0) * four(0.09 + 0.07 * below)
+            let straight = sat(one - cap * four(1.6 * inv_glass))
+            let glare = inside * (rim + four(upper * 0.62 + floor) * straight)
+            let cast = std.simd.f32x4.load_slice(c.cast, n) * inside * four(light * (0.10 + 0.38 * below * below))
+
+            // Liquid. `z2` is the squared height of the skin above the panel.
+            let power = std.simd.f32x4.load_slice(c.power, n)
+            let nx = std.simd.f32x4.load_slice(c.slope, n)
+            let v = four(y) - std.simd.f32x4.load_slice(c.mid, n)
+            let z2 = power - v * v
+            let away = z2 / (std.simd.f32x4.sqrt(nx * nx + v * v) * four(2.0) + four(0.02))
+            let a = sat(away * four(2.0) + half)
+            let glow = fader_lobe(std.simd.f32x4.min(away, zero), 1.0 / halo) * four(light * 0.12)
+            let shade = fader_lobe(std.simd.f32x4.min(away, zero), 0.62) * four(0.46 * unit(0.35 + v0 * 0.3)) * swell
+
+            if !std.simd.boolx4.any((a + glow + shade + inside) > zero) { continue }
+            let keep = one - shade
+            let warm = glow + cast
+            red = red * keep
+            green = green * keep
+            blue = blue * keep
+            red = red + (full - red) * std.simd.f32x4.min(warm, one)
+            green = green + (full - green) * warm * four(0.045)
+            blue = blue + (full - blue) * warm * four(0.05)
+            red = red + (full - red) * glare
+            green = green + (full - green) * glare * four(0.92)
+            blue = blue + (full - blue) * glare * four(0.90)
+
+            if std.simd.boolx4.any(a > zero) {
+                let high = std.simd.f32x4.max(z2, zero)
+                let inv = one / std.simd.f32x4.sqrt(nx * nx + v * v + high + four(0.0001))
+                let sx = nx * inv
+                let sy = v * inv
+                let tall = std.simd.f32x4.sqrt(high)
+                let sz = tall * inv
+                // Thin blood is scarlet, deep blood nearly black.
+                let depth = tall * four(deep)
+                let thin = one / (one + depth * depth * four(1.45))
+                let thin2 = thin * thin
+                // The body is a lens: light from above lands low inside it.
+                let sway = std.simd.f32x4.load_slice(c.sway, n)
+                let focus = fader_lobe(sy - four(0.62) - sway, 3.0) * fader_lobe(sx, 1.15) * (four(0.25) + sz)
+                // Filaments wander along that light and fade in and out.
+                let shine = std.simd.f32x4.load_slice(c.shine, n)
+                let wa4 = std.simd.f32x4.load_slice(c.sa, n) * four(wa) + std.simd.f32x4.load_slice(c.ca, n) * four(ya)
+                let wb4 = std.simd.f32x4.load_slice(c.sb, n) * four(wb) + std.simd.f32x4.load_slice(c.cb, n) * four(yb)
+                let vein = (fader_lobe(wa4, fine) * shine + fader_lobe(wb4, faint) * (one - shine * four(0.6))) * sat(sy * four(0.9) + four(0.42)) * sz
+                // Softbox, window on the bead, and light leaking round the foot.
+                let arch = sy + four(0.62) + sx * four(0.22) + sway
+                let soft = fader_lobe(arch, 9.0) * sat(four(1.35) - std.simd.f32x4.abs(sx + four(0.08)) * four(1.7)) * shine
+                let bloom = fader_lobe(arch - four(0.06), 3.6) * four(0.20)
+                let window = fader_lobe(sx + four(0.40), 6.0) * fader_lobe(sy + four(0.44), 6.4)
+                let foot = fader_lobe(sy - four(0.90), 9.0) * sat(one - std.simd.f32x4.abs(sx) * four(0.7))
+                let edge = one - sz
+                let skin = edge * edge * edge
+                // Light pooled at the far side of the bead, and its bright skin.
+                let pool = fader_lobe(sx - four(0.34), 2.3) * fader_lobe(sy - four(0.50), 2.5) * swell
+                let ring = edge * edge * swell
+                let hot = soft * four(0.80) + bloom * shine + window * four(0.85) + skin * sat(four(0.1) - sy) * four(0.22)
+                let r = four(46.0) + thin * four(96.0) + thin2 * four(44.0) + focus * four(84.0) + vein * four(64.0) + foot * four(64.0) + pool * four(92.0) + ring * four(54.0) + hot * four(235.0)
+                let gg = four(1.0) + thin2 * four(7.0) + focus * four(13.0) + vein * four(25.0) + foot * four(46.0) + pool * four(30.0) + ring * four(26.0) + hot * four(214.0)
+                let bb = four(7.0) + thin2 * four(12.0) + focus * four(12.0) + vein * four(15.0) + foot * four(32.0) + pool * four(18.0) + ring * four(24.0) + hot * four(196.0)
+                if !active {
+                    let l = r * four(0.27) + gg * four(0.42) + four(9.0)
+                    r = l * four(1.07)
+                    gg = l * four(0.97)
+                    bb = l * four(0.96)
+                }
+                // Behind glass the liquid takes the glass's own reflection too.
+                let veil = inside * four(upper * 0.38) * straight * (one - swell)
+                r = r + (full - r) * veil
+                gg = gg + (full - gg) * veil
+                bb = bb + (full - bb) * veil
+                red = red + (std.simd.f32x4.clamp(r, 0.0, 255.0) - red) * a
+                green = green + (std.simd.f32x4.clamp(gg, 0.0, 255.0) - green) * a
+                blue = blue + (std.simd.f32x4.clamp(bb, 0.0, 255.0) - blue) * a
+            }
+            let hi = std.simd.f32x4.to_u32(std.simd.f32x4.clamp(red, 0.0, 255.0) + half) << std.simd.u32x4.splat(16)
+            let mid = std.simd.f32x4.to_u32(std.simd.f32x4.clamp(green, 0.0, 255.0) + half) << std.simd.u32x4.splat(8)
+            let low = std.simd.f32x4.to_u32(std.simd.f32x4.clamp(blue, 0.0, 255.0) + half)
+            std.simd.u32x4.store_slice(std.simd.u32x4.splat(0xff000000) | hi | mid | low, mut pixels, at)
+        }
+    }
+}
+
+// The liquid's inertia. The bead sits exactly on the level at all times. Only
+// the body behind it lags, overshoots and sends waves back, then comes to rest.
+@derive(Copy)
+priv struct FaderTide {
+    l: f32 = 0.0
+    y: f32 = 0.0
+    x: f32 = 0.0
+    body: f32 = 0.0
+    speed: f32 = 0.0
+    slosh: f32 = 0.0
+    seen: u32 = 0
+}
+
+// One per surface, never on the heap. No view shows more than ten faders.
+priv struct FaderTides {
+    slots: [FaderTide; 16] = [FaderTide {}; 16]
+    seconds: f32 = 0.0
+    step: f32 = 0.0
+    frame: u32 = 1
+    still: bool = true
+    restless: bool = false
+}
+
+// Call once per drawn frame, before the first `fader_flow`. A clock that stops, runs
+// back or skips leaves the liquid at rest where it was.
+priv fn turn_faders(mut t: FaderTides, seconds: f32, still: bool) {
+    let dt = seconds - t.seconds
+    t.step = if dt > 0.0 && dt < 0.25 { dt } else { 0.0 }
+    t.seconds = seconds
+    t.still = still
+    t.restless = false
+    t.frame = if t.frame > 4000000000 { 1 } else { t.frame + 1 }
+}
+
+priv fn fader_flow(mut t: FaderTides, b: FaderBore) -> FaderFlow {
+    if t.still { return FaderFlow {} }
+    let pick: u64 = 0
+    for i in 0..16 {
+        if t.slots[i].seen + 1 >= t.frame && t.slots[i].l == b.l && t.slots[i].y == b.y { pick = i; break }
+        if t.slots[i].seen < t.slots[pick].seen { pick = i }
+    }
+    let s = t.slots[pick]
+    if s.seen + 1 < t.frame || s.l != b.l || s.y != b.y { s = FaderTide { l: b.l, y: b.y, x: b.x, body: b.x } }
+    if t.step == 0.0 {
+        // The first frame after a pause: whatever moved before it has settled.
+        s.body = s.x
+        s.speed = 0.0
+        s.slosh = 0.0
+    }
+    s.slosh = std.f32.min(1.0, s.slosh + std.f32.abs(b.x - s.x) * 0.045)
+    s.x = b.x
+    s.seen = t.frame
+    let left = if t.step == 0.0 { 0.016 } else { t.step }
+    s.slosh *= std.f32.exp(left / -0.26)
+    while left > 0.0 {
+        let dt = std.f32.min(left, 0.008)
+        s.speed += ((b.x - s.body) * 420.0 - s.speed * 31.0) * dt
+        s.body += s.speed * dt
+        left -= dt
+    }
+    s.body = std.f32.clamp(s.body, b.x - 22.0, b.x + 22.0)
+    let lag = b.x - s.body
+    if std.f32.abs(lag) < 0.08 && std.f32.abs(s.speed) < 2.0 && s.slosh < 0.02 {
+        s.body = b.x
+        s.speed = 0.0
+        s.slosh = 0.0
+        lag = 0.0
+    } else { t.restless = true }
+    t.slots[pick] = s
+    FaderFlow { lag, slosh: s.slosh, seconds: t.seconds }
+}
