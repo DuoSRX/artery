@@ -110,6 +110,7 @@ priv fn confirm_recording(mut m: Model) {
 priv fn chat_choice(mut m: Model, i: u64) {
     if i >= m.sources.len() { return }
     let id = m.sources[i].id.clone()
+    if id.len() > 512 { notify(mut m, "App identifier is too long to save as chat"); return }
     if mixer.channel(m.mix, id).bypassed { notify(mut m, "Resume mixing this app to use it as chat"); return }
     let name = m.sources[i].name.clone()
     mixer.chat(mut m.mix, id, name)

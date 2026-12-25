@@ -31,9 +31,10 @@ priv fn truncate_utf8(s: str, max: u64) -> str {
     s[0..n].clone()
 }
 
-// Clear newly reserved shortcuts and trim overlong chat labels from older files
-// so upgrades never lock a user out of their saved scenes.
+// Clear newly reserved shortcuts, drop stray bindings on preset maps, and trim
+// overlong chat labels from older files so upgrades never lock a user out of saved scenes.
 priv fn migrate(mut p: Settings) {
+    if p.shortcuts >= 1 && p.shortcuts < CUSTOM && !p.bindings.is_empty() { p.bindings.clear() }
     for i in 0..p.bindings.len() {
         match p.bindings[i] {
             0x10f | 0x124 | 0x14c => { p.bindings[i] = 0 },

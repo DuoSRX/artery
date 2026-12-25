@@ -218,7 +218,7 @@ test "session mutators enforce settings bounds and reserved record shortcuts are
     chat(mut s, long, "Long")
     assert scene(s).chat == "com.hnc.Discord" && valid(s.prefs)
     chat(mut s, "id", long)
-    assert scene(s).chat == "com.hnc.Discord" && valid(s.prefs)
+    assert scene(s).chat == "id" && scene(s).chat_name.len() == 128 && valid(s.prefs)
     let long_uid = "$long$long"
     device(mut s, long_uid)
     assert scene(s).output == "" && valid(s.prefs)
@@ -228,6 +228,8 @@ test "session mutators enforce settings bounds and reserved record shortcuts are
     s.prefs.shortcuts = 2
     s.prefs.bindings = preset_keys(1)
     assert !valid_bindings(s.prefs)
+    let .Some(preset_migrated) = decode(std.json.encode(s.prefs)) else { assert false; return }
+    assert preset_migrated.prefs.shortcuts == 2 && preset_migrated.prefs.bindings.is_empty()
     // Legacy files that previously saved Cmd-R / Cmd-Return / Cmd-Pad-Enter or a long chat_name still load.
     let legacy = defaults()
     legacy.prefs.shortcuts = CUSTOM

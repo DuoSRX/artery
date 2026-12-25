@@ -82,10 +82,10 @@ pub fn select(mut s: Session, index: u64) {
 }
 
 pub fn chat(mut s: Session, id: str, name: str) {
-    if id.len() > 512 || name.len() > 128 { return }
+    if id.len() > 512 { return }
     let i = s.prefs.active
     s.prefs.scenes[i].chat = id.clone()
-    s.prefs.scenes[i].chat_name = name.clone()
+    s.prefs.scenes[i].chat_name = truncate_utf8(name, 128)
     s.duck = balance.neutral_duck()
     s.position = 0
 }
