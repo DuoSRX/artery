@@ -129,6 +129,11 @@ priv fn dmg_background(path: str) -> bool needs { paint.Native } {
     paint.gradient(c, 399.0, 124.0, 172.0, 186.0, 22.0, 0xd82a1719, 0xe4150d10)
     paint.stroke(c, 399.0, 124.0, 172.0, 186.0, 22.0, 1.2, 0x54ff8570)
 
+    // Soft mid-tone label tray so Finder filenames stay legible in both Light and Dark Mode.
+    for lx in [99.0f32, 409.0f32] {
+        paint.gradient(c, lx, 266.0, 152.0, 34.0, 12.0, 0x82847175, 0x94766468)
+    }
+
     paint.copy_pixels(c, mut pixels)
 
     // Liquid cable connecting the two pads across the center.
