@@ -10,6 +10,7 @@
 <p align="center">
   <a href="#try-it">Try it</a> ·
   <a href="docs/guide.md">User guide</a> ·
+  <a href="CHANGELOG.md">Changelog</a> ·
   <a href="docs/architecture.md">Architecture</a> ·
   <a href="experiments/virtual-output/README.md">Virtual output experiment</a>
 </p>
@@ -17,7 +18,7 @@
 <p align="center">
   <picture>
     <source media="(prefers-reduced-motion: reduce)" srcset="docs/overview.webp">
-    <img alt="Artery’s menu bar mixer and patchbay. The balance dial favors Discord, a Spotify cable moves from the display to headphones, and the headphone level changes." src="docs/preview.webp" width="1184">
+    <img alt="Artery’s mixer and patchbay. The dial favors Discord, Spotify adds AirPods alongside the display, and the AirPods level changes." src="docs/preview.webp" width="1184">
   </picture><br>
   <sub>Menu bar mixer and patchbay sharing one live mix (12-second loop using simulated audio · <a href="docs/overview.webp">still image</a>).</sub>
 </p>
@@ -44,22 +45,25 @@ make test    # Check the workspace and run release tests
 
 In Preview (`make demo`), drag the dial, press **Tab** to open the patchbay, drag a cable from an app to a device, and press **?** for keyboard controls. Quit with **⌘Q**.
 
-The live app (`make run`) always launches **Bypassed**. Click the slashed drop in the menu bar to open the mixer, then click **Bypassed** in the header and confirm **Enable** when you want Artery to route app audio. macOS will prompt for System Audio Recording access on first enable.
+The live app (`make run`) always launches **Bypassed**. Click the slashed drop in the menu bar and follow the first-run card. Click **Bypassed** → **Enable** and allow System Audio Recording when macOS prompts. See [Troubleshooting](docs/guide.md#troubleshooting) if the meters stay empty.
 
 > [!IMPORTANT]
-> Early build — test at low hardware volume. When an app starts playing, Artery passes its audio untouched until a live tap signal is confirmed (so denied permissions never black-hole an app). Bypassing, quitting, losing a device, or a failed tap also reverts playback to macOS; use the source app’s mute or physical volume when you need guaranteed silence.
+> Start at low hardware volume. macOS handles playback until Artery confirms a live signal. If one output fails, other connected outputs keep playing. Bypassing, quitting or losing the last working route returns playback to macOS. For guaranteed silence, mute the source app or use the hardware volume control.
 
 ## One mix, two views
+
+The guide covers [unreleased changes](CHANGELOG.md#unreleased) on `main`. Build from source to try them before the next release.
 
 | Menu bar mixer | Patchbay |
 | --- | --- |
 | Pick a chat app and balance it against everything else with one dial (`Headset` or `Lift` mode). | Trace the selected app’s glowing cables to its listening outputs and recording send. |
-| Set per-app levels, EQ, Voice Clarity, mute and solo, or bypass an app back to macOS. | Drag cables to play one app on several devices while keeping its recording send independent. |
+| Set per-app levels, [three-band EQ and Voice Clarity](docs/guide.md#tone), mute and solo, or bypass an app. | Drag cables to [play one app on several devices](docs/guide.md#routing) while keeping its recording send independent. |
 | Adjust software gain and mute per output device in **Outputs** across four saved **Scenes**. | Control each output’s level and mute directly on its rack card. |
 | Review active sources, start a 32-bit float stereo WAV take, and stop from the timer. | Adjust recording send levels independently of listening faders, master, and output volumes. |
 
-- **Hands-free mixing:** Enable [Chat ducking](docs/guide.md#chat-ducking) (**Settings → Audio**) to lower other apps automatically when your chat app makes sound; turning the dial overrides it immediately.
-- **Global shortcuts:** Enable [Global shortcuts](docs/guide.md#global-shortcuts) (**Settings → Shortcuts**) to balance chat/game (`⌃⌥⌘J` / `⌃⌥⌘K` / `⌃⌥⌘L` by default) or adjust master and app volume from inside fullscreen apps.
+- Scroll over the menu bar drop for chat balance, or hold **Option** or **Shift** for master volume. [Global shortcuts](docs/guide.md#global-shortcuts) work in fullscreen apps.
+- Press **/** to search, or right-click an app to [pin or hide it](docs/guide.md#finding-apps). Vials show held peaks and clipping. Both views follow [macOS display preferences](docs/guide.md#settings-and-accessibility).
+- Enable [Chat ducking](docs/guide.md#chat-ducking) to lower other apps when your chat app makes sound. Turning the dial overrides it immediately.
 
 ## Audio access & privacy
 

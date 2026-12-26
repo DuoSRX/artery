@@ -13,15 +13,24 @@ Blood stores workspace data under `~/.cache/blood/v1/ws/` by default. If Blood w
 | Member | Responsibility |
 | --- | --- |
 | [`app/`](../app/) | Menu bar mixer & patchbay UI, model state, control loop, background workers, and live tap diagnostics |
-| [`packages/transport/`](../packages/transport/) | Core Audio process taps, private aggregates, duplex input verification, and real-time IOProc callback |
+| [`packages/transport/`](../packages/transport/) | Core Audio process taps, private aggregates, property listeners, duplex input verification, playback EQ and real-time IOProc callback |
 | [`packages/catalog/`](../packages/catalog/README.md) | Read-only Core Audio + `NSWorkspace` app/device discovery and process grouping |
 | [`packages/archive/`](../packages/archive/) | Asynchronous stereo 32-bit float WAV / RF64 writer (`aio_write`, exclusive file creation) |
 | [`packages/balance/`](../packages/balance/) | Center-detent balance curves (`Headset` / `Lift`) and chat-ducking envelope |
 | [`packages/mixer/`](../packages/mixer/) | Scenes, routing rules, gain math, shortcut validation, and versioned `mix.json` persistence |
-| [`packages/desk/`](../packages/desk/) | Native AppKit menu bar host, windows, event dispatch, `performKeyEquivalent:` forwarding, and Carbon global hotkeys |
+| [`packages/desk/`](../packages/desk/) | Native AppKit menu bar host, windows, input, VoiceOver, display preferences, login items and Carbon global hotkeys |
 | [`packages/paint/`](../packages/paint/) | Core Graphics bitmap canvas, Core Text layout, SF Symbols, app icon cache, and PNG export |
 | [`packages/liquid/`](../packages/liquid/) | Procedural liquid cables, gravity droplets, and metaball rendering |
 | [`tools/silence/`](../tools/silence/) | Isolated silent audio producer (`ArteryProbe`) for `make verify-source` and `make verify-tap` |
+
+### Source map
+
+| Area | Files |
+| --- | --- |
+| Core Audio | [`coreaudio.blood`](../packages/transport/coreaudio.blood) implements the hardware layer. [`coreaudio_ffi`](../packages/transport/coreaudio_ffi.blood) declares native calls, [`coreaudio_objc`](../packages/transport/coreaudio_objc.blood) builds tap descriptions and aggregate dictionaries, [`coreaudio_probe`](../packages/transport/coreaudio_probe.blood) verifies formats and stream layouts, and [`coreaudio_listeners`](../packages/transport/coreaudio_listeners.blood) handles property notifications. |
+| App audio engine | [`audio_types`](../app/audio_types.blood) defines targets, links and worker messages. [`audio_reconcile`](../app/audio_reconcile.blood) matches routes and manages handoffs, [`audio_jobs`](../app/audio_jobs.blood) opens sessions and applies controls, and [`audio_observe`](../app/audio_observe.blood) checks health, device changes and meters. |
+| Playback DSP | [`session`](../packages/transport/session.blood) owns the control block and ring. [`eq`](../packages/transport/eq.blood) designs and runs the filters used by [`render`](../packages/transport/render.blood). [`tone`](../app/tone.blood) edits the selected app’s settings. |
+| Meters | [`vials`](../app/vials.blood) draws the fill and peak marks. [`vial_glass`](../app/vial_glass.blood) caches glass geometry and shading. [`vial_flow`](../app/vial_flow.blood) tracks fill, motion, peak hold and clip timing. |
 
 ### Threads & ownership
 
@@ -29,16 +38,23 @@ Blood stores workspace data under `~/.cache/blood/v1/ws/` by default. If Blood w
 - **Scan worker ([`app/scans.blood`](../app/scans.blood)):** Runs periodic `catalog.Survey.read()` polls off the main thread and returns owned snapshots.
 - **Audio worker ([`app/audio_jobs.blood`](../app/audio_jobs.blood)):** Opens Core Audio taps and private aggregates asynchronously against monotonic ticket IDs so slow HAL operations never block the UI.
 - **Tape worker ([`app/tape_worker.blood`](../app/tape_worker.blood)):** Shares exclusive ownership of the active `Tape` with the main thread via a single-slot channel, draining rings every 16 ms during takes so AppKit tracking loops don’t starve recording I/O.
-- **Core Audio IOProc ([`packages/transport/render.blood`](../packages/transport/render.blood)):** Real-time audio thread with a zero-heap-allocation budget (`@budget(max_heap_allocs: 0)`), no locks, and no blocking I/O.
+- **Update worker** ([`app/updates.blood`](../app/updates.blood)) checks GitHub Releases on request and returns the version to the main thread.
+- **Core Audio IOProc** ([`packages/transport/render.blood`](../packages/transport/render.blood)) runs the real-time callback without heap allocations, locks or blocking I/O.
 
 ## From the dial to the speakers
 
 1. **Event host ([`packages/desk/`](../packages/desk/)):** Translates AppKit mouse/key events and optional Carbon hotkeys into small value types (no keyboard event tap required). Because borderless/menu-less views don’t route Command chords to `keyDown:`, the view intercepts local Command equivalents (`⌘B`, `⌘W`, `⌘R`, `⌘,`, `⌘↩`) in `performKeyEquivalent:`.
-2. **Discovery ([`packages/catalog/`](../packages/catalog/README.md), [`app/scans.blood`](../app/scans.blood)):** Groups related Core Audio processes under one app while keeping persistent app IDs and device UIDs separate from live PIDs, object IDs, and sample rates. Initial startup, Enable, and manual Refresh scan synchronously; background polling runs in the scan worker. Core Audio [listeners](../packages/transport/coreaudio_listeners.blood) flag topology changes for an immediate rescan and silence affected sessions when streams, availability or sample rate change. The control loop discards stale surveys and confirms an empty output list before removing routes.
+2. **Discovery** ([`packages/catalog/`](../packages/catalog/README.md), [`app/scans.blood`](../app/scans.blood)) groups related Core Audio processes under one app. Startup, Enable and manual Refresh scan synchronously. The scan worker polls in the background. The control loop discards stale surveys and confirms an empty output list before removing routes.
 3. **Reconciliation ([`app/audio_reconcile.blood`](../app/audio_reconcile.blood)):** Matches sessions by app ID and output UID and dispatches session-open jobs to the audio worker tagged with a monotonic ticket. If a bypass, scene switch, or route change invalidates a ticket while Core Audio is constructing the aggregate, the control thread closes the late handle on arrival.
 4. **Signal verification & playback tap:** A newly seen app starts on a non-muting meter tap. Only after the engine observes a nonzero sample does it open a private muting playback tap and private output aggregate. Each new playback session starts at zero gain until accepted by the control thread.
-5. **Real-time callback ([`packages/transport/render.blood`](../packages/transport/render.blood)):** Copies unfiltered input into a single-producer, single-consumer ring. Playback applies optional [EQ](../packages/transport/eq.blood), a ~10 ms gain ramp and a soft knee for filtered audio. Peak metering precedes limiting. A sequence counter protects the atomic coefficients. If an update overlaps the read, the callback keeps its last complete copy for this buffer.
-6. **Gain updates ([`packages/balance/`](../packages/balance/), [`packages/mixer/`](../packages/mixer/)):** Combines balance mode, chat ducking, app fader, mute, solo, master, and per-output level/mute into a `[0, 1]` gain written in place to the session’s atomic control block.
+5. **Gain updates** ([`packages/balance/`](../packages/balance/), [`packages/mixer/`](../packages/mixer/)) combine balance mode, chat ducking, app fader, mute, solo, master and per-output level/mute into a `[0, 1]` gain written to the session’s atomic control block.
+6. **Real-time callback** ([`render.blood`](../packages/transport/render.blood)) copies unfiltered stereo input into a single-producer, single-consumer ring. Playback applies optional EQ and a ~10 ms gain ramp. The callback meters the result before applying a soft knee to filtered audio.
+
+### Lock-free playback EQ
+
+The control thread designs five biquads per route at the session’s sample rate. Low and High use shelves at 120 Hz and 8 kHz, with a 1 kHz peaking filter for Mid. Voice Clarity adds a 100 Hz high-pass and a +3 dB peak at 3 kHz. [`eq.blood`](../packages/transport/eq.blood) caps each design frequency at 45% of the sample rate for narrow-band devices.
+
+The writer brackets atomic coefficient stores with sequence increments. Once per buffer, the IOProc checks for a new even sequence and accepts the coefficients only if the sequence is unchanged after the read. A concurrent write leaves the previous complete set in use for that buffer. The callback owns separate left and right filter histories. Flat settings bypass filtering and limiting, and the raw ring and ducking detector always receive pre-EQ samples.
 
 ### Optional chat detector
 
@@ -53,9 +69,17 @@ See [When Artery listens](guide.md#when-artery-listens) for the user-facing rule
 - If **Lift** temporarily pushes a sub-100% fader to unity, the existing tap stays attached rather than flapping to `Direct`.
 - A paused chat app that already played keeps its slot in the mix; a relaunched process must re-verify nonzero audio before re-entering managed playback.
 
-### Listening gain & duplex headsets
+### Multi-output links
 
-Each app can pin up to 16 outputs. Each route uses its own private Core Audio aggregate and gain. macOS performs the final sum across aggregates. Removing one route keeps its siblings running. Individual gains are capped at unity with no shared master limiter, and hardware volume and device buffer sizes are left untouched (one 512-frame block at 48 kHz spans ~10.7 ms, which is only part of end-to-end latency).
+Each app can pin up to 16 outputs. Reconciliation creates one `Link` per app ID and connected output UID, with a private tap, aggregate, ring and gain for each route. A `Target` also tracks the host PID, Core Audio process objects, device object and nominal rate. Signal verification is shared across links for the same app ID and PID. Disconnecting listening parks one silent route on the default device for suppression and recording.
+
+Removing a link leaves the others running. Meters take the maximum across routes. The oldest established link supplies a single chat detector input and the initial recording feed. The recorder keeps its feed while available, even when another device returns. macOS sums playback across aggregates. Each gain is capped at unity, with no shared master limiter or hardware volume changes.
+
+### Device changes and duplex headsets
+
+System property listeners watch the device list and default output. Per-session listeners watch availability, nominal rate and input/output stream lists on both the physical device and private aggregate. Setup checks the layout again after subscribing to catch changes during registration.
+
+The [listener callback](../packages/transport/coreaudio_listeners.blood) only sets an atomic flag. When a session is flagged, the IOProc clears its output and skips input. On the next control tick Artery retires the affected handle, invalidates any pending survey and requests a rescan. The first retry waits 120 ms. Repeated Bluetooth profile changes use the normal retry backoff, even if the device briefly disappears.
 
 When an aggregate comes online, [`packages/transport/coreaudio_probe.blood`](../packages/transport/coreaudio_probe.blood) inspects the output device’s input streams and buffer layout (including multi-channel non-interleaved streams). It expects hardware inputs before the tap, rejects hardware input terminals (microphones, line, digital/SPDIF, HDMI, DisplayPort) in the tap slot, asks Core Audio to disable all hardware inputs for the callback, and reads back every enable flag before starting audio. If the mask cannot be verified, session setup fails at the input step; any unexpected extra input during a callback outputs silence and increments `faults`. Stream-order assumptions still need verification on real duplex hardware.
 
@@ -72,10 +96,12 @@ When an aggregate comes online, [`packages/transport/coreaudio_probe.blood`](../
 
 - **Ownership & I/O:** The main thread and [`app/tape_worker.blood`](../app/tape_worker.blood) trade exclusive ownership of the active `Tape` through a 1-slot channel. While the UI draws or waits on events, the worker wakes every 16 ms to drain aligned blocks from each source’s 65,536-frame ring and sleeps between takes. Only the main thread opens/closes files, changes sends, or tears down taps. [`packages/archive/`](../packages/archive/) writes asynchronously with `aio_write`, creates files exclusively, and promotes the WAV header to RF64 past 4 GB.
 - **Clocking:** Core Audio drift-corrects each tap (`drift = 1`) into its own output aggregate, but the recorder sums rings across sessions without cross-aggregate resampling. All recorded sources must therefore share a nominal sample rate, and routes playing through independently clocked devices can drift over long takes.
-- **Interruption & recovery:** Any ring overflow (`dropped`), callback fault or short output buffer (`faults`), sample-rate change, 1.3 s source progress stall, or disk write error aborts the take and finalizes the partial WAV. Route handoffs discard overlapping ring prefixes and can leave a short splice.
+- **Interruption and recovery** — A ring overflow (`dropped`), callback fault or short output buffer (`faults`), loss of a source with no same-rate replacement, 1.3 s source progress stall or disk write error ends the take and finalizes the partial WAV. Switching rings can leave a short splice.
 - **Main-thread stalls:** `tape_worker` continues draining during long AppKit tracking loops (such as window drags), though controls, discovery, and route edits wait until control returns; a multi-second stall while the main thread itself holds the `Tape` slot can still overflow a ring.
 
 ## Drawing and interaction
+
+[`app_list.blood`](../app/app_list.blood) builds a visible index for pins, hidden apps and search results. Both views use that order while audio, chat and recording still address the full catalog. [`desk/system.blood`](../packages/desk/system.blood) reads Reduce Motion, Reduce Transparency and Increase Contrast from `NSWorkspace`. The control loop refreshes these preferences when a view opens and every 1.5 seconds.
 
 [`packages/paint/`](../packages/paint/) draws text, app icons, SF Symbols, and shapes into Core Graphics bitmaps; the dial, [glass vials](../app/vials.blood), [faders](../app/faders.blood), [liquid cables](../packages/liquid/), and [banner](../app/cover.blood) are procedural. Both views stop rendering once liquid motion, meters, and faders settle — waking only on cable changes, audio peaks, input events, or a 1 Hz recording timer tick. Hidden views render zero frames, and **Reduce motion** freezes decorative motion while lowering meter refresh rate. Audio capture and WAV writing run independently of the frame loop.
 
