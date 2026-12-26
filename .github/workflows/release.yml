@@ -205,3 +205,52 @@ jobs:
               --notes-file "$notes" \
               --generate-notes
           fi
+
+      - name: Update Homebrew Cask in DuoSRX/homebrew-tap
+        if: (startsWith(github.ref, 'refs/tags/v') || inputs.publish == true) && secrets.HOMEBREW_TAP_TOKEN != ''
+        env:
+          GH_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+          VERSION: ${{ steps.meta.outputs.version }}
+        run: |
+          set -eu
+          sha=$(awk '/Artery-macOS-arm64\.dmg$/ { print $1 }' dist/SHA256SUMS)
+          test -n "$sha"
+          cask_file="$RUNNER_TEMP/artery.rb"
+          cat > "$cask_file" <<EOF
+          cask "artery" do
+            version "${VERSION}"
+            sha256 "${sha}"
+
+            url "https://github.com/DuoSRX/artery/releases/download/v#{version}/Artery-macOS-arm64.dmg"
+            name "Artery"
+            desc "Per-app audio mixer and chat-balance dial for macOS using Core Audio process taps"
+            homepage "https://github.com/DuoSRX/artery"
+
+            livecheck do
+              url :url
+              strategy :github_latest
+            end
+
+            depends_on arch: :arm64
+            depends_on macos: ">= :sequoia"
+
+            app "Artery.app"
+
+            zap trash: "~/Library/Application Support/Artery"
+          end
+          EOF
+          existing_sha=$(gh api repos/DuoSRX/homebrew-tap/contents/Casks/artery.rb --jq '.sha' 2>/dev/null || true)
+          encoded=$(base64 < "$cask_file" | tr -d '\r\n')
+          if [ -n "$existing_sha" ]; then
+            gh api -X PUT repos/DuoSRX/homebrew-tap/contents/Casks/artery.rb \
+              -f message="Update artery to ${VERSION}" \
+              -f content="$encoded" \
+              -f sha="$existing_sha" \
+              -f branch=main >/dev/null
+          else
+            gh api -X PUT repos/DuoSRX/homebrew-tap/contents/Casks/artery.rb \
+              -f message="Add artery ${VERSION} cask" \
+              -f content="$encoded" \
+              -f branch=main >/dev/null
+          fi
+          echo "Updated DuoSRX/homebrew-tap Casks/artery.rb to ${VERSION} (${sha})"
