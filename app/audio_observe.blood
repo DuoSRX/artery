@@ -1,0 +1,142 @@
+namespace artery
+
+priv fn sample_health(mut beat: Heartbeat, h: u64, now: u64) -> Pulse needs { transport.Engine } {
+    let calls = transport.calls(h)
+    let faults = transport.faults(h)
+    let ran = calls - std.num.min(beat.count, calls)
+    let bad = faults - std.num.min(beat.faults, faults)
+    beat.count = calls
+    beat.faults = faults
+    if ran != 0 { beat.progress = now }
+    // Reject a window of broken callbacks, not a few faults over a lifetime.
+    if (ran != 0 && bad >= ran && faults > 5) || now > beat.progress + 2500 { return .Stalled }
+    if ran > bad { .Running } else { .Waiting }
+}
+
+priv fn reflect(mut m: Model, r: Audio) {
+    for i in 0..m.sources.len() {
+        let state = Health.Idle
+        let message = ""
+        if link_index(r, m.sources[i].id) is .Some(j) {
+            let item = r.links[j]
+            state = if item.old != 0 { Health.Opening }
+                else if item.error != "" { Health.Failed }
+                else if item.handle != 0 && !item.meter { Health.Live }
+                else { Health.Opening }
+            message = if item.waiting { "No signal · check system audio permission" } else { item.error.clone() }
+        } else if should_manage(m, m.sources[i]) {
+            state = .Missing
+            message = "Output missing · macOS playback restored"
+        }
+        if m.sources[i].health != state || m.sources[i].error != message {
+            m.sources[i].health = state
+            m.sources[i].error = message
+            if state != .Live { m.sources[i].peak = 0.0; m.sources[i].input_peak = 0.0 }
+            m.dirty = true
+        }
+    }
+    neutral_if_missing(mut m)
+}
+
+priv fn peak_changed(old: f32, next: f32) -> bool {
+    std.f32.abs(next - old) > 0.001 || (old == 0.0) != (next == 0.0)
+}
+
+// A disconnected or muted listening output may still have a live recording
+// send. Update that meter independently, including under Reduce motion.
+priv fn meter_source(mut m: Model, i: u64, peak: f32, raw: f32) {
+    let listening = peak_changed(m.sources[i].peak, peak)
+    let input = peak_changed(m.sources[i].input_peak, raw)
+    if !listening && !input { return }
+    if listening { m.sources[i].peak = peak }
+    if input { m.sources[i].input_peak = raw }
+    if i >= m.first && i < m.first + slots(m) && listening { m.dirty = true }
+    if m.view_id == PATCH && input && mixer.recording(mixer.channel(m.mix, m.sources[i].id)) != 0.0 {
+        m.dirty = true
+    }
+}
+
+// Checked on every control tick, even with hidden meters or no callbacks.
+priv fn invalidate_devices(mut r: Audio, mut m: Model) -> bool needs { transport.Engine } {
+    let changed = false
+    for link in mut r.links {
+        if link.old != 0 && transport.Engine.reconfiguring(link.old) {
+            retire_previous(mut link)
+            changed = true
+        }
+        if link.handle != 0 && transport.Engine.reconfiguring(link.handle) {
+            discard_link(mut link, "Output changed · reconnecting", m.now)
+            // A single profile change should recover on the next survey.
+            // Repeated changes before stable playback use normal backoff.
+            if link.tries == 1 { link.retry_at = m.now + 120 }
+            changed = true
+        }
+    }
+    if changed { m.rebuild = true }
+    changed
+}
+
+priv fn observe(mut r: Audio, mut m: Model) needs { transport.Engine } {
+    let check = m.now >= r.next_health
+    if check { r.next_health = m.now + 260 }
+    let meters = m.view_id != 0 && m.now >= r.next_meter
+    if meters { r.next_meter = m.now + (if m.mix.prefs.reduce_motion { 150 } else { 34 }) }
+    if !meters && !check { return }
+    let changed = false
+    let heard: Vec<Proof> = []
+    for link in mut r.links {
+        if check && link.old != 0 && sample_health(mut link.old_beat, link.old, m.now) == .Stalled {
+            retire_previous(mut link)
+            changed = true
+        }
+        let h = link.handle
+        if h == 0 { continue }
+        if check || link.old != 0 {
+            let pulse = sample_health(mut link.beat, h, m.now)
+            if pulse == .Stalled {
+                discard_link(mut link, "Audio stalled · refresh devices to retry", m.now)
+                changed = true
+                continue
+            }
+            // Opening a handle does not prove its callback ran. Discard
+            // the overlapping recording prefix before changing ownership.
+            if pulse == .Running && link.old != 0 {
+                transport.discard(h)
+                retire_previous(mut link)
+                changed = true
+            }
+            if pulse == .Running && !link.meter && m.now >= link.opened_at + 5000 {
+                link.tries = 0
+                link.retry_at = 0
+            }
+        }
+        // The OS can report successful setup and only provide zeros when
+        // capture is denied. Never suppress the original until a real signal
+        // has made it through a non-muting tap for this running app.
+        if link.meter && transport.input_peak(h) > 0.0000001 {
+            transport.stop(h)
+            link.handle = 0
+            link.beat = Heartbeat {}
+            heard.push(Proof { id: link.target.id.clone(), pid: link.target.pid })
+            link.waiting = false
+            changed = true
+            continue
+        }
+        // Permission warnings need an actively playing source. A paused
+        // chat app can sit in a prepared recording sheet for minutes.
+        if link.meter && index_of(m.sources, link.target.id) is .Some(i) && !m.sources[i].playing {
+            link.opened_at = m.now
+            if link.waiting { link.waiting = false; changed = true }
+        }
+        if link.meter && !link.waiting && m.now >= link.opened_at + 4000 {
+            link.waiting = true
+            changed = true
+        }
+        if !m.recording { transport.discard(h) }
+        if meters && index_of(m.sources, link.target.id) is .Some(i) {
+            meter_source(mut m, i, unit(transport.peak(h)), unit(transport.input_peak(h)))
+        }
+    }
+    for proof in move heard { r.proven.push(proof) }
+    if changed { reflect(mut m, r) }
+}

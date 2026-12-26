@@ -37,6 +37,10 @@ pub const AGGREGATE_PREFIX: str = "com.artery.transport."
 /// Everything this package does to the outside world. App code writes `needs { transport.Engine }`
 /// and a root writes `provide { transport.Live }`, or its own layer to run without audio.
 pub shareable service Engine {
+    fn watch_devices() -> u64 { 0 }
+    fn devices_changed(flag: u64) -> bool { false }
+    fn unwatch_devices(flag: u64) {}
+    fn reconfiguring(handle: u64) -> bool { false }
     fn start(processes: [u32], device_uid: str, gain: f32, meter_only: bool) -> Opened
     fn stop(handle: u64)
     fn rebind(handle: u64, processes: [u32]) -> bool { false }
@@ -53,6 +57,20 @@ pub shareable service Engine {
 }
 
 pub layer Sessions: Engine needs { Hal, Memory } {
+    fn watch_devices() -> u64 {
+        let flag = Memory.aligned(8, 8)
+        if flag != 0 {
+            Memory.store64(flag, 0, RELAXED)
+            Hal.system_watch(flag, true)
+        }
+        flag
+    }
+    fn devices_changed(flag: u64) -> bool { flag != 0 && Memory.swap64(flag, 0, ACQUIRE) != 0 }
+    fn unwatch_devices(flag: u64) {
+        // One word for the lifetime of the desktop, safe even for a late notification.
+        if flag != 0 { Hal.system_watch(flag, false) }
+    }
+    fn reconfiguring(handle: u64) -> bool { counter(handle, RECONFIG) != 0 }
     fn start(processes: [u32], device_uid: str, gain: f32, meter_only: bool) -> Opened {
         open(processes, device_uid, gain, meter_only)
     }

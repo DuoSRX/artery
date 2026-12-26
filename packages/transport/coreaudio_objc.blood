@@ -1,0 +1,125 @@
+namespace transport
+
+/// An Objective-C object this package owns, given back with `drop`. Toll-free bridged, so a string
+/// or dictionary doubles as the CoreFoundation kind.
+@repr(transparent) priv linear struct Object { priv raw: u64 }
+
+/// An Objective-C class, or an object that lives until the surrounding autorelease pool ends.
+@derive(Copy)
+@repr(transparent) priv struct Borrowed { priv raw: u64 }
+
+/// Every object is made with `new`, or `alloc` and an initializer, and so starts out owned.
+/// Explicit `objc_getClass` + `sel_registerName` + `objc_msgSend` signatures match `desk`,
+/// `paint`, and `catalog`. This bypasses the `@objc` selector-table mismatch observed
+/// with Blood 0.0.19 and Xcode 16's release linker on macOS 15.
+priv shareable extern service Foundation {
+    priv fn class(name: std.ffi.CStr) -> Borrowed = "objc_getClass"
+    priv fn sel(name: std.ffi.CStr) -> u64 = "sel_registerName"
+    priv fn send_new(cls: Borrowed, s: u64) -> Object = "objc_msgSend"
+    // An initializer takes over what `alloc` returned, so that never becomes an `Object`.
+    priv fn send_alloc(cls: Borrowed, s: u64) -> Borrowed = "objc_msgSend"
+    priv fn send_init_bytes(blank: Borrowed, s: u64, @ptr bytes: [u8], length: u64, encoding: u64) -> Object = "objc_msgSend"
+    priv fn send_init_u32(blank: Borrowed, s: u64, value: u32) -> Object = "objc_msgSend"
+    priv fn send_init_obj(blank: Borrowed, s: u64, value: Object) -> Object = "objc_msgSend"
+    priv fn send_init_borrowed(blank: Borrowed, s: u64, value: Borrowed) -> Object = "objc_msgSend"
+    priv fn send_void_obj(target: Object, s: u64, value: Object) = "objc_msgSend"
+    priv fn send_void_obj2(target: Object, s: u64, a: Object, b: Object) = "objc_msgSend"
+    priv fn send_void_bool(target: Object, s: u64, flag: bool) = "objc_msgSend"
+    priv fn send_void_i64(target: Object, s: u64, value: i64) = "objc_msgSend"
+    priv fn send_borrowed_from_obj(target: Object, s: u64) -> Borrowed = "objc_msgSend"
+    priv fn send_borrowed(target: Borrowed, s: u64) -> Borrowed = "objc_msgSend"
+    priv fn send_cstr(target: Borrowed, s: u64) -> std.ffi.CStr = "objc_msgSend"
+
+    priv fn release(object: u64) = "CFRelease"
+    priv fn objc_release(object: u64) = "objc_release"
+    priv fn push_pool() -> u64 = "objc_autoreleasePoolPush"
+    priv fn pop_pool(pool: u64) = "objc_autoreleasePoolPop"
+}
+
+priv fn drop(move object: Object) needs { Foundation } {
+    let Object { raw } = object
+    if raw != 0 { Foundation.objc_release(raw) }
+}
+
+priv fn text(s: str) -> Object needs { Foundation } {
+    Foundation.send_init_bytes(
+        Foundation.send_alloc(Foundation.class(c"NSString"), Foundation.sel(c"alloc")),
+        Foundation.sel(c"initWithBytes:length:encoding:"),
+        s, s.len(), UTF8
+    )
+}
+
+priv fn number(n: u32) -> Object needs { Foundation } {
+    Foundation.send_init_u32(
+        Foundation.send_alloc(Foundation.class(c"NSNumber"), Foundation.sel(c"alloc")),
+        Foundation.sel(c"initWithUnsignedInt:"),
+        n
+    )
+}
+
+priv fn append(array: Object, move item: Object) needs { Foundation } {
+    Foundation.send_void_obj(array, Foundation.sel(c"addObject:"), item)
+    drop(move item)
+}
+
+priv fn set(dictionary: Object, key: str, move value: Object) needs { Foundation } {
+    let name = text(key)
+    Foundation.send_void_obj2(dictionary, Foundation.sel(c"setObject:forKey:"), value, name)
+    drop(move name)
+    drop(move value)
+}
+
+/// A private `CATapDescription` that mixes `processes` to stereo.
+priv fn describe_tap(processes: [u32], muted: bool) -> Object needs { Foundation } {
+    let list = Foundation.send_new(Foundation.class(c"NSMutableArray"), Foundation.sel(c"new"))
+    defer drop(move list)
+    for process in processes { append(list, number(process)) }
+    let name = text("Artery")
+    defer drop(move name)
+    let tap = Foundation.send_init_obj(
+        Foundation.send_alloc(Foundation.class(c"CATapDescription"), Foundation.sel(c"alloc")),
+        Foundation.sel(c"initStereoMixdownOfProcesses:"),
+        list
+    )
+    Foundation.send_void_obj(tap, Foundation.sel(c"setName:"), name)
+    Foundation.send_void_bool(tap, Foundation.sel(c"setPrivate:"), true)
+    Foundation.send_void_i64(tap, Foundation.sel(c"setMuteBehavior:"), if muted { MUTED_WHEN_TAPPED } else { UNMUTED })
+    tap
+}
+
+/// The UID Core Audio will know the tap by. Call it inside an autorelease pool.
+priv fn tap_uid_of(tap: Object) -> str needs { Foundation } {
+    let id = Foundation.send_borrowed_from_obj(tap, Foundation.sel(c"UUID"))
+    let str_obj = Foundation.send_borrowed(id, Foundation.sel(c"UUIDString"))
+    Foundation.send_cstr(str_obj, Foundation.sel(c"UTF8String")).to_str() ?? ""
+}
+
+/// The dictionary for `AudioHardwareCreateAggregateDevice`: one output, which is also the clock,
+/// and one tap. The tap gets drift correction because its audio may run on another device's clock.
+priv fn describe_aggregate(device_uid: str, tap_uid: str) -> Object needs { Foundation } {
+    let dict_cls = Foundation.class(c"NSMutableDictionary")
+    let arr_cls = Foundation.class(c"NSMutableArray")
+    let new_sel = Foundation.sel(c"new")
+
+    let output = Foundation.send_new(dict_cls, new_sel)
+    set(output, "uid", text(device_uid))
+    set(output, "drift", number(0))
+    let outputs = Foundation.send_new(arr_cls, new_sel)
+    append(outputs, move output)
+
+    let tap = Foundation.send_new(dict_cls, new_sel)
+    set(tap, "uid", text(tap_uid))
+    set(tap, "drift", number(1))
+    let taps = Foundation.send_new(arr_cls, new_sel)
+    append(taps, move tap)
+
+    let whole = Foundation.send_new(dict_cls, new_sel)
+    set(whole, "uid", text("${AGGREGATE_PREFIX}${tap_uid}"))
+    set(whole, "name", text("Artery"))
+    set(whole, "master", text(device_uid))
+    set(whole, "private", number(1))
+    set(whole, "stacked", number(0))
+    set(whole, "subdevices", move outputs)
+    set(whole, "taps", move taps)
+    whole
+}

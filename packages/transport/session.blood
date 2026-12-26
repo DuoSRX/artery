@@ -15,6 +15,7 @@ priv const LIFE: u64 = 0
 priv const CONFIG: u64 = 8
 priv const TARGET: u64 = 128
 priv const CLOSED: u64 = 136
+priv const RECONFIG: u64 = 152
 priv const READ_AT: u64 = 144
 priv const CALLS: u64 = 256
 priv const FAULTS: u64 = 264
@@ -83,7 +84,9 @@ priv struct Config {
     left: u32 = 0
     right: u32 = 0
     meter_only: u32 = 0
-    unused: u32 = 0
+    device: u32 = 0
+    tap_buffers: u32 = 1
+    tap_channels: u32 = 2
 }
 
 /// What `find_device` learns about an output.
@@ -98,11 +101,14 @@ priv struct Route {
 
 /// What `inspect` learns about a finished aggregate.
 @derive(Copy)
-priv struct Layout { rate: u32 = 0, inputs: u32 = 0, input_buffers: u32 = 0, channels: u32 = 0 }
+priv struct Layout { tap_buffers: u32 = 1, tap_channels: u32 = 2, rate: u32 = 0, inputs: u32 = 0, input_buffers: u32 = 0, channels: u32 = 0 }
 
 /// The Core Audio steps of a session. Each returns an `OSStatus`. Tests swap in a layer that fails
 /// on demand and records the order of the calls.
 priv shareable service Hal {
+    priv fn system_watch(flag: u64, add: bool) {}
+    priv fn watch(aggregate: u32, route: Route, layout: Layout, flag: u64) -> i32 { 0 }
+    priv fn unwatch(aggregate: u32, device: u32, flag: u64) {}
     priv fn own_process() -> u32
     priv fn find_device(uid: str, mut route: Route) -> i32
     priv fn create_tap(processes: [u32], muted: bool, mut tap: u32, mut tap_uid: str) -> i32
@@ -200,6 +206,9 @@ priv fn assemble(block: u64, processes: [u32], device_uid: str, route: Route, ga
 
     // The tap's buffers follow the output's own input buffers, if it has any.
     config.input = layout.input_buffers
+    config.device = route.device
+    config.tap_buffers = layout.tap_buffers
+    config.tap_channels = layout.tap_channels
     if config.left >= layout.channels || config.right >= layout.channels {
         config.left = 0
         config.right = if layout.channels > 1 { 1 } else { 0 }
@@ -220,6 +229,8 @@ priv fn assemble(block: u64, processes: [u32], device_uid: str, route: Route, ga
         status = Hal.mask_inputs(config.aggregate, config.proc, layout.inputs, route.inputs)
         if status != 0 { return (STAGE_INPUTS, status) }
     }
+    status = Hal.watch(config.aggregate, route, layout, block + RECONFIG)
+    if status != 0 { return (STAGE_LAYOUT, status) }
     status = Hal.run(config.aggregate, config.proc)
     if status != 0 { return (STAGE_START, status) }
     (STAGE_RUNNING, 0)
@@ -235,7 +246,10 @@ priv fn close(handle: u64) needs { Hal, Memory } {
 /// Undo whatever `config` says was built, newest first. Halting unmutes the apps.
 priv fn take_apart(block: u64, config: Config) needs { Hal, Memory } {
     Memory.store64(block + LIFE, ENDED, SEQ_CST)
-    if config.proc != 0 { Hal.halt(config.aggregate, config.proc) }
+    if config.proc != 0 {
+        Hal.unwatch(config.aggregate, config.device, block + RECONFIG)
+        Hal.halt(config.aggregate, config.proc)
+    }
     Memory.store32(block + CLOSED, 1, SEQ_CST)
     if config.proc != 0 { Hal.uninstall(config.aggregate, config.proc) }
     let idle = wait_until_idle(block)

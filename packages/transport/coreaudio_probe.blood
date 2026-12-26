@@ -1,0 +1,151 @@
+namespace transport
+
+/// 32-bit native floats, which every shared device and tap uses.
+priv fn plays(f: Format) -> bool {
+    if f.format_id != LINEAR_PCM || (f.flags & IS_FLOAT) == 0 || (f.flags & IS_BIG_ENDIAN) != 0 { return false }
+    if f.bits_per_channel != 32 || f.channels == 0 || f.channels > MAX_CHANNELS || f.frames_per_packet != 1 { return false }
+    let expected = if (f.flags & IS_NON_INTERLEAVED) != 0 { 4u32 } else { f.channels * 4 }
+    f.bytes_per_frame == expected
+}
+
+/// How many `AudioBuffer` entries a stream occupies in an `AudioBufferList`.
+priv fn buffer_slots(f: Format) -> u32 {
+    if (f.flags & IS_NON_INTERLEAVED) != 0 { f.channels } else { 1 }
+}
+
+priv fn hardware_input_terminal(kind: u32) -> bool {
+    kind == MICROPHONE || kind == HEADSET_MICROPHONE || kind == RECEIVER_MICROPHONE
+        || kind == LINE_TERMINAL || kind == SPDIF_TERMINAL || kind == HDMI_TERMINAL
+        || kind == DISPLAYPORT_TERMINAL
+}
+
+priv fn read_word(object: u32, selector: u32, mut value: u32) -> i32 needs { CoreAudio } {
+    let address: [Address; 1] = [Address { selector }]
+    let size: [u32; 1] = [4]
+    let data: [u32; 1] = [0]
+    let status = CoreAudio.get_words(object, address, 0, 0, mut size, mut data)
+    if status == 0 { value = data[0] }
+    status
+}
+
+priv fn read_format(object: u32, selector: u32, mut value: Format) -> i32 needs { CoreAudio } {
+    let address: [Address; 1] = [Address { selector }]
+    let size: [u32; 1] = [40]
+    let data: [Format; 1] = [Format {}]
+    let status = CoreAudio.get_format(object, address, 0, 0, mut size, mut data)
+    if status == 0 { value = data[0] }
+    status
+}
+
+/// The stream IDs of one side of a device, in the order the callback sees their buffers.
+priv fn read_streams(device: u32, scope: u32, mut ids: Vec<u32>) -> i32 needs { CoreAudio } {
+    ids.clear()
+    let address: [Address; 1] = [Address { selector: STREAMS, scope }]
+    let size: [u32; 1] = [0]
+    let status = CoreAudio.get_size(device, address, 0, 0, mut size)
+    if status != 0 { return status }
+    let count = (size[0] / 4).to_u64()
+    if size[0] % 4 != 0 || count > MAX_STREAMS { return BAD_FORMAT }
+    if count == 0 { return 0 }
+    for _ in 0..count { ids.push(0) }
+    size[0] = (count * 4).to_u32()
+    status = CoreAudio.get_words(device, address, 0, 0, mut size, mut ids)
+    if status == 0 && size[0].to_u64() != count * 4 { status = BAD_DEVICE }
+    if status != 0 { ids.clear() }
+    status
+}
+
+priv fn locate(uid: str, mut route: Route) -> i32 needs { CoreAudio, Foundation } {
+    let device: [u32; 1] = [0]
+    let status: i32 = 0
+    {
+        let name = text(uid)
+        defer drop(move name)
+        // The qualifier is a pointer to a CFStringRef.
+        let raw: [u64; 1] = [name.raw]
+        let address: [Address; 1] = [Address { selector: DEVICE_FOR_UID }]
+        let size: [u32; 1] = [4]
+        status = CoreAudio.get_by_object(SYSTEM, address, 8, raw, mut size, mut device)
+    }
+    if status != 0 { return status }
+    let alive: u32 = 0
+    if device[0] == 0 || read_word(device[0], IS_ALIVE, mut alive) != 0 || alive == 0 { return BAD_DEVICE }
+
+    let ids: Vec<u32> = []
+    status = read_streams(device[0], OUTPUT, mut ids)
+    if status != 0 { return status }
+    let outputs = ids.len().to_u32()
+    if outputs == 0 { return BAD_DEVICE }
+    status = read_streams(device[0], INPUT, mut ids)
+    if status != 0 { return status }
+
+    // The pair chosen in Audio MIDI Setup, counted from 1. Plain left and right when there is none.
+    let address: [Address; 1] = [Address { selector: STEREO_PAIR, scope: OUTPUT }]
+    let size: [u32; 1] = [8]
+    let pair: [u32; 2] = [1, 2]
+    if CoreAudio.get_words(device[0], address, 0, 0, mut size, mut pair) != 0 || pair[0] == 0 || pair[1] == 0 || pair[0] == pair[1] || size[0] != 8 {
+        pair = [1, 2]
+    }
+    route = Route { device: device[0], inputs: ids.len().to_u32(), outputs, left: pair[0] - 1, right: pair[1] - 1 }
+    0
+}
+
+/// `NOT_READY` until the aggregate is alive and shows every stream of the output plus a tap, then a
+/// check of the formats. The tap's streams come last, so their place is known once the output's own
+/// inputs are all there. One that calls itself a microphone in that place is refused.
+priv fn examine(aggregate: u32, route: Route, mut layout: Layout) -> i32 needs { CoreAudio } {
+    // Only an aggregate still assembling may be retried. A changed physical
+    // device needs a fresh lookup and mask, even if the aggregate is not alive.
+    let ids: Vec<u32> = []
+    if read_streams(route.device, INPUT, mut ids) != 0 || ids.len() != route.inputs.to_u64() { return BAD_DEVICE }
+    if read_streams(route.device, OUTPUT, mut ids) != 0 || ids.len() != route.outputs.to_u64() { return BAD_DEVICE }
+    let alive: u32 = 0
+    if read_word(aggregate, IS_ALIVE, mut alive) != 0 || alive == 0 { return NOT_READY }
+    let address: [Address; 1] = [Address { selector: NOMINAL_RATE }]
+    let size: [u32; 1] = [8]
+    let rate: [f64; 1] = [0.0]
+    if CoreAudio.get_rate(aggregate, address, 0, 0, mut size, mut rate) != 0 || !(rate[0] > 0.0) { return NOT_READY }
+
+    if read_streams(aggregate, INPUT, mut ids) != 0 || ids.len() <= route.inputs.to_u64() { return NOT_READY }
+    let inputs = ids.len().to_u32()
+    if !valid_stream_split(inputs, route.inputs) { return BAD_FORMAT }
+    // Count how many AudioBuffer entries the disabled hardware input streams occupy
+    // ahead of the tap. A non-interleaved N-channel input stream uses N buffers.
+    let input_buffers: u32 = 0
+    for i in 0..route.inputs.to_u64() {
+        let format = Format {}
+        if read_format(ids[i], VIRTUAL_FORMAT, mut format) != 0 { return NOT_READY }
+        if !(std.f64.abs(format.rate - rate[0]) <= 0.5) { return BAD_FORMAT }
+        if format.channels == 0 || format.channels > MAX_CHANNELS { return BAD_FORMAT }
+        input_buffers += buffer_slots(format)
+        if input_buffers > MAX_BUFFERS { return BAD_FORMAT }
+    }
+    let tapped: u32 = 0
+    let tap_buffers: u32 = 0
+    for i in route.inputs.to_u64()..ids.len() {
+        let format = Format {}
+        if read_format(ids[i], VIRTUAL_FORMAT, mut format) != 0 { return NOT_READY }
+        if !(std.f64.abs(format.rate - rate[0]) <= 0.5) { return BAD_FORMAT }
+        if !plays(format) || format.channels > 2 { return BAD_FORMAT }
+        tapped += format.channels
+        tap_buffers += buffer_slots(format)
+        if tapped > 2 { return BAD_FORMAT }
+        let kind: u32 = 0
+        let _ = read_word(ids[i], TERMINAL_TYPE, mut kind)
+        if hardware_input_terminal(kind) { return ILLEGAL }
+    }
+
+    if read_streams(aggregate, OUTPUT, mut ids) != 0 || ids.len() != route.outputs.to_u64() { return NOT_READY }
+    let channels: u32 = 0
+    for id in ids {
+        let format = Format {}
+        if read_format(id, VIRTUAL_FORMAT, mut format) != 0 { return NOT_READY }
+        if !(std.f64.abs(format.rate - rate[0]) <= 0.5) { return BAD_FORMAT }
+        if !plays(format) || format.channels > MAX_CHANNELS { return BAD_FORMAT }
+        channels += format.channels
+    }
+    if rate[0] < 1000.0 || rate[0] > 1000000.0 { return BAD_FORMAT }
+    if input_buffers + tap_buffers > MAX_BUFFERS { return BAD_FORMAT }
+    layout = Layout { tap_buffers, tap_channels: tapped, rate: std.f64.round(rate[0]).to_u32(), inputs, input_buffers, channels }
+    0
+}

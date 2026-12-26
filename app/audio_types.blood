@@ -1,0 +1,67 @@
+namespace artery
+
+// Application and device identifiers cross this boundary by value. Only the
+// control thread owns live handles. Render callbacks use transport's atomics.
+priv struct Target {
+    id: str
+    pid: i32
+    objects: Vec<u32>
+    output: str
+    device: u32
+    rate: u32
+}
+
+// Keep observing both sides of a move, including while the worker is
+// backing off and the destination has no handle yet.
+@derive(Copy)
+priv struct Heartbeat { count: u64 = 0, faults: u64 = 0, progress: u64 = 0 }
+
+@derive(Copy, Eq)
+priv enum Pulse { Waiting, Running, Stalled }
+
+priv struct Link {
+    target: Target
+    ticket: u64
+    handle: u64 = 0
+    old: u64 = 0 // plays until the replacement is accepted
+    old_output: str = ""
+    old_gain: f32 = 0.0
+    beat: Heartbeat = Heartbeat {}
+    old_beat: Heartbeat = Heartbeat {}
+    opened_at: u64 = 0
+    waiting: bool = false
+    tries: u32 = 0
+    retry_at: u64 = 0
+    last_gain: f32 = -1.0
+    error: str = ""
+    meter: bool = true
+    pending: bool = false
+}
+
+priv struct Retry { id: str, output: str, tries: u32, retry_at: u64, error: str }
+priv struct Held { id: str, handle: u64, output: str, gain: f32, beat: Heartbeat }
+priv struct Proof { id: str, pid: i32 }
+
+priv struct Audio {
+    links: Vec<Link> = []
+    proven: Vec<Proof> = []
+    serial: u64 = 0
+    busy: bool = false
+    detector: u64 = 0
+    next_health: u64 = 0
+    next_meter: u64 = 0
+}
+
+priv struct Job {
+    ticket: u64
+    objects: Vec<u32>
+    output: str
+    gain: f32
+    meter: bool
+}
+
+@derive(Copy)
+priv struct Answer {
+    ticket: u64
+    opened: transport.Opened
+}

@@ -34,8 +34,12 @@ priv fn render(session: u64, input: u64, output: u64) needs { std.Unsafe, Memory
     if session == 0 || !enter(session) { return }
     defer leave(session)
     let config = std.ffi.MutPtr.from_raw<Config>(session + CONFIG).read()
-    let (in_left, in_right) = input_lanes(input, config.input)
     let (out_left, out_right) = output_lanes(output, config.left, config.right)
+    // Clear output first. Never infer a stereo pair from an unexpected
+    // second mono stream (e.g. a newly inserted Bluetooth microphone).
+    let (in_left, in_right) = if Memory.load64(session + RECONFIG, ACQUIRE) != 0 {
+        (Lane {}, Lane {})
+    } else { input_lanes(input, config) }
     let playing = config.meter_only == 0
 
     let frames = in_left.frames
@@ -115,19 +119,21 @@ priv fn lane(b: Buffer, channel: u32) -> Lane {
 
 /// Left and right of the tap, whose buffers start at `first`: one interleaved buffer, two mono
 /// ones, or a single mono one heard on both sides.
-priv fn input_lanes(list: u64, first: u32) -> (Lane, Lane) needs { std.Unsafe } {
+priv fn input_lanes(list: u64, config: Config) -> (Lane, Lane) needs { std.Unsafe } {
     let count = buffer_count(list)
-    if first >= count { return (Lane {}, Lane {}) }
+    let first = config.input
+    if count != first + config.tap_buffers || first >= count { return (Lane {}, Lane {}) }
     let b = buffer_at(list, first)
     if !usable(b) || b.channels > 2 { return (Lane {}, Lane {}) }
     let left = lane(b, 0)
     if first + 1 == count {
+        if b.channels != config.tap_channels { return (Lane {}, Lane {}) }
         if b.channels == 2 { return (left, lane(b, 1)) }
         return (left, left)
     }
     // Treat an ambiguous change of layout as a fault. Do not synthesize
     // mono from an arbitrary stream when a new input appears mid-session.
-    if first + 2 != count || b.channels != 1 { return (Lane {}, Lane {}) }
+    if config.tap_channels != 2 || first + 2 != count || b.channels != 1 { return (Lane {}, Lane {}) }
     let next = buffer_at(list, first + 1)
     if !usable(next) || next.channels != 1 { return (Lane {}, Lane {}) }
     let right = lane(next, 0)

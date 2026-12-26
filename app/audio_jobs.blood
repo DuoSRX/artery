@@ -1,0 +1,79 @@
+namespace artery
+
+priv fn worker(jobs: std.sync.Channel<Job>, results: std.sync.Channel<Answer>) needs { transport.Engine } {
+    while (try jobs.recv()).ok() is .Some(job) {
+        let opened = transport.start(job.objects, job.output, job.gain, job.meter)
+        if results.send(Answer { ticket: job.ticket, opened }) is .Err(_) {
+            transport.stop(opened.handle)
+            return
+        }
+    }
+}
+
+priv fn next_job(mut r: Audio, m: Model) -> Option<Job> {
+    if r.busy || !m.enabled || m.preview { return .None }
+    for item in mut r.links {
+        if item.handle != 0 || item.pending { continue }
+        if item.tries > 3 || m.now < item.retry_at { continue }
+        item.error = ""
+        // The control thread might mute or bypass while the worker is in
+        // Core Audio. Only accepted jobs may ramp to the current fader.
+        item.last_gain = 0.0
+        item.pending = true
+        let proven = for proof in r.proven {
+            if proof.id == item.target.id && proof.pid == item.target.pid { break true }
+        } else { false }
+        item.meter = item.old == 0 && !proven
+        r.busy = true
+        return .Some(Job {
+            ticket: item.ticket, objects: item.target.objects.clone(), output: item.target.output.clone(),
+            gain: item.last_gain, meter: item.meter
+        })
+    }
+    .None
+}
+
+priv fn accepted(mut r: Audio, mut m: Model, answer: Answer) needs { transport.Engine } {
+    r.busy = false
+    let result = answer.opened
+    for item in mut r.links {
+        if item.ticket != answer.ticket || !item.pending { continue }
+        item.pending = false
+        item.handle = result.handle
+        item.beat = Heartbeat { progress: m.now }
+        item.opened_at = m.now
+        item.waiting = false
+        if result.handle == 0 {
+            item.error = transport.explain(result)
+            back_off(mut item, m.now)
+            notify(mut m, item.error)
+        }
+        reflect(mut m, r)
+        return
+    }
+    // A scene, hardware change or bypass invalidated the request while the
+    // OS was constructing it. No later generation can inherit this handle.
+    transport.stop(result.handle)
+}
+
+priv fn apply_gains(mut r: Audio, m: Model) needs { transport.Engine } {
+    for link in mut r.links {
+        if link.old != 0 {
+            // A parked or attenuated route must never get louder on the way
+            // out. Honor a mute on either device before the new callback runs.
+            let ch = mixer.channel(m.mix, link.target.id)
+            let limit = std.f32.min(mixer.monitor_at(m.mix, ch, link.old_output), mixer.monitor_at(m.mix, ch, link.target.output))
+            if limit < link.old_gain {
+                transport.set_gain(link.old, limit)
+                link.old_gain = limit
+            }
+            continue
+        }
+        if link.handle == 0 || link.meter { continue }
+        let level = mixer.monitor_at(m.mix, mixer.channel(m.mix, link.target.id), link.target.output)
+        if link.last_gain != level {
+            transport.set_gain(link.handle, level)
+            link.last_gain = level
+        }
+    }
+}

@@ -222,6 +222,7 @@ test "split, multichannel and mono outputs" {
         assert holds(peek_f32(rig.samples_out, 0) == 0.375 && peek_f32(rig.samples_out, 15) == 0.375)
 
         // A tap split into two mono buffers, then a lone mono one.
+        save_config(rig.session, Config { ring: rig.ring, right: 0, tap_buffers: 2, ..stereo() })
         poke<u32>(rig.input, 2)
         set_buffer(rig.input, 0, 1, 64, rig.samples_in)
         set_buffer(rig.input, 1, 1, 64, rig.samples_in + 4096)
@@ -231,6 +232,7 @@ test "split, multichannel and mono outputs" {
         }
         cycle(rig)
         assert holds(peek_f32(rig.samples_out, 0) == 0.5)
+        save_config(rig.session, Config { ring: rig.ring, right: 0, tap_channels: 1, ..stereo() })
         poke<u32>(rig.input, 1)
         cycle(rig)
         assert holds(peek_f32(rig.samples_out, 0) == 1.0)
@@ -699,7 +701,7 @@ test "an unexpected stream beside a stereo tap faults without forwarding samples
         cycle(rig)
         assert holds(counter(rig.session, FAULTS) == 1 && counter(rig.session, WRITE_AT) == 0 && peek_f32(rig.samples_out, 0) == 0.0)
         set_buffer(rig.input, 0, 1, 128, rig.samples_in)
-        set_buffer(rig.input, 1, 1, 64, rig.samples_in)
+        set_buffer(rig.input, 1, 1, 128, rig.samples_in)
         cycle(rig)
         assert holds(counter(rig.session, FAULTS) == 2 && counter(rig.session, WRITE_AT) == 0 && level(rig.session, INPUT_PEAK) == 0.0)
     }
@@ -765,5 +767,20 @@ test "non-interleaved hardware input streams advance the tap buffer index indepe
             stop(opened.handle)
             assert !rebind(opened.handle, [5]) && !rebind(0, [5])
         }
+    }
+}
+
+test "a reconfiguration silences even a matching layout before the control tick" {
+    provide { std.Unsafe, Memory, CoreAudio, Lab } {
+        assert !CoreAudio.listener().is_null()
+        let rig = new_rig(stereo(), 1.0)
+        defer free_rig(rig)
+        plug_in(rig, 16)
+        settle(rig, 1.0)
+        feed(rig, 16, 0.75, 0.25)
+        poke<f32>(rig.samples_out, 1.0)
+        Memory.store64(rig.session + RECONFIG, 1, RELEASE)
+        cycle(rig)
+        assert holds(counter(rig.session, FAULTS) == 1 && counter(rig.session, WRITE_AT) == 0 && peek_f32(rig.samples_out, 0) == 0.0)
     }
 }

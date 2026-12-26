@@ -1,0 +1,85 @@
+namespace transport
+
+/// `AudioStreamBasicDescription`.
+@repr(C, nopad)
+@derive(Copy)
+priv struct Format {
+    rate: f64 = 0.0
+    format_id: u32 = 0
+    flags: u32 = 0
+    bytes_per_packet: u32 = 0
+    frames_per_packet: u32 = 0
+    bytes_per_frame: u32 = 0
+    channels: u32 = 0
+    bits_per_channel: u32 = 0
+    reserved: u32 = 0
+}
+
+/// `AudioObjectPropertyAddress`.
+@repr(C, nopad)
+@derive(Copy)
+priv struct Address { selector: u32, scope: u32 = GLOBAL, element: u32 = 0 }
+
+priv const SYSTEM: u32 = 1
+priv const GLOBAL: u32 = 0x676c6f62 // 'glob'
+priv const INPUT: u32 = 0x696e7074 // 'inpt'
+priv const OUTPUT: u32 = 0x6f757470 // 'outp'
+priv const DEVICE_FOR_UID: u32 = 0x75696464 // 'uidd'
+priv const PROCESS_FOR_PID: u32 = 0x69643270 // 'id2p'
+priv const IS_ALIVE: u32 = 0x6c69766e // 'livn'
+priv const STREAMS: u32 = 0x73746d23 // 'stm#'
+priv const NOMINAL_RATE: u32 = 0x6e737274 // 'nsrt'
+priv const STEREO_PAIR: u32 = 0x64636832 // 'dch2'
+priv const STREAM_USAGE: u32 = 0x73757365 // 'suse'
+priv const VIRTUAL_FORMAT: u32 = 0x73666d74 // 'sfmt'
+priv const TERMINAL_TYPE: u32 = 0x7465726d // 'term'
+priv const TAP_FORMAT: u32 = 0x74666d74 // 'tfmt'
+
+priv const MICROPHONE: u32 = 0x6d696372 // 'micr'
+priv const HEADSET_MICROPHONE: u32 = 0x686d6963 // 'hmic'
+priv const RECEIVER_MICROPHONE: u32 = 0x726d6963 // 'rmic'
+priv const LINE_TERMINAL: u32 = 0x6c696e65 // 'line'
+priv const SPDIF_TERMINAL: u32 = 0x73706466 // 'spdf'
+priv const HDMI_TERMINAL: u32 = 0x68646d69 // 'hdmi'
+priv const DISPLAYPORT_TERMINAL: u32 = 0x64707274 // 'dprt'
+
+priv const LINEAR_PCM: u32 = 0x6c70636d // 'lpcm'
+priv const IS_FLOAT: u32 = 1
+priv const IS_BIG_ENDIAN: u32 = 2
+priv const IS_NON_INTERLEAVED: u32 = 32
+
+priv const UTF8: u64 = 4
+priv const UNMUTED: i64 = 0
+priv const MUTED_WHEN_TAPPED: i64 = 2
+
+priv const MAX_STREAMS: u64 = 128
+
+
+priv shareable extern service CoreAudio {
+    @c_symbol("artery_transport_changed") priv fn listener() -> std.ffi.CFn<fn(u32, u32, u64, u64) -> i32>
+    priv fn listen(object: u32, @ptr address: [Address], callback: std.ffi.CFn<fn(u32, u32, u64, u64) -> i32>, flag: u64) -> i32 = "AudioObjectAddPropertyListener"
+    priv fn unlisten(object: u32, @ptr address: [Address], callback: std.ffi.CFn<fn(u32, u32, u64, u64) -> i32>, flag: u64) -> i32 = "AudioObjectRemovePropertyListener"
+    priv fn writable(object: u32, @ptr addr: [Address], @ptr mut settable: [u8]) -> i32 = "AudioObjectIsPropertySettable"
+    priv fn get_ref(object: u32, @ptr address: [Address], qualifier_size: u32, qualifier: u64, @ptr mut size: [u32], @ptr mut data: [u64]) -> i32 = "AudioObjectGetPropertyData"
+    priv fn set_ref(object: u32, @ptr address: [Address], qualifier_size: u32, qualifier: u64, size: u32, @ptr data: [u64]) -> i32 = "AudioObjectSetPropertyData"
+    priv fn get_words(object: u32, @ptr address: [Address], qualifier_size: u32, qualifier: u64, @ptr mut size: [u32], @ptr mut data: [u32]) -> i32 = "AudioObjectGetPropertyData"
+    priv fn get_by_words(object: u32, @ptr address: [Address], qualifier_size: u32, @ptr qualifier: [u32], @ptr mut size: [u32], @ptr mut data: [u32]) -> i32 = "AudioObjectGetPropertyData"
+    priv fn get_by_object(object: u32, @ptr address: [Address], qualifier_size: u32, @ptr qualifier: [u64], @ptr mut size: [u32], @ptr mut data: [u32]) -> i32 = "AudioObjectGetPropertyData"
+    priv fn get_rate(object: u32, @ptr address: [Address], qualifier_size: u32, qualifier: u64, @ptr mut size: [u32], @ptr mut data: [f64]) -> i32 = "AudioObjectGetPropertyData"
+    priv fn get_format(object: u32, @ptr address: [Address], qualifier_size: u32, qualifier: u64, @ptr mut size: [u32], @ptr mut data: [Format]) -> i32 = "AudioObjectGetPropertyData"
+    priv fn get_size(object: u32, @ptr address: [Address], qualifier_size: u32, qualifier: u64, @ptr mut size: [u32]) -> i32 = "AudioObjectGetPropertyDataSize"
+    priv fn set_words(object: u32, @ptr address: [Address], qualifier_size: u32, qualifier: u64, size: u32, @ptr data: [u32]) -> i32 = "AudioObjectSetPropertyData"
+
+    priv fn create_tap(description: Object, @ptr mut tap: [u32]) -> i32 = "AudioHardwareCreateProcessTap"
+    priv fn destroy_tap(tap: u32) -> i32 = "AudioHardwareDestroyProcessTap"
+    priv fn create_aggregate(description: Object, @ptr mut aggregate: [u32]) -> i32 = "AudioHardwareCreateAggregateDevice"
+    priv fn destroy_aggregate(aggregate: u32) -> i32 = "AudioHardwareDestroyAggregateDevice"
+
+    @c_symbol("artery_transport_io") priv fn callback() -> std.ffi.CFn<fn(u32, u64, u64, u64, u64, u64, u64) -> i32>
+    priv fn create_proc(device: u32, callback: std.ffi.CFn<fn(u32, u64, u64, u64, u64, u64, u64) -> i32>, session: u64, @ptr mut proc: [u64]) -> i32 = "AudioDeviceCreateIOProcID"
+    priv fn destroy_proc(device: u32, proc: u64) -> i32 = "AudioDeviceDestroyIOProcID"
+    priv fn start(device: u32, proc: u64) -> i32 = "AudioDeviceStart"
+    priv fn stop(device: u32, proc: u64) -> i32 = "AudioDeviceStop"
+
+    priv fn pid() -> i32 = "getpid"
+}

@@ -1,0 +1,24 @@
+namespace transport
+
+// HAL may deliver a notification on an IO thread. The context is always
+// a stable atomic word, never a pointer into a managed object or the ring.
+@c_fn("artery_transport_changed")
+priv fn property_changed(_object: u32, _count: u32, _addresses: u64, flag: u64) -> i32 {
+    provide { Memory } { Memory.store64(flag, 1, RELEASE) }
+    0i32
+}
+
+priv fn subscribe(id: u32, address: Address, flag: u64, add: bool) -> i32 needs { CoreAudio } {
+    let properties: [Address; 1] = [address]
+    if add { CoreAudio.listen(id, properties, CoreAudio.listener(), flag) }
+    else { CoreAudio.unlisten(id, properties, CoreAudio.listener(), flag) }
+}
+
+priv fn device_listeners(id: u32, flag: u64, add: bool) -> i32 needs { CoreAudio } {
+    for address in [Address { selector: IS_ALIVE }, Address { selector: NOMINAL_RATE },
+            Address { selector: STREAMS, scope: INPUT }, Address { selector: STREAMS, scope: OUTPUT }] {
+        let status = subscribe(id, address, flag, add)
+        if add && status != 0 { return status }
+    }
+    0
+}

@@ -896,3 +896,26 @@ test "pressing S again is always an escape from solo during a handoff" {
         assert m.mix.solo == "" && m.rebuild
     }
 }
+
+test "a rate change preserves failed route backoff and the current output gesture" {
+    provide { TestAudio } {
+        let m = playing()
+        let r = Audio {}
+        ingest_devices(mut m, [catalog.Device { id: 7, uid: "pods", name: "Pods", rate: 48000, is_default: true }])
+        reconcile(mut r, mut m)
+        r.links[0].handle = 12
+        r.links[0].meter = false
+        observe(mut r, mut m)
+        let when = r.links[0].retry_at
+        m.menu.kind = .Outputs
+        m.drag = .OutputFader
+        m.out_first = 2
+        m.dirty = false
+        ingest_devices(mut m, [catalog.Device { id: 7, uid: "pods", name: "Pods", rate: 16000, is_default: true }])
+        assert m.rebuild && m.dirty && m.menu.kind == .Outputs && m.drag == .OutputFader && m.out_first == 2
+        reconcile(mut r, mut m)
+        assert r.links[0].tries == 1 && r.links[0].retry_at == when && next_job(mut r, m).is_none()
+        m.now = when
+        assert next_job(mut r, m).is_some()
+    }
+}

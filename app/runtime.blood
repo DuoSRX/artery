@@ -144,6 +144,8 @@ priv fn control_loop(host: u64, preview: bool, jobs: std.sync.Channel<Job>, resu
     let shown: u32 = 0
     let status = desk.Indicator.Bypassed
     let frames = Frames {}
+    let devices = if preview { 0u64 } else { transport.Engine.watch_devices() }
+    defer transport.Engine.unwatch_devices(devices)
     let scan = ScanState { next: m.now + 1500 }
     let save_at: u64 = 0
     while !m.quit {
@@ -160,6 +162,11 @@ priv fn control_loop(host: u64, preview: bool, jobs: std.sync.Channel<Job>, resu
             desk.show(host, shown, width(m), height(m))
             frames = Frames {}
             if m.view_id != 0 { scan.next = std.num.min(scan.next, m.now + 150) }
+        }
+        let invalid = invalidate_devices(mut r, mut m)
+        if transport.Engine.devices_changed(devices) || invalid {
+            scan.obsolete = scan.pending
+            scan.next = m.now
         }
         poll_inventory(mut scan, mut m, requests, snapshots)
         update_keys(host, mut m, mut keys)

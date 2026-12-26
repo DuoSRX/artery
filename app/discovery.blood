@@ -11,22 +11,25 @@ priv fn ingest_devices(mut m: Model, devices: [catalog.Device]) {
             object: device.id, rate: device.rate
         })
     }
+    let rates = false
     let changed = fresh.len() != m.outputs.len()
     if !changed {
         for i in 0..fresh.len() {
             let a = fresh[i]
             let b = m.outputs[i]
-            if a.uid != b.uid || a.object != b.object || a.primary != b.primary || a.rate != b.rate || a.name != b.name {
+            if a.rate != b.rate { rates = true }
+            if a.uid != b.uid || a.object != b.object || a.primary != b.primary || a.name != b.name {
                 changed = true
                 break
             }
         }
     }
-    if !changed { return }
+    if !changed && !rates { return }
     m.outputs = fresh
-    m.out_first = 0
     m.rebuild = true
     m.dirty = true
+    if !changed { return }
+    m.out_first = 0
     if m.menu.kind == .Outputs || m.menu.kind == .Output || m.menu.kind == .Channel { m.menu = Popup {} }
     if m.drag == .Cable || m.drag == .OutputFader { m.drag = .None }
 }

@@ -6,6 +6,8 @@ Package {
         macos: Link { frameworks: ["CoreAudio", "CoreFoundation", "Foundation"] }
         symbols: [
             // Core Audio
+            "AudioObjectAddPropertyListener", "AudioObjectRemovePropertyListener",
+            "artery_transport_changed",
             "AudioObjectGetPropertyData",
             "AudioObjectGetPropertyDataSize",
             "AudioObjectSetPropertyData", "AudioObjectIsPropertySettable",
