@@ -17,6 +17,8 @@ Package {
             "aligned_alloc",
             "free",
             "memset",
+            "os_unfair_lock_lock",
+            "os_unfair_lock_unlock",
             // Strings, numbers and UUIDs as a host would pass them
             "CFRelease",
             "CFStringCreateWithBytes",

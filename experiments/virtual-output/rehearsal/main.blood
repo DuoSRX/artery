@@ -26,7 +26,7 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Clock } {
         say("usage: rehearsal PATH.driver [--bench | --drift]")
         return 2
     }
-    provide { std.Unsafe } { provide { driver.System, Table, Lab, Loader, Mach } { rehearse(args[0], benchmark, drift) } }
+    provide { std.Unsafe } { provide { driver.System, driver.MachIpc, Table, Lab, Loader, Mach } { rehearse(args[0], benchmark, drift) } }
 }
 
 priv fn say(line: str) needs { std.sys.Stdio } { std.sys.Stdio.eprintln(line) }
@@ -36,7 +36,7 @@ priv fn refuse(why: str) -> u8 needs { std.sys.Stdio } {
     1
 }
 
-priv fn rehearse(path: str, benchmark: bool, drift: bool) -> u8 needs { std.sys.Stdio, std.sys.Clock, std.Unsafe, driver.System, Table, Lab, Loader, Mach } {
+priv fn rehearse(path: str, benchmark: bool, drift: bool) -> u8 needs { std.sys.Stdio, std.sys.Clock, std.Unsafe, driver.System, driver.MachIpc, Table, Lab, Loader, Mach } {
     let url = Loader.url(0, path, path.len().to_i64(), 1)
     if url == 0 { return refuse("invalid plug-in URL") }
     defer Lab.release(url)
@@ -60,8 +60,8 @@ priv fn rehearse(path: str, benchmark: bool, drift: bool) -> u8 needs { std.sys.
     say("loaded through CFPlugIn, driver interface found")
 
     let host = adopt(found[0])
-    let function = text("ArteryVirtualOutputBoard")
-    if function == 0 { let _ = host.close(); return refuse("no board symbol name") }
+    let function = text("ArteryVirtualOutputAttach")
+    if function == 0 { let _ = host.close(); return refuse("no attach symbol name") }
     defer Lab.release(function)
     let outcome = exercise(host, Loader.function(Loader.bundle(plugin), function), benchmark, drift)
     if host.close() != 0 { return refuse("references were left over") }
@@ -70,13 +70,19 @@ priv fn rehearse(path: str, benchmark: bool, drift: bool) -> u8 needs { std.sys.
     0
 }
 
-priv fn exercise(host: FakeHost, accessor: u64, benchmark: bool, drift: bool) -> u8
-        needs { std.sys.Stdio, std.sys.Clock, std.Unsafe, driver.System, Table, Lab, Mach } {
-    if accessor == 0 { return refuse("the bundle does not export its board") }
-    let board = Table.board(accessor, host.this)
+priv fn exercise(host: FakeHost, attach_fn: u64, benchmark: bool, drift: bool) -> u8
+        needs { std.sys.Stdio, std.sys.Clock, std.Unsafe, driver.System, driver.MachIpc, Table, Lab, Mach } {
+    if attach_fn == 0 { return refuse("the bundle does not export its Mach attach entry") }
+    let endpoint = driver.open_companion_endpoint()
+    if endpoint == 0 { return refuse("could not create companion Mach port") }
+    defer driver.close_companion_endpoint(endpoint)
 
     let before = host.word(driver.PLUGIN, driver.DEVICE_LIST)
-    let _ = host.set(driver.PLUGIN, driver.SHOWN, "", 1.0)
+    if Table.attach(attach_fn, host.this, endpoint, 0) != driver.OK { return refuse("Mach attach failed") }
+    let mapping = driver.receive_board(endpoint, 1000)
+    if mapping.address == 0 { return refuse("did not receive read-only board mapping over Mach") }
+    defer driver.unmap_board(mapping)
+    let board = mapping.address
     let after = host.word(driver.PLUGIN, driver.DEVICE_LIST)
     say("visible device ID before showing: ${before}, after: ${after}")
     if before != 0 || after != driver.DEVICE { return refuse("the device did not appear on request") }

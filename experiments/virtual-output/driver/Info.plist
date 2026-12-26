@@ -32,5 +32,10 @@
 			<string>F0E954A5-F01E-4C24-9448-7FA8392C3BDC</string>
 		</array>
 	</dict>
+	<!-- Sandboxed coreaudiod lookup permission for the companion Mach service. -->
+	<key>AudioServerPlugIn_MachServices</key>
+	<array>
+		<string>com.duosrx.artery.virtual-output.companion</string>
+	</array>
 </dict>
 </plist>

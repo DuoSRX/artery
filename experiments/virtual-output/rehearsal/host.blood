@@ -6,6 +6,7 @@ namespace rehearsal
 priv shareable extern service Table {
     @indirect priv fn make(f: u64, allocator: u64, kind: u64) -> u64
     @indirect priv fn board(f: u64, this: u64) -> u64
+    @indirect priv fn attach(f: u64, this: u64, port: u32, pid: i32) -> i32
     @indirect priv fn query(f: u64, this: u64, low: u64, high: u64, @ptr mut out: [u64]) -> i32
     @indirect priv fn count(f: u64, this: u64) -> u32
     @indirect priv fn initialize(f: u64, this: u64, host: u64) -> i32
@@ -27,6 +28,8 @@ priv shareable extern service Lab {
     priv fn aligned(alignment: u64, bytes: u64) -> u64 = "aligned_alloc"
     priv fn fill(address: u64, value: i32, bytes: u64) -> u64 = "memset"
     priv fn free(address: u64) = "free"
+    priv fn lock(address: u64) = "os_unfair_lock_lock"
+    priv fn unlock(address: u64) = "os_unfair_lock_unlock"
 
     priv fn release(object: u64) = "CFRelease"
     priv fn string(allocator: u64, @ptr bytes: [u8], count: i64, encoding: u32, external: u8) -> u64 = "CFStringCreateWithBytes"
@@ -43,6 +46,7 @@ priv const NOTICE_OBJECT: u64 = 44
 priv const NOTICE_FIRST: u64 = 48
 priv const NOTICE_COUNT: u64 = 52
 priv const SHOWN_THEN: u64 = 56
+priv const HOST_LOCK: u64 = 60
 priv const DRIVER: u64 = 64
 priv const HOST_BYTES: u64 = 128
 
@@ -53,18 +57,28 @@ priv fn peek<T: std.Copy>(address: u64) -> T needs { std.Unsafe } { std.ffi.MutP
 /// would deadlock if the driver still held its lock.
 @c_fn("artery_rehearsal_changed")
 priv fn properties_changed(host: u64, object: u32, count: u32, addresses: u64) -> i32 {
-    provide { std.Unsafe } { provide { Table } {
-        poke<u32>(host + NOTICES, peek<u32>(host + NOTICES) + 1)
-        poke<u32>(host + NOTICE_OBJECT, object)
-        poke<u32>(host + NOTICE_FIRST, peek<driver.Address>(addresses).selector)
-        poke<u32>(host + NOTICE_COUNT, count)
+    provide { std.Unsafe } { provide { Table, Lab } {
+        let first = peek<driver.Address>(addresses).selector
         let this = peek<u64>(host + DRIVER)
         let list: [u32; 1] = [0]
         let used: [u32; 1] = [0]
         let _ = Table.get(table_of(this).get_property, this, driver.PLUGIN, 0, [driver.Address { selector: driver.DEVICE_LIST }], 0, [0], 4, mut used, mut list)
+        Lab.lock(host + HOST_LOCK)
+        poke<u32>(host + NOTICES, peek<u32>(host + NOTICES) + 1)
+        poke<u32>(host + NOTICE_OBJECT, object)
+        poke<u32>(host + NOTICE_FIRST, first)
+        poke<u32>(host + NOTICE_COUNT, count)
         poke<u32>(host + SHOWN_THEN, list[0])
+        Lab.unlock(host + HOST_LOCK)
         driver.OK
     } }
+}
+
+priv fn host_note(host: u64, offset: u64) -> u32 needs { std.Unsafe, Lab } {
+    Lab.lock(host + HOST_LOCK)
+    let value = peek<u32>(host + offset)
+    Lab.unlock(host + HOST_LOCK)
+    value
 }
 
 priv fn table_of(this: u64) -> driver.Interface needs { std.Unsafe } { peek<driver.Interface>(peek<u64>(this)) }
@@ -107,14 +121,19 @@ fn FakeHost.disconnect(h: FakeHost, client: u32) -> i32 needs { Table } {
     if status != driver.OK { status } else { removed }
 }
 
-/// Set one of the driver's own properties. `bundle` is the qualifier, empty for the plug-in's.
-fn FakeHost.set(h: FakeHost, object: u32, selector: u32, bundle: str, value: f64) -> i32 needs { Table, Lab } {
+/// Set one of the driver's own properties as `pid`. `bundle` is the qualifier, empty for the plug-in's.
+fn FakeHost.set_as(h: FakeHost, pid: i32, object: u32, selector: u32, bundle: str, value: f64) -> i32 needs { Table, Lab } {
     let number = Lab.number(0, 6, [value])
     defer Lab.release(number)
     let name = text(bundle)
     defer Lab.release(name)
     let qualifier: u32 = if bundle.len() == 0 { 0 } else { 8 }
-    Table.set(h.table.set_property, h.this, object, 0, [driver.Address { selector }], qualifier, [name], 8, [number])
+    Table.set(h.table.set_property, h.this, object, pid, [driver.Address { selector }], qualifier, [name], 8, [number])
+}
+
+/// Set one of the driver's own properties. `bundle` is the qualifier, empty for the plug-in's.
+fn FakeHost.set(h: FakeHost, object: u32, selector: u32, bundle: str, value: f64) -> i32 needs { Table, Lab } {
+    h.set_as(0, object, selector, bundle, value)
 }
 
 /// Read one of the driver's own properties, or -1.

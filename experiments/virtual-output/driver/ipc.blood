@@ -1,0 +1,377 @@
+/// Sandboxed Mach IPC for handing a read-only board mapping to a companion and detecting its crash.
+///
+/// Inside `coreaudiod`, `AudioServerPlugIn_MachServices` grants lookup access to `MACH_SERVICE_NAME`.
+/// The driver creates a read-only Mach memory entry (`VM_PROT_READ`), delivers it over `mach_msg`,
+/// and watches the companion's send right with `MACH_NOTIFY_DEAD_NAME` on a dedicated thread so an
+/// unexpected exit hides the virtual device immediately instead of stranding system audio.
+namespace driver
+
+pub const MACH_SERVICE_NAME: str = "com.duosrx.artery.virtual-output.companion"
+pub const IPC_VERSION: u32 = 1
+pub const MSG_ATTACH: i32 = 0x41564f01
+priv const MSG_WATCH_STOP: i32 = 0x41564f02
+priv const MACH_NOTIFY_DEAD_NAME: i32 = 72
+
+priv const MACH_PORT_NULL: u32 = 0
+priv const MACH_PORT_RIGHT_SEND: u32 = 0
+priv const MACH_PORT_RIGHT_RECEIVE: u32 = 1
+priv const MACH_PORT_RIGHT_SEND_ONCE: u32 = 2
+priv const MACH_PORT_RIGHT_DEAD_NAME: u32 = 4
+
+priv const MACH_MSG_TYPE_MOVE_SEND: u32 = 17
+priv const MACH_MSG_TYPE_COPY_SEND: u32 = 19
+priv const MACH_MSG_TYPE_MAKE_SEND: u32 = 20
+priv const MACH_MSG_TYPE_MAKE_SEND_ONCE: u32 = 21
+
+priv const MACH_MSGH_BITS_COMPLEX: u32 = 0x80000000
+priv const MACH_SEND_MSG: i32 = 0x1
+priv const MACH_RCV_MSG: i32 = 0x2
+priv const MACH_SEND_TIMEOUT: i32 = 0x10
+priv const MACH_RCV_TIMEOUT: i32 = 0x100
+
+priv const VM_PROT_READ: i32 = 1
+priv const VM_FLAGS_ANYWHERE: i32 = 1
+priv const VM_INHERIT_NONE: u32 = 2
+
+/// `mach_msg_header_t` (24 bytes).
+@repr(C, nopad)
+@derive(Copy)
+pub struct MachHeader {
+    pub bits: u32 = 0
+    pub size: u32 = 0
+    pub remote_port: u32 = 0
+    pub local_port: u32 = 0
+    pub voucher_port: u32 = 0
+    pub id: i32 = 0
+}
+
+/// `mach_msg_body_t` (4 bytes).
+@repr(C, nopad)
+@derive(Copy)
+pub struct MachBody {
+    pub descriptor_count: u32 = 0
+}
+
+/// `mach_msg_port_descriptor_t` (12 bytes). `flags` packs `(type << 24) | (disposition << 16)`.
+@repr(C, nopad)
+@derive(Copy)
+pub struct MachPortDescriptor {
+    pub name: u32 = 0
+    pub pad1: u32 = 0
+    pub flags: u32 = 0
+}
+
+/// Complex Mach message carrying the read-only shared board memory entry (56 bytes).
+@repr(C, nopad)
+@derive(Copy)
+pub struct AttachMessage {
+    pub header: MachHeader = MachHeader {}
+    pub body: MachBody = MachBody {}
+    pub port: MachPortDescriptor = MachPortDescriptor {}
+    pub version: u32 = 0
+    pub rate: u32 = 0
+    pub board_bytes: u64 = 0
+}
+
+/// Receive buffer for `AttachMessage` with room for the kernel trailer (112 bytes).
+@repr(C, nopad)
+priv struct AttachReceive {
+    msg: AttachMessage = AttachMessage {}
+    trailer: [u32; 14] = [0; 14]
+}
+
+/// Receive buffer covering `mach_dead_name_notification_t` (56 bytes) and `MSG_WATCH_STOP` (64 bytes).
+@repr(C, nopad)
+@derive(Copy)
+priv struct WatchMessage {
+    header: MachHeader = MachHeader {}
+    ndr: [u32; 2] = [0, 0]
+    dead_port: u32 = 0
+    tail: [u32; 7] = [0; 7]
+}
+
+/// A read-only board mapping received over Mach IPC by a companion.
+@derive(Copy)
+pub struct BoardMapping {
+    pub address: u64 = 0
+    pub bytes: u64 = 0
+    pub rate: u32 = 0
+}
+
+/// Mach port, VM, bootstrap, and pthread calls used by the driver and companion IPC.
+pub shareable extern service MachIpc {
+    @c_symbol("mach_task_self_") priv fn task() -> std.ffi.Ptr<u32>
+    @c_symbol("bootstrap_port") priv fn bootstrap() -> std.ffi.Ptr<u32>
+    priv fn bootstrap_look_up(bp: u32, @ptr name: [u8], @ptr mut sp: [u32]) -> i32 = "bootstrap_look_up"
+    priv fn port_allocate(task: u32, right: u32, @ptr mut name: [u32]) -> i32 = "mach_port_allocate"
+    priv fn port_insert_right(task: u32, name: u32, poly: u32, poly_type: u32) -> i32 = "mach_port_insert_right"
+    priv fn port_mod_refs(task: u32, name: u32, right: u32, delta: i32) -> i32 = "mach_port_mod_refs"
+    priv fn port_deallocate(task: u32, name: u32) -> i32 = "mach_port_deallocate"
+    priv fn port_notify(task: u32, name: u32, variant: i32, sync: u32, notify: u32, notify_type: u32, @ptr mut previous: [u32]) -> i32 = "mach_port_request_notification"
+    priv fn send_attach(@ptr msg: [AttachMessage], option: i32, send_size: u32, rcv_size: u32, rcv_name: u32, timeout: u32, notify: u32) -> i32 = "mach_msg"
+    priv fn recv_attach(@ptr mut msg: [AttachReceive], option: i32, send_size: u32, rcv_size: u32, rcv_name: u32, timeout: u32, notify: u32) -> i32 = "mach_msg"
+    priv fn send_header(@ptr msg: [MachHeader], option: i32, send_size: u32, rcv_size: u32, rcv_name: u32, timeout: u32, notify: u32) -> i32 = "mach_msg"
+    priv fn recv_watch(@ptr mut msg: [WatchMessage], option: i32, send_size: u32, rcv_size: u32, rcv_name: u32, timeout: u32, notify: u32) -> i32 = "mach_msg"
+    priv fn make_entry(task: u32, @ptr mut size: [u64], offset: u64, permission: i32, @ptr mut entry: [u32], parent: u32) -> i32 = "mach_make_memory_entry_64"
+    priv fn vm_map(task: u32, @ptr mut address: [u64], size: u64, mask: u64, flags: i32, entry: u32, offset: u64, copy: i32, current: i32, maximum: i32, inheritance: u32) -> i32 = "mach_vm_map"
+    priv fn vm_deallocate(task: u32, address: u64, size: u64) -> i32 = "mach_vm_deallocate"
+    priv fn thread_create(@ptr mut thread: [u64], attr: u64, start: std.ffi.CFn<fn(u64) -> u64>, arg: u64) -> i32 = "pthread_create"
+    priv fn thread_join(thread: u64, @ptr mut result: [u64]) -> i32 = "pthread_join"
+    @c_symbol("artery_vo_watch") priv fn watch_fn() -> std.ffi.CFn<fn(u64) -> u64>
+}
+
+priv fn mach_port_descriptor(name: u32, disposition: u32) -> MachPortDescriptor {
+    MachPortDescriptor { name, pad1: 0, flags: disposition << 16 }
+}
+
+/// Look up the companion Mach service registered under `MACH_SERVICE_NAME`, or return 0.
+priv fn lookup_companion_service() -> u32 needs { std.Unsafe, MachIpc } {
+    let bp = MachIpc.bootstrap().read()
+    if bp == MACH_PORT_NULL { return MACH_PORT_NULL }
+    let name: [u8; 64] = [0; 64]
+    if MACH_SERVICE_NAME.len() >= 64 { return MACH_PORT_NULL }
+    for i in 0..MACH_SERVICE_NAME.len() { name[i] = MACH_SERVICE_NAME.byte(i) }
+    let service: [u32; 1] = [0]
+    if MachIpc.bootstrap_look_up(bp, name, mut service) == 0 { service[0] } else { MACH_PORT_NULL }
+}
+
+/// Create a read-only Mach memory entry for `board` and send it to `companion_port`.
+priv fn send_board_to_companion(board: u64, companion_port: u32) -> bool needs { std.Unsafe, MachIpc } {
+    if board == 0 || companion_port == MACH_PORT_NULL { return false }
+    let task = MachIpc.task().read()
+    let size: [u64; 1] = [BOARD_BYTES]
+    let entry: [u32; 1] = [0]
+    if MachIpc.make_entry(task, mut size, board, VM_PROT_READ, mut entry, MACH_PORT_NULL) != 0 { return false }
+    if size[0] < BOARD_BYTES || entry[0] == MACH_PORT_NULL {
+        if entry[0] != MACH_PORT_NULL { let _ = MachIpc.port_deallocate(task, entry[0]) }
+        return false
+    }
+    let msg: [AttachMessage; 1] = [AttachMessage {
+        header: MachHeader {
+            bits: MACH_MSGH_BITS_COMPLEX | MACH_MSG_TYPE_COPY_SEND
+            size: 56
+            remote_port: companion_port
+            local_port: MACH_PORT_NULL
+            voucher_port: MACH_PORT_NULL
+            id: MSG_ATTACH
+        }
+        body: MachBody { descriptor_count: 1 }
+        port: mach_port_descriptor(entry[0], MACH_MSG_TYPE_MOVE_SEND)
+        version: IPC_VERSION
+        rate: RATE
+        board_bytes: BOARD_BYTES
+    }]
+    let kr = MachIpc.send_attach(msg, MACH_SEND_MSG | MACH_SEND_TIMEOUT, 56, 0, MACH_PORT_NULL, 500, MACH_PORT_NULL)
+    if kr != 0 {
+        // MOVE_SEND only consumes the right when the kernel accepts the message.
+        let _ = MachIpc.port_deallocate(task, entry[0])
+        return false
+    }
+    true
+}
+
+/// Allocate a Mach receive port with a matching send right for a companion endpoint.
+pub fn open_companion_endpoint() -> u32 needs { std.Unsafe, MachIpc } {
+    let task = MachIpc.task().read()
+    let port: [u32; 1] = [0]
+    if MachIpc.port_allocate(task, MACH_PORT_RIGHT_RECEIVE, mut port) != 0 { return MACH_PORT_NULL }
+    if MachIpc.port_insert_right(task, port[0], port[0], MACH_MSG_TYPE_MAKE_SEND) != 0 {
+        let _ = MachIpc.port_mod_refs(task, port[0], MACH_PORT_RIGHT_RECEIVE, -1)
+        return MACH_PORT_NULL
+    }
+    port[0]
+}
+
+/// Destroy a companion endpoint's receive right and drop its send right. Any driver watching this
+/// endpoint receives `MACH_NOTIFY_DEAD_NAME` immediately.
+pub fn close_companion_endpoint(port: u32) needs { std.Unsafe, MachIpc } {
+    if port == MACH_PORT_NULL { return }
+    let task = MachIpc.task().read()
+    let _ = MachIpc.port_mod_refs(task, port, MACH_PORT_RIGHT_RECEIVE, -1)
+    let _ = MachIpc.port_deallocate(task, port)
+}
+
+/// Receive a read-only board memory entry on `receive_port` and map it into the companion's address space.
+pub fn receive_board(receive_port: u32, timeout_ms: u32) -> BoardMapping needs { std.Unsafe, MachIpc } {
+    if receive_port == MACH_PORT_NULL { return BoardMapping {} }
+    let buf: [AttachReceive; 1] = [AttachReceive {}]
+    let kr = MachIpc.recv_attach(mut buf, MACH_RCV_MSG | MACH_RCV_TIMEOUT, 0, 112, receive_port, timeout_ms, MACH_PORT_NULL)
+    if kr != 0 { return BoardMapping {} }
+    let msg = buf[0].msg
+    let entry = msg.port.name
+    let task = MachIpc.task().read()
+    let complex = (msg.header.bits & MACH_MSGH_BITS_COMPLEX) != 0
+    if !complex || msg.header.id != MSG_ATTACH || msg.body.descriptor_count != 1
+        || entry == MACH_PORT_NULL || msg.version != IPC_VERSION || msg.rate != RATE || msg.board_bytes != BOARD_BYTES {
+        if entry != MACH_PORT_NULL { let _ = MachIpc.port_deallocate(task, entry) }
+        return BoardMapping {}
+    }
+    let address: [u64; 1] = [0]
+    let mapped = MachIpc.vm_map(
+        task, mut address, BOARD_BYTES, 0, VM_FLAGS_ANYWHERE, entry, 0, 0,
+        VM_PROT_READ, VM_PROT_READ, VM_INHERIT_NONE
+    )
+    let _ = MachIpc.port_deallocate(task, entry)
+    if mapped != 0 || address[0] == 0 { return BoardMapping {} }
+    BoardMapping { address: address[0], bytes: msg.board_bytes, rate: msg.rate }
+}
+
+/// Unmap a read-only board previously returned by `receive_board`.
+pub fn unmap_board(mapping: BoardMapping) needs { std.Unsafe, MachIpc } {
+    if mapping.address != 0 && mapping.bytes > 0 {
+        let _ = MachIpc.vm_deallocate(MachIpc.task().read(), mapping.address, mapping.bytes)
+    }
+}
+
+priv fn destroy_notify_port(notify_port: u32) needs { std.Unsafe, MachIpc } {
+    if notify_port == MACH_PORT_NULL { return }
+    let task = MachIpc.task().read()
+    let _ = MachIpc.port_mod_refs(task, notify_port, MACH_PORT_RIGHT_RECEIVE, -1)
+    let _ = MachIpc.port_deallocate(task, notify_port)
+}
+
+/// Detach any active companion watchdog, joining its thread outside the driver's lock.
+priv fn detach_companion(instance: u64) needs { std.Unsafe, System, MachIpc } {
+    let task = MachIpc.task().read()
+    System.lock(instance + LOCK)
+    let notify = System.load32(instance + NOTIFY_PORT, RELAXED)
+    let companion = System.load32(instance + COMPANION_PORT, RELAXED)
+    let thread = System.load64(instance + WATCH_THREAD, RELAXED)
+    System.store32(instance + NOTIFY_PORT, MACH_PORT_NULL, RELAXED)
+    System.store32(instance + COMPANION_PORT, MACH_PORT_NULL, RELAXED)
+    System.store64(instance + WATCH_THREAD, 0, RELAXED)
+    System.store32(instance + OWNER_PID, 0, RELEASE)
+    System.unlock(instance + LOCK)
+
+    if companion != MACH_PORT_NULL {
+        let prev: [u32; 1] = [0]
+        let _ = MachIpc.port_notify(task, companion, MACH_NOTIFY_DEAD_NAME, 0, MACH_PORT_NULL, MACH_MSG_TYPE_MAKE_SEND_ONCE, mut prev)
+        if prev[0] != MACH_PORT_NULL { let _ = MachIpc.port_deallocate(task, prev[0]) }
+    }
+    if notify != MACH_PORT_NULL {
+        let stop: [MachHeader; 1] = [MachHeader {
+            bits: MACH_MSG_TYPE_COPY_SEND
+            size: 24
+            remote_port: notify
+            local_port: MACH_PORT_NULL
+            voucher_port: MACH_PORT_NULL
+            id: MSG_WATCH_STOP
+        }]
+        let _ = MachIpc.send_header(stop, MACH_SEND_MSG | MACH_SEND_TIMEOUT, 24, 0, MACH_PORT_NULL, 200, MACH_PORT_NULL)
+    }
+    if thread != 0 {
+        let res: [u64; 1] = [0]
+        let _ = MachIpc.thread_join(thread, mut res)
+    }
+    if notify != MACH_PORT_NULL { destroy_notify_port(notify) }
+    if companion != MACH_PORT_NULL { let _ = MachIpc.port_deallocate(task, companion) }
+}
+
+/// Attach a companion over its Mach send port: send the read-only board memory entry, arm
+/// `MACH_NOTIFY_DEAD_NAME`, bind `owner_pid`, and show the virtual device.
+priv fn attach_companion_port(instance: u64, companion_send_port: u32, owner_pid: i32) -> i32
+        needs { std.Unsafe, System, MachIpc, HostCalls } {
+    if instance == 0 || companion_send_port == MACH_PORT_NULL || owner_pid < 0 { return ILLEGAL }
+    // Ensure any previous companion is cleanly detached before installing a new watchdog.
+    detach_companion(instance)
+
+    let board = peek<u64>(instance + BOARD)
+    let task = MachIpc.task().read()
+    // Retain our own send-right reference before arming dead-name notifications.
+    if MachIpc.port_mod_refs(task, companion_send_port, MACH_PORT_RIGHT_SEND, 1) != 0 { return ILLEGAL }
+
+    let notify = open_companion_endpoint()
+    if notify == MACH_PORT_NULL {
+        let _ = MachIpc.port_deallocate(task, companion_send_port)
+        return ILLEGAL
+    }
+
+    let prev: [u32; 1] = [0]
+    let armed = MachIpc.port_notify(
+        task, companion_send_port, MACH_NOTIFY_DEAD_NAME, 0,
+        notify, MACH_MSG_TYPE_MAKE_SEND_ONCE, mut prev
+    )
+    if prev[0] != MACH_PORT_NULL { let _ = MachIpc.port_deallocate(task, prev[0]) }
+    if armed != 0 {
+        destroy_notify_port(notify)
+        let _ = MachIpc.port_deallocate(task, companion_send_port)
+        return ILLEGAL
+    }
+
+    if !send_board_to_companion(board, companion_send_port) {
+        let cancel: [u32; 1] = [0]
+        let _ = MachIpc.port_notify(task, companion_send_port, MACH_NOTIFY_DEAD_NAME, 0, MACH_PORT_NULL, MACH_MSG_TYPE_MAKE_SEND_ONCE, mut cancel)
+        if cancel[0] != MACH_PORT_NULL { let _ = MachIpc.port_deallocate(task, cancel[0]) }
+        destroy_notify_port(notify)
+        let _ = MachIpc.port_deallocate(task, companion_send_port)
+        return ILLEGAL
+    }
+
+    System.lock(instance + LOCK)
+    System.store32(instance + COMPANION_PORT, companion_send_port, RELAXED)
+    System.store32(instance + NOTIFY_PORT, notify, RELAXED)
+    let thread: [u64; 1] = [0]
+    let spawned = MachIpc.thread_create(mut thread, 0, MachIpc.watch_fn(), instance)
+    if spawned != 0 {
+        System.store32(instance + COMPANION_PORT, MACH_PORT_NULL, RELAXED)
+        System.store32(instance + NOTIFY_PORT, MACH_PORT_NULL, RELAXED)
+        System.unlock(instance + LOCK)
+        let cancel: [u32; 1] = [0]
+        let _ = MachIpc.port_notify(task, companion_send_port, MACH_NOTIFY_DEAD_NAME, 0, MACH_PORT_NULL, MACH_MSG_TYPE_MAKE_SEND_ONCE, mut cancel)
+        if cancel[0] != MACH_PORT_NULL { let _ = MachIpc.port_deallocate(task, cancel[0]) }
+        destroy_notify_port(notify)
+        let _ = MachIpc.port_deallocate(task, companion_send_port)
+        return ILLEGAL
+    }
+    System.store64(instance + WATCH_THREAD, thread[0], RELAXED)
+    let before = System.load32(instance + IS_SHOWN, ACQUIRE)
+    System.store32(instance + OWNER_PID, owner_pid.to_u32(), RELEASE)
+    System.store32(instance + IS_SHOWN, 1, RELEASE)
+    System.unlock(instance + LOCK)
+
+    if before != 1 {
+        tell(instance, PLUGIN, [Address { selector: SHOWN }, Address { selector: DEVICE_LIST }, Address { selector: OWNED }])
+    }
+    OK
+}
+
+/// Watchdog thread entry point. Blocks on `notify_port` until either the companion dies
+/// (`MACH_NOTIFY_DEAD_NAME`) or `detach_companion` posts `MSG_WATCH_STOP`.
+@c_fn("artery_vo_watch")
+priv fn watch_companion(instance: u64) -> u64 {
+    provide { std.Unsafe } { provide { System, MachIpc, HostCalls } {
+        if instance == 0 { return 0 }
+        System.lock(instance + LOCK)
+        let notify = System.load32(instance + NOTIFY_PORT, RELAXED)
+        System.unlock(instance + LOCK)
+        if notify == MACH_PORT_NULL { return 0 }
+
+        let buf: [WatchMessage; 1] = [WatchMessage {}]
+        let kr = MachIpc.recv_watch(mut buf, MACH_RCV_MSG, 0, 64, notify, 0, MACH_PORT_NULL)
+        if kr != 0 || buf[0].header.id != MACH_NOTIFY_DEAD_NAME { return 0 }
+
+        let task = MachIpc.task().read()
+        // Receiving a dead-name notification adds one user reference to the dead port name.
+        if buf[0].dead_port != MACH_PORT_NULL {
+            let _ = MachIpc.port_deallocate(task, buf[0].dead_port)
+        }
+        System.lock(instance + LOCK)
+        let was_shown = System.load32(instance + IS_SHOWN, ACQUIRE)
+        let still_ours = System.load32(instance + NOTIFY_PORT, RELAXED) == notify
+        let dead_companion = if still_ours { System.load32(instance + COMPANION_PORT, RELAXED) } else { MACH_PORT_NULL }
+        if still_ours {
+            System.store32(instance + COMPANION_PORT, MACH_PORT_NULL, RELAXED)
+            System.store32(instance + OWNER_PID, 0, RELEASE)
+            System.store32(instance + IS_SHOWN, 0, RELEASE)
+        }
+        System.unlock(instance + LOCK)
+
+        if dead_companion != MACH_PORT_NULL {
+            let _ = MachIpc.port_deallocate(task, dead_companion)
+        }
+        if still_ours && was_shown != 0 {
+            tell(instance, PLUGIN, [Address { selector: SHOWN }, Address { selector: DEVICE_LIST }, Address { selector: OWNED }])
+        }
+        0
+    } }
+}

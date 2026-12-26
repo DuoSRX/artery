@@ -167,8 +167,21 @@ test "clients keep their own gain, mute and route" {
         assert (h.play(7, 768.0, mut fade) | h.play(5, 768.0, mut steady)) == driver.OK
         let quiet = constant(32, 0.0, 0.0)
         assert driver.mix(board, 1, 768 + 480, mut quiet) == 2 && all_near(quiet, 0.4, -0.2)
+        // Switching route crossfades smoothly over 480 frames before landing fully on route 3.
         assert h.set(driver.DEVICE, driver.CLIENT_ROUTE, MUSIC, 3.0) == driver.OK
-        assert driver.mix(board, 3, 768 + 480, mut quiet) == 1 && all_near(quiet, 0.4, -0.2)
+        let move_block = constant(512, 0.8, -0.4)
+        assert h.play(5, 1280.0, mut move_block) == driver.OK
+        let old_mix = constant(512, 0.0, 0.0)
+        let new_mix = constant(512, 0.0, 0.0)
+        assert driver.mix(board, 1, 1280, mut old_mix) >= 1 && driver.mix(board, 3, 1280, mut new_mix) == 1
+        // Constant-sum crossfade across 0..480, then 100% on route 3 from frame 480..512.
+        for i in 0..480u64 {
+            let t = i.to_f32() / 480.0
+            assert near(old_mix[i * 2], 0.4 * (1.0 - t)) && near(new_mix[i * 2], 0.4 * t)
+            assert near(old_mix[i * 2] + new_mix[i * 2], 0.4)
+            assert near(old_mix[i * 2 + 1] + new_mix[i * 2 + 1], -0.2)
+        }
+        assert all_near(old_mix[960..1024], 0.0, 0.0) && all_near(new_mix[960..1024], 0.4, -0.2)
 
         for client in [5u32, 6, 7] { assert h.disconnect(client) == driver.OK }
         assert h.word(driver.DEVICE, driver.RUNNING) == 0
@@ -358,9 +371,10 @@ test "bad requests are refused and bad samples become silence" {
         let broken = constant(4, 0.5, (infinity - infinity).to_f32())
         assert h.play(5, at.to_f64(), mut broken) == driver.OK && all_near(broken, 0.5, 0.0)
 
-        for client in 10..25u32 { assert h.connect(client, client.to_i32(), CALL) == driver.OK }
-        assert h.connect(25, 25, CALL) == driver.ILLEGAL
-        assert h.disconnect(24) == driver.OK && h.connect(25, 25, CALL) == driver.OK
+        let extra = 9 + driver.LANES
+        for client in 10..extra { assert h.connect(client, client.to_i32(), CALL) == driver.OK }
+        assert h.connect(extra, extra.to_i32(), CALL) == driver.ILLEGAL
+        assert h.disconnect(extra - 1) == driver.OK && h.connect(extra, extra.to_i32(), CALL) == driver.OK
     } }
 }
 
@@ -546,5 +560,57 @@ test "a stopped client cannot write while another client keeps the clock running
         assert h.play(6, 0.0, mut samples) == driver.OK && driver.newest(board) == 512
         assert driver.mix(board, 0, 0xffffffffffffffff, mut samples) == 0 && all_near(samples, 0.0, 0.0)
         assert driver.mix(board, 0, 0, mut samples) == 1
+    } }
+}
+
+test "Mach IPC delivers a read-only board, enforces owner PID, and auto-hides on companion crash" {
+    provide { std.Unsafe } { provide { driver.System, driver.MachIpc, driver.Exports, Table, Lab, Threads } {
+        let h = build()
+        defer h.close()
+        let endpoint = driver.open_companion_endpoint()
+        assert endpoint != 0
+        assert h.word(driver.PLUGIN, driver.DEVICE_LIST) == 0
+
+        // Attach companion PID 4242 over real Mach IPC.
+        assert Table.attach(driver.Exports.attach().raw(), h.this, endpoint, 4242) == driver.OK
+        let mapping = driver.receive_board(endpoint, 1000)
+        assert mapping.address != 0 && mapping.bytes == driver.BOARD_BYTES && mapping.rate == driver.RATE
+        defer driver.unmap_board(mapping)
+        assert h.word(driver.PLUGIN, driver.DEVICE_LIST) == driver.DEVICE && h.read(driver.PLUGIN, driver.SHOWN, "") == 1.0
+
+        // Unrelated PIDs are rejected from mutating mix settings or hiding the device.
+        assert h.set_as(9999, driver.DEVICE, driver.CLIENT_GAIN, MUSIC, 0.1) == driver.UNSUPPORTED
+        assert h.set_as(9999, driver.DEVICE, driver.CLIENT_MUTED, MUSIC, 1.0) == driver.UNSUPPORTED
+        assert h.set_as(9999, driver.DEVICE, driver.CLIENT_ROUTE, MUSIC, 2.0) == driver.UNSUPPORTED
+        assert h.set_as(9999, driver.PLUGIN, driver.SHOWN, "", 0.0) == driver.UNSUPPORTED
+        // The owning companion PID can mutate settings freely.
+        assert h.set_as(4242, driver.DEVICE, driver.CLIENT_GAIN, MUSIC, 0.5) == driver.OK
+        assert h.set_as(4242, driver.DEVICE, driver.CLIENT_ROUTE, MUSIC, 2.0) == driver.OK
+
+        // Audio written by a client is readable through the Mach-transferred read-only mapping.
+        assert h.connect(5, 100, MUSIC) == driver.OK
+        let at = settle(h, 5)
+        let samples = constant(256, 0.8, -0.4)
+        assert h.play(5, at.to_f64(), mut samples) == driver.OK
+        let heard = constant(256, 0.0, 0.0)
+        assert driver.mix(mapping.address, 2, at, mut heard) == 1 && all_near(heard, 0.4, -0.2)
+
+        // Simulate companion crash by destroying its receive right: watchdog must auto-hide the device.
+        let notices_before = host_note(h.memory, NOTICES)
+        driver.close_companion_endpoint(endpoint)
+        let hidden = for _ in 0..500 {
+            if host_note(h.memory, NOTICES) > notices_before && h.word(driver.PLUGIN, driver.DEVICE_LIST) == 0 { break true }
+            let _ = Threads.nap(1000)
+        } else { false }
+        assert hidden
+        assert h.read(driver.PLUGIN, driver.SHOWN, "") == 0.0
+        assert host_note(h.memory, SHOWN_THEN) == 0
+
+        // After crash recovery, a restarted companion with a new PID can take ownership.
+        assert h.set_as(7777, driver.PLUGIN, driver.SHOWN, "", 1.0) == driver.OK
+        assert h.word(driver.PLUGIN, driver.DEVICE_LIST) == driver.DEVICE
+        assert h.set_as(4242, driver.PLUGIN, driver.SHOWN, "", 0.0) == driver.UNSUPPORTED
+        assert h.set_as(7777, driver.PLUGIN, driver.SHOWN, "", 0.0) == driver.OK
+        assert h.word(driver.PLUGIN, driver.DEVICE_LIST) == 0
     } }
 }

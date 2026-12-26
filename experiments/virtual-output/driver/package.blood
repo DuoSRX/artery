@@ -5,10 +5,11 @@ Package {
     ffi: Ffi {
         macos: Link { frameworks: ["CoreFoundation"] }
         symbols: [
-            // What CFPlugIn looks up, and the stand-in for a companion's connection
+            // What CFPlugIn looks up, and the Mach companion attach entry point
             "ArteryVirtualOutputFactory",
             "ArteryVirtualOutputBoard",
-            // The functions behind the interface table
+            "ArteryVirtualOutputAttach",
+            // The functions behind the interface table and watchdog
             "artery_vo_*",
             // Host functions, reached through the table passed to Initialize
             "@indirect",
@@ -22,6 +23,21 @@ Package {
             "CFNumberGetValue",
             "CFNumberCreate",
             "CFUUIDGetUUIDBytes",
+            // Mach IPC, shared-memory entries, and watchdog thread
+            "mach_task_self_",
+            "bootstrap_port",
+            "bootstrap_look_up",
+            "mach_port_allocate",
+            "mach_port_insert_right",
+            "mach_port_mod_refs",
+            "mach_port_deallocate",
+            "mach_port_request_notification",
+            "mach_msg",
+            "mach_make_memory_entry_64",
+            "mach_vm_map",
+            "mach_vm_deallocate",
+            "pthread_create",
+            "pthread_join",
             // Memory, clock, lock and C11 atomics
             "aligned_alloc",
             "free",

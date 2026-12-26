@@ -17,6 +17,10 @@ priv const STARTED: u64 = 36
 priv const ANCHOR: u64 = 40
 priv const SEED: u64 = 48
 priv const TICKS: u64 = 56
+priv const OWNER_PID: u64 = 64
+priv const COMPANION_PORT: u64 = 68
+priv const NOTIFY_PORT: u64 = 72
+priv const WATCH_THREAD: u64 = 80
 priv const TABLE: u64 = 128
 priv const INSTANCE_BYTES: u64 = 512
 
@@ -52,6 +56,7 @@ priv extern service HostCalls {
 pub extern service Exports {
     @c_symbol("ArteryVirtualOutputFactory") pub fn factory() -> std.ffi.CFn<fn(u64, u64) -> u64>
     @c_symbol("ArteryVirtualOutputBoard") pub fn board() -> std.ffi.CFn<fn(u64) -> u64>
+    @c_symbol("ArteryVirtualOutputAttach") pub fn attach() -> std.ffi.CFn<fn(u64, u32, i32) -> i32>
 }
 
 /// The factory named in Info.plist. CFPlugIn passes an allocator and the plug-in type it wants.
@@ -63,11 +68,19 @@ pub fn factory(_allocator: u64, wanted: u64) -> u64 {
     }
 }
 
-/// Where an instance keeps its shared board. This stands in for a Mach service handing a companion
-/// a read-only mapping, which the experiment leaves out.
+/// Where an instance keeps its shared board. Retained for offline layout/stress tests; companions
+/// receive a read-only mapping over Mach IPC via `ArteryVirtualOutputAttach` or `AudioServerPlugIn_MachServices`.
 @export("ArteryVirtualOutputBoard")
 pub fn board_of(instance: u64) -> u64 {
     provide { std.Unsafe } { if instance == 0 { 0 } else { peek<u64>(instance + BOARD) } }
+}
+
+/// Attach a companion Mach port directly (used by rehearsal/tests in place of `bootstrap_look_up`).
+@export("ArteryVirtualOutputAttach")
+pub fn attach_export(instance: u64, companion_send_port: u32, owner_pid: i32) -> i32 {
+    provide { std.Unsafe } { provide { System, MachIpc, HostCalls } {
+        attach_companion_port(instance, companion_send_port, owner_pid)
+    } }
 }
 
 priv fn new_instance() -> u64 needs { std.Unsafe, System, Table } {
@@ -137,9 +150,10 @@ priv fn add_ref(instance: u64) -> u32 {
 @c_fn("artery_vo_release")
 priv fn release(instance: u64) -> u32 {
     if instance == 0 { return 0 }
-    provide { std.Unsafe, System } {
+    provide { std.Unsafe, System, MachIpc } {
         let left = System.sub32(instance + REFS, 1, 4) - 1 // acquire and release
         if left == 0 {
+            detach_companion(instance)
             let board = peek<u64>(instance + BOARD)
             // A companion's mapping outlives this one, so it is told that the board is over.
             System.store64(board, 0, RELEASE)
@@ -308,10 +322,15 @@ priv fn read_setting(board: u64, name: str, selector: u32) -> Option<f64> needs 
     .None
 }
 
+priv fn allowed_caller(instance: u64, pid: i32) -> bool needs { System } {
+    let owner = System.load32(instance + OWNER_PID, ACQUIRE).to_i32()
+    owner == 0 || pid == owner
+}
+
 @c_fn("artery_vo_set_property")
 priv fn set_property(instance: u64, object: u32, pid: i32, address: u64, qualifier_size: u32, qualifier: u64, size: u32, data: u64) -> i32 {
     // An `@indirect` service has to be provided inside a scope that already holds `std.Unsafe`.
-    provide { std.Unsafe } { provide { System, CoreFoundation, HostCalls } {
+    provide { std.Unsafe } { provide { System, CoreFoundation, MachIpc, HostCalls } {
         if has_property(instance, object, pid, address) == 0 { return UNKNOWN_PROPERTY }
         let selector = peek<Address>(address).selector
         if !settable(object, selector) { return UNSUPPORTED }
@@ -323,16 +342,41 @@ priv fn set_property(instance: u64, object: u32, pid: i32, address: u64, qualifi
         if size != 8 { return BAD_SIZE }
         if selector == NOMINAL_RATE { return if peek<f64>(data) == RATE.to_f64() { OK } else { BAD_FORMAT } }
 
+        // Enforce companion ownership on all custom mix and visibility mutations.
+        if !allowed_caller(instance, pid) { return UNSUPPORTED }
+
         let .Some(value) = read_number(peek<u64>(data)) else { return ILLEGAL }
         if object == PLUGIN {
             if value != 0.0 && value != 1.0 { return ILLEGAL }
             let next: u32 = if value == 1.0 { 1 } else { 0 }
+            if next == 1 {
+                // Inside sandboxed coreaudiod, look up the companion Mach service if present.
+                let service = if pid > 0 && System.load32(instance + COMPANION_PORT, ACQUIRE) == 0 {
+                    lookup_companion_service()
+                } else { 0 }
+                if service != 0 {
+                    let status = attach_companion_port(instance, service, pid)
+                    let _ = MachIpc.port_deallocate(MachIpc.task().read(), service)
+                    return status
+                }
+                System.lock(instance + LOCK)
+                let before = System.load32(instance + IS_SHOWN, ACQUIRE)
+                if pid > 0 && System.load32(instance + OWNER_PID, RELAXED) == 0 {
+                    System.store32(instance + OWNER_PID, pid.to_u32(), RELEASE)
+                }
+                System.store32(instance + IS_SHOWN, 1, RELEASE)
+                System.unlock(instance + LOCK)
+                if before != 1 { tell(instance, PLUGIN, [Address { selector: SHOWN }, Address { selector: DEVICE_LIST }, Address { selector: OWNED }]) }
+                return OK
+            }
+            detach_companion(instance)
             System.lock(instance + LOCK)
             let before = System.load32(instance + IS_SHOWN, ACQUIRE)
-            System.store32(instance + IS_SHOWN, next, RELEASE)
+            System.store32(instance + OWNER_PID, 0, RELEASE)
+            System.store32(instance + IS_SHOWN, 0, RELEASE)
             System.unlock(instance + LOCK)
             // Showing or hiding the device changes the plug-in's lists, so the host has to read them again.
-            if before != next { tell(instance, PLUGIN, [Address { selector: SHOWN }, Address { selector: DEVICE_LIST }, Address { selector: OWNED }]) }
+            if before != 0 { tell(instance, PLUGIN, [Address { selector: SHOWN }, Address { selector: DEVICE_LIST }, Address { selector: OWNED }]) }
             return OK
         }
         let .Some(name) = qualified_name(qualifier_size, qualifier) else { return BAD_SIZE }

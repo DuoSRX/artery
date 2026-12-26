@@ -9,8 +9,8 @@ namespace driver
 // Header, 128 bytes      MAGIC, sample rate, clock generation
 // STRIPS x STRIP_BYTES   settings, written under the driver's lock
 // LANES x LANE_BYTES     identity, writer state and samples
-pub const STRIPS: u32 = 32
-pub const LANES: u32 = 16
+pub const STRIPS: u32 = 64
+pub const LANES: u32 = 32
 pub const RING_FRAMES: u64 = 16384
 /// The longest IO operation, and the longest pause that is filled with silence.
 pub const MAX_FRAMES: u64 = 4096
@@ -28,7 +28,7 @@ priv const STRIP_BYTES: u64 = 256
 priv const LANE_HEADER: u64 = 256
 priv const FRAME_BYTES: u64 = 8
 priv const LANE_BYTES: u64 = LANE_HEADER + RING_FRAMES * FRAME_BYTES
-pub const BOARD_BYTES: u64 = 2113536 // both tables, rounded up to a 16 KiB page
+pub const BOARD_BYTES: u64 = 4227072 // both tables (64 strips + 32 lanes), rounded up to a 16 KiB page
 
 // Strip fields. NAME_BYTES is zero while a strip is unused.
 priv const GAIN: u64 = 0
@@ -49,6 +49,10 @@ priv const EPOCH: u64 = 24 // changes when an app or timeline replaces another
 priv const RAMP: u64 = 128
 priv const START: u64 = 144
 priv const END: u64 = 152
+priv const LANE_ROUTE: u64 = 160
+priv const LANE_PREV_ROUTE: u64 = 164
+priv const LANE_XFADE_AT: u64 = 168
+priv const LANE_ROUTE_SET: u64 = 176
 
 priv const RELAXED: i32 = 0
 priv const ACQUIRE: i32 = 2
@@ -172,6 +176,10 @@ priv fn clear_audio(lane: u64) needs { std.Unsafe, System } {
     poke<Ramp>(lane + RAMP, Ramp {})
     System.store64(lane + END, 0, RELEASE)
     System.store64(lane + START, 0, RELEASE)
+    System.store32(lane + LANE_ROUTE, 0, RELAXED)
+    System.store32(lane + LANE_PREV_ROUTE, 0, RELAXED)
+    System.store64(lane + LANE_XFADE_AT, 0, RELAXED)
+    System.store32(lane + LANE_ROUTE_SET, 0, RELEASE)
     let _ = System.add64(lane + EPOCH, 1, RELEASE)
 }
 
@@ -280,13 +288,29 @@ priv fn process(board: u64, client: u32, at: u64, frames: u64, samples: u64) -> 
     }
 
     let from = System.load64(lane + END, RELAXED)
-    if from == 0 || at < from || at - from > MAX_FRAMES {
+    let reset = from == 0 || at < from || at - from > MAX_FRAMES
+    if reset {
         // First callback on a fresh lane, a new clock timeline or a long pause. Nothing from before
         // it can be read again. END goes first so a reader in the middle of a copy notices early.
         System.store64(lane + END, 0, RELEASE)
         System.store64(lane + START, at, RELEASE)
         let _ = System.add64(lane + EPOCH, 1, RELEASE)
         from = at
+    }
+    let target_route = System.load32(strip + ROUTE, ACQUIRE)
+    if reset || System.load32(lane + LANE_ROUTE_SET, RELAXED) == 0 {
+        System.store32(lane + LANE_PREV_ROUTE, target_route, RELAXED)
+        System.store32(lane + LANE_ROUTE, target_route, RELAXED)
+        System.store64(lane + LANE_XFADE_AT, 0, RELAXED)
+        System.store32(lane + LANE_ROUTE_SET, 1, RELEASE)
+    } else {
+        let active_route = System.load32(lane + LANE_ROUTE, RELAXED)
+        if target_route != active_route {
+            // Start a 10 ms linear crossfade on the device timeline at this block's first frame.
+            System.store32(lane + LANE_PREV_ROUTE, active_route, RELAXED)
+            System.store32(lane + LANE_ROUTE, target_route, RELAXED)
+            System.store64(lane + LANE_XFADE_AT, at, RELEASE)
+        }
     }
     // Slots are released and acquired one by one. Whoever sees a new sample also sees every END before it.
     for frame in from..at { System.store64(slot(lane, frame), 0, RELEASE) }
@@ -336,7 +360,16 @@ pub fn mix(board: u64, route: u32, from: u64, mut out: [f32]) -> u32 needs { std
         let client = System.load32(lane + CLIENT, ACQUIRE)
         if client == 0 { continue }
         let strip = System.load32(lane + STRIP, RELAXED)
-        if strip >= STRIPS || System.load32(strip_at(board, strip) + ROUTE, ACQUIRE) != route { continue }
+        if strip >= STRIPS { continue }
+        let route_ready = System.load32(lane + LANE_ROUTE_SET, ACQUIRE) != 0
+        let active_route = if route_ready { System.load32(lane + LANE_ROUTE, ACQUIRE) } else { System.load32(strip_at(board, strip) + ROUTE, ACQUIRE) }
+        let prev_route = if route_ready { System.load32(lane + LANE_PREV_ROUTE, ACQUIRE) } else { active_route }
+        let xfade_at = if route_ready { System.load64(lane + LANE_XFADE_AT, ACQUIRE) } else { 0 }
+        let xfade_len = RAMP_FRAMES.to_u64()
+        let xfade_end = if prev_route != active_route { xfade_at + xfade_len } else { 0 }
+        let want_active = route == active_route
+        let want_prev = prev_route != active_route && route == prev_route && from < xfade_end
+        if !want_active && !want_prev { continue }
 
         let end = System.load64(lane + END, ACQUIRE)
         let start = System.load64(lane + START, ACQUIRE)
@@ -350,14 +383,29 @@ pub fn mix(board: u64, route: u32, from: u64, mut out: [f32]) -> u32 needs { std
         while next < last {
             let count = std.num.min(last - next, 128)
             for i in 0..count { copy[i] = System.load64(slot(lane, next + i), ACQUIRE) }
-            // Checked after the copy: still the same client and timeline, and not lapped.
+            // Checked after the copy: still the same client, timeline, and route state, and not lapped.
             let now = System.load64(lane + END, ACQUIRE)
             if now < end || now > next + HISTORY_FRAMES || System.load64(lane + START, ACQUIRE) != start
-                || System.load32(lane + CLIENT, ACQUIRE) != client || System.load64(lane + EPOCH, ACQUIRE) != epoch { break }
+                || System.load32(lane + CLIENT, ACQUIRE) != client || System.load64(lane + EPOCH, ACQUIRE) != epoch
+                || (route_ready && (System.load32(lane + LANE_ROUTE, ACQUIRE) != active_route
+                    || System.load64(lane + LANE_XFADE_AT, ACQUIRE) != xfade_at)) { break }
             for i in 0..count {
-                let at = (next + i - from) * 2
-                out[at] += std.f32.from_bits((copy[i] & 0xffffffff).to_u32())
-                out[at + 1] += std.f32.from_bits((copy[i] >> 32).to_u32())
+                let frame = next + i
+                let gain: f32 = if prev_route == active_route {
+                    1.0
+                } else if want_active {
+                    if frame < xfade_at { 0.0 }
+                    else if frame < xfade_end { (frame - xfade_at).to_f32() / xfade_len.to_f32() }
+                    else { 1.0 }
+                } else {
+                    if frame < xfade_at { 1.0 }
+                    else if frame < xfade_end { 1.0 - (frame - xfade_at).to_f32() / xfade_len.to_f32() }
+                    else { 0.0 }
+                }
+                if gain == 0.0 { continue }
+                let at = (frame - from) * 2
+                out[at] += std.f32.from_bits((copy[i] & 0xffffffff).to_u32()) * gain
+                out[at + 1] += std.f32.from_bits((copy[i] >> 32).to_u32()) * gain
             }
             next += count
         }

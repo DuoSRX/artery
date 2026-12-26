@@ -12,6 +12,13 @@ test "C layouts match AudioServerPlugIn.h" {
     assert std.mem.size_of<Format>() == 40
     assert std.mem.size_of<RangedFormat>() == 56
     assert std.mem.size_of<CustomProperty>() == 12
+    assert std.mem.size_of<MachHeader>() == 24
+    assert std.mem.size_of<MachBody>() == 4
+    assert std.mem.size_of<MachPortDescriptor>() == 12
+    assert std.mem.size_of<AttachMessage>() == 56
+    assert std.mem.size_of<AttachReceive>() == 112
+    assert std.mem.size_of<WatchMessage>() == 64
+    assert mach_port_descriptor(0x11223344, 0xaa).flags == 0x00aa0000
     provide { std.Unsafe, System } {
         let at = System.aligned(128, 256)
         defer System.free(at)
