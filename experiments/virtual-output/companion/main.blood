@@ -1,0 +1,211 @@
+/// Companion CLI for inspecting HAL status, running offline end-to-end Mach + output verification,
+/// and optionally playing a live synthesized tone through the driver onto real macOS speakers.
+namespace companion
+
+priv extern service Loader {
+    fn url(allocator: u64, @ptr path: [u8], count: i64, directory: u8) -> u64 = "CFURLCreateFromFileSystemRepresentation"
+    fn plugin(allocator: u64, url: u64) -> u64 = "CFPlugInCreate"
+    fn bundle(plugin: u64) -> u64 = "CFPlugInGetBundle"
+    fn factories(kind: u64, plugin: u64) -> u64 = "CFPlugInFindFactoriesForPlugInTypeInPlugIn"
+    fn instance(allocator: u64, factory: u64, kind: u64) -> u64 = "CFPlugInInstanceCreate"
+    fn count(array: u64) -> i64 = "CFArrayGetCount"
+    fn item(array: u64, index: i64) -> u64 = "CFArrayGetValueAtIndex"
+    fn function(bundle: u64, name: u64) -> u64 = "CFBundleGetFunctionPointerForName"
+    fn uuid(allocator: u64, low: u64, high: u64) -> u64 = "CFUUIDCreateFromUUIDBytes"
+    fn nap(microseconds: u32) -> i32 = "usleep"
+}
+
+priv extern service DriverCalls {
+    @indirect fn query(f: u64, this: u64, low: u64, high: u64, @ptr mut out: [u64]) -> i32
+    @indirect fn release(f: u64, this: u64) -> u32
+    @indirect fn attach(f: u64, this: u64, port: u32, pid: i32) -> i32
+    @indirect fn client(f: u64, this: u64, device: u32, @ptr info: [driver.ClientInfo]) -> i32
+    @indirect fn transport(f: u64, this: u64, device: u32, client: u32) -> i32
+    @indirect fn perform(f: u64, this: u64, device: u32, stream: u32, client: u32, operation: u32, frames: u32, @ptr cycle: [driver.Cycle], @ptr mut samples: [f32], secondary: u64) -> i32
+}
+
+pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env } {
+    let args = std.os.args()
+    if args.len() == 1 && args[0] == "--status" {
+        return provide { CoreAudio, Cf } { show_status() }
+    }
+    if args.len() == 2 && args[0] == "--dry-run" {
+        return provide { std.Unsafe } { provide { Runtime, driver.System, driver.MachIpc, Cf, Loader, DriverCalls } { dry_run(args[1]) } }
+    }
+    if args.len() == 2 && args[0] == "--play-test" {
+        return provide { std.Unsafe } { provide { Runtime, driver.System, driver.MachIpc, CoreAudio, Cf, Loader, DriverCalls } { play_test(args[1]) } }
+    }
+    std.sys.Stdio.eprintln("usage: companion --status | --dry-run PATH.driver | --play-test PATH.driver")
+    2
+}
+
+priv fn show_status() -> u8 needs { std.sys.Stdio, CoreAudio, Cf } {
+    let def_out = default_output_device()
+    let rate = device_sample_rate(def_out)
+    let plugin = find_plugin_by_bundle_id(DRIVER_BUNDLE_ID)
+    let vdev = find_device_by_uid(driver.DEVICE_UID)
+    std.sys.Stdio.eprintln("default output device: ${def_out} (${rate} Hz)")
+    std.sys.Stdio.eprintln("installed HAL plug-in: ${plugin}")
+    std.sys.Stdio.eprintln("visible virtual device: ${vdev}")
+    0
+}
+
+priv fn open_driver_bundle(path: str, mut plugin_out: u64, mut attach_out: u64) -> u64
+        needs { std.Unsafe, Cf, Loader, DriverCalls } {
+    let url = Loader.url(0, path, path.len().to_i64(), 1)
+    if url == 0 { return 0 }
+    defer Cf.release(url)
+    let plugin = Loader.plugin(0, url)
+    if plugin == 0 { return 0 }
+    let kind = Loader.uuid(0, driver.PLUGIN_TYPE.low, driver.PLUGIN_TYPE.high)
+    if kind == 0 { Cf.release(plugin); return 0 }
+    defer Cf.release(kind)
+    let factories = Loader.factories(kind, plugin)
+    if factories == 0 { Cf.release(plugin); return 0 }
+    defer Cf.release(factories)
+    if Loader.count(factories) != 1 { Cf.release(plugin); return 0 }
+    let unknown = Loader.instance(0, Loader.item(factories, 0), kind)
+    if unknown == 0 { Cf.release(plugin); return 0 }
+    let tbl = peek<driver.Interface>(peek<u64>(unknown))
+    let found: [u64; 1] = [0]
+    let status = DriverCalls.query(tbl.query_interface, unknown, driver.DRIVER_INTERFACE.low, driver.DRIVER_INTERFACE.high, mut found)
+    let _ = DriverCalls.release(tbl.release, unknown)
+    if status != driver.OK || found[0] == 0 { Cf.release(plugin); return 0 }
+    let sym = make_cf_string("ArteryVirtualOutputAttach")
+    if sym == 0 { let _ = DriverCalls.release(tbl.release, found[0]); Cf.release(plugin); return 0 }
+    defer Cf.release(sym)
+    let attach_fn = Loader.function(Loader.bundle(plugin), sym)
+    if attach_fn == 0 { let _ = DriverCalls.release(tbl.release, found[0]); Cf.release(plugin); return 0 }
+    plugin_out = plugin
+    attach_out = attach_fn
+    found[0]
+}
+
+priv fn feed_block(this: u64, table: driver.Interface, at: u64, mut samples: [f32]) -> i32 needs { DriverCalls } {
+    let frames = (samples.len() / 2).to_u32()
+    let stamp = driver.TimeStamp {}
+    let cycle: [driver.Cycle; 1] = [driver.Cycle {
+        counter: 1, frames, now: stamp, input: stamp,
+        output: driver.TimeStamp { sample: at.to_f64(), ..stamp }, main_ticks: 500.0, device_ticks: 500.0
+    }]
+    DriverCalls.perform(table.do_operation, this, driver.DEVICE, driver.STREAM, 11, driver.PROCESS_OUTPUT, frames, cycle, mut samples, 0)
+}
+
+/// Offline end-to-end verification: load .driver -> Mach IPC -> render_output into synthetic AudioBufferList.
+priv fn dry_run(path: str) -> u8 needs { std.sys.Stdio, std.Unsafe, Runtime, driver.System, driver.MachIpc, Cf, Loader, DriverCalls } {
+    let plugin: u64 = 0
+    let attach_fn: u64 = 0
+    let this = open_driver_bundle(path, mut plugin, mut attach_fn)
+    if this == 0 {
+        std.sys.Stdio.eprintln("companion dry-run failed: could not load ${path}")
+        return 1
+    }
+    let table = peek<driver.Interface>(peek<u64>(this))
+    defer {
+        let _ = DriverCalls.release(table.release, this)
+        Cf.release(plugin)
+    }
+
+    let endpoint = driver.open_companion_endpoint()
+    if endpoint == 0 { return 1 }
+    defer driver.close_companion_endpoint(endpoint)
+    if DriverCalls.attach(attach_fn, this, endpoint, 0) != driver.OK { return 1 }
+    let mapping = driver.receive_board(endpoint, 1000)
+    if mapping.address == 0 { return 1 }
+    defer driver.unmap_board(mapping)
+
+    let name = make_cf_string("com.example.tone")
+    defer Cf.release(name)
+    if DriverCalls.client(table.add_client, this, driver.DEVICE, [driver.ClientInfo { client: 11, pid: 100, bundle: name }]) != driver.OK { return 1 }
+    if DriverCalls.transport(table.start_io, this, driver.DEVICE, 11) != driver.OK { return 1 }
+
+    let state = alloc_state(mapping.address, 0, driver.RESERVE)
+    if state == 0 { return 1 }
+    defer free_state(state)
+
+    // Feed 16 blocks of 256 frames (4096 frames total) with a 440 Hz tone.
+    let src = Vec.filled<f32>(512, 0.0)
+    for b in 0..16u64 {
+        let at = b * 256
+        for i in 0..256u64 {
+            let x = (std.f64.sin((at + i).to_f64() * 440.0 * 6.283185307179586 / 48000.0) * 0.5).to_f32()
+            src[i * 2] = x
+            src[i * 2 + 1] = x
+        }
+        if feed_block(this, table, at, mut src) != driver.OK { return 1 }
+    }
+
+    // Render 4 interleaved stereo callbacks via render_output.
+    let out_mem = Runtime.aligned(16, 256 * 8)
+    let abl_mem = Runtime.aligned(16, 64)
+    defer { Runtime.free(out_mem); Runtime.free(abl_mem) }
+    poke<u32>(abl_mem, 1)
+    poke<AudioBuf>(abl_mem + ABL_BUFFERS_OFFSET, AudioBuf { channels: 2, byte_size: 256 * 8, data: out_mem })
+    for _ in 0..4 { let _ = render_output(state, abl_mem) }
+    let metrics = read_metrics(state)
+    let _ = DriverCalls.transport(table.stop_io, this, driver.DEVICE, 11)
+    let _ = DriverCalls.client(table.remove_client, this, driver.DEVICE, [driver.ClientInfo { client: 11, pid: 100, bundle: 0 }])
+    std.sys.Stdio.eprintln("companion dry-run passed: callbacks=${metrics.callbacks}, audibles=${metrics.audibles}, underruns=${metrics.underruns}, faults=${metrics.faults}")
+    if metrics.audibles == 4 && metrics.faults == 0 { 0 } else { 1 }
+}
+
+/// Opt-in live hardware test: plays a quiet 2-second 440 Hz stereo tone through the driver,
+/// Mach IPC shared memory, and `OutputPlayer` onto the default macOS output device.
+priv fn play_test(path: str) -> u8 needs { std.sys.Stdio, std.Unsafe, Runtime, driver.System, driver.MachIpc, CoreAudio, Cf, Loader, DriverCalls } {
+    let def_out = default_output_device()
+    if def_out == 0 {
+        std.sys.Stdio.eprintln("play-test failed: no default output device")
+        return 1
+    }
+    let rate = device_sample_rate(def_out)
+    std.sys.Stdio.eprintln("live playback target: device ${def_out} at ${rate} Hz")
+
+    let plugin: u64 = 0
+    let attach_fn: u64 = 0
+    let this = open_driver_bundle(path, mut plugin, mut attach_fn)
+    if this == 0 { return 1 }
+    let table = peek<driver.Interface>(peek<u64>(this))
+    defer {
+        let _ = DriverCalls.release(table.release, this)
+        Cf.release(plugin)
+    }
+
+    let endpoint = driver.open_companion_endpoint()
+    if endpoint == 0 { return 1 }
+    defer driver.close_companion_endpoint(endpoint)
+    if DriverCalls.attach(attach_fn, this, endpoint, 0) != driver.OK { return 1 }
+    let mapping = driver.receive_board(endpoint, 1000)
+    if mapping.address == 0 { return 1 }
+    defer driver.unmap_board(mapping)
+
+    let name = make_cf_string("com.example.live-tone")
+    defer Cf.release(name)
+    if DriverCalls.client(table.add_client, this, driver.DEVICE, [driver.ClientInfo { client: 11, pid: 100, bundle: name }]) != driver.OK { return 1 }
+    if DriverCalls.transport(table.start_io, this, driver.DEVICE, 11) != driver.OK { return 1 }
+
+    let player = start_player(def_out, mapping.address, 0, driver.RESERVE)
+    if !player.running {
+        let _ = stop_player(move player)
+        std.sys.Stdio.eprintln("play-test failed: could not start Core Audio IOProc")
+        return 1
+    }
+
+    // Stream ~1.5 seconds of quiet 440 Hz sine (amplitude 0.1) in 256-frame blocks (~5.33 ms each).
+    let src = Vec.filled<f32>(512, 0.0)
+    for b in 0..280u64 {
+        let at = b * 256
+        for i in 0..256u64 {
+            let x = (std.f64.sin((at + i).to_f64() * 440.0 * 6.283185307179586 / 48000.0) * 0.1).to_f32()
+            src[i * 2] = x
+            src[i * 2 + 1] = x
+        }
+        let _ = feed_block(this, table, at, mut src)
+        let _ = Loader.nap(5333)
+    }
+
+    let metrics = stop_player(move player)
+    let _ = DriverCalls.transport(table.stop_io, this, driver.DEVICE, 11)
+    let _ = DriverCalls.client(table.remove_client, this, driver.DEVICE, [driver.ClientInfo { client: 11, pid: 100, bundle: 0 }])
+    std.sys.Stdio.eprintln("live play-test finished: callbacks=${metrics.callbacks}, audibles=${metrics.audibles}, underruns=${metrics.underruns}, faults=${metrics.faults}, ppm=${metrics.ppm}")
+    if metrics.callbacks > 0 && metrics.faults == 0 { 0 } else { 1 }
+}

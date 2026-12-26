@@ -31,8 +31,9 @@ jobs:
       - name: Run offline verification suite
         run: make verify-offline
 
-      - name: Run virtual-output tests and rehearsal
+      - name: Run virtual-output tests, rehearsal, and companion
         working-directory: experiments/virtual-output
         run: |
           make test
           make rehearse
+          make companion

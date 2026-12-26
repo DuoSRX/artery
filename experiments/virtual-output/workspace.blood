@@ -1,1 +1,1 @@
-Workspace { members: ["driver", "rehearsal"] }
+Workspace { members: ["driver", "rehearsal", "companion"] }

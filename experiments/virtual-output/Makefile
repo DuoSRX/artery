@@ -3,8 +3,8 @@ BLOOD ?= $(or $(shell command -v blood),$(HOME)/.blood/bin/blood)
 OUT ?= .build
 BUNDLE := $(OUT)/ArteryVirtualOutput.driver
 
-.PHONY: all test bundle rehearse bench drift clean
-all: test rehearse
+.PHONY: all test bundle rehearse bench drift companion play-test clean
+all: test rehearse companion
 
 test:
 	$(BLOOD) check
@@ -19,6 +19,14 @@ bundle:
 rehearse bench drift: bundle
 	$(BLOOD) build rehearsal.main --release -o "$(OUT)/rehearsal"
 	"$(OUT)/rehearsal" "$(BUNDLE)" $(if $(filter bench drift,$@),--$@)
+
+companion: bundle
+	$(BLOOD) build companion.main --release -o "$(OUT)/companion"
+	"$(OUT)/companion" --dry-run "$(BUNDLE)"
+
+play-test: bundle
+	$(BLOOD) build companion.main --release -o "$(OUT)/companion"
+	"$(OUT)/companion" --play-test "$(BUNDLE)"
 
 clean:
 	rm -rf .build .blood

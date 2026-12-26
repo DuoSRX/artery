@@ -2,7 +2,7 @@ namespace rehearsal
 
 test "an empty or malformed pull clears the entire destination and never touches a device" {
     provide { std.Unsafe } { provide { driver.System } {
-        let f = Follower {}
+        let f = driver.Follower {}
         let scratch = constant(MAX_PULL + 8, 0.25, 0.25)
         let block = constant(MAX_PULL + 1, 2.0, 2.0)
         assert driver.timeline(0) == 0
@@ -22,7 +22,7 @@ test "a stopped producer cannot replay its last block and resuming needs fresh f
         let h = build()
         defer h.close()
         let board = Table.board(driver.Exports.board().raw(), h.this)
-        let f = Follower {}
+        let f = driver.Follower {}
         let scratch = constant(MAX_PULL + 8, 0.0, 0.0)
         let heard = constant(256, 7.0, 7.0)
         assert h.connect(5, 100, MUSIC) == driver.OK
@@ -55,7 +55,7 @@ test "a clock restart reaching the same frame count resets position, playback sp
         let board = map_read_only(Table.board(driver.Exports.board().raw(), h.this))
         assert board != 0
         defer unmap(board)
-        let f = Follower {}
+        let f = driver.Follower {}
         let scratch = constant(MAX_PULL + 8, 0.0, 0.0)
         let heard = constant(256, 0.0, 0.0)
         assert h.connect(5, 100, MUSIC) == driver.OK
@@ -87,7 +87,7 @@ test "an output held up past readable history goes silent and recovers on new da
         let h = build()
         defer h.close()
         let board = Table.board(driver.Exports.board().raw(), h.this)
-        let f = Follower {}
+        let f = driver.Follower {}
         let scratch = constant(MAX_PULL + 8, 0.0, 0.0)
         let heard = constant(MAX_PULL, 5.0, 5.0)
         assert h.connect(5, 100, MUSIC) == driver.OK
@@ -105,7 +105,7 @@ test "an output held up past readable history goes silent and recovers on new da
 
 test "the drift controller stays bounded and converges in the correcting direction" {
     for block in [1u64, 64, 128, 257, 512, 1024] {
-        let f = Follower {}
+        let f = driver.Follower {}
         for _ in 0..5000 {
             let slow = rate_step(mut f, 800, block)
             assert slow >= 0.9985 && slow < 1.0
@@ -123,7 +123,7 @@ test "the simulated output clips the final sum without changing the shared sampl
         let h = build()
         defer h.close()
         let board = Table.board(driver.Exports.board().raw(), h.this)
-        let f = Follower {}
+        let f = driver.Follower {}
         let scratch = constant(MAX_PULL + 8, 0.0, 0.0)
         let heard = constant(256, 0.0, 0.0)
         assert h.connect(5, 100, MUSIC) == driver.OK && h.connect(6, 101, CALL) == driver.OK
@@ -138,7 +138,7 @@ test "the simulated output clips the final sum without changing the shared sampl
             let signal = constant(2048, 3.0e38, -3.0e38)
             assert h.play(client, 2048.0, mut signal) == driver.OK
         }
-        f = Follower {}
+        f = driver.Follower {}
         assert follow_route(mut f, board, 0, mut scratch, mut heard)
         for x in heard { assert std.f32.is_finite(x) && std.f32.abs(x) <= 1.0 }
     } }
@@ -149,8 +149,8 @@ test "one missing producer callback exhausts the short reserve and only that rea
         let h = build()
         defer h.close()
         let board = Table.board(driver.Exports.board().raw(), h.this)
-        let quick = Follower { reserve: 512 }
-        let normal = Follower {}
+        let quick = driver.Follower { reserve: 512 }
+        let normal = driver.Follower {}
         let scratch = constant(MAX_PULL + 8, 0.0, 0.0)
         let out = constant(256, 9.0, 9.0)
         assert h.connect(5, 100, MUSIC) == driver.OK
@@ -167,7 +167,7 @@ test "one missing producer callback exhausts the short reserve and only that rea
         assert h.play(5, 2048.0, mut fresh) == driver.OK
         assert follow_route(mut quick, board, 0, mut scratch, mut out)
         assert quick.cursor == 2560 && all_near(out[256..], -0.5, -0.25)
-        let invalid = Follower { reserve: 256 }
+        let invalid = driver.Follower { reserve: 256 }
         assert !follow_route(mut invalid, board, 0, mut scratch, mut out) && all_near(out, 0.0, 0.0)
     } }
 }
@@ -177,7 +177,7 @@ test "a backwards timeline jump without a clock restart recovers instead of latc
         let h = build()
         defer h.close()
         let board = Table.board(driver.Exports.board().raw(), h.this)
-        let f = Follower { reserve: 512 }
+        let f = driver.Follower { reserve: 512 }
         let scratch = constant(MAX_PULL + 8, 0.0, 0.0)
         let out = constant(256, 0.0, 0.0)
         assert h.connect(5, 100, MUSIC) == driver.OK

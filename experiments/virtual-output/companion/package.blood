@@ -1,0 +1,47 @@
+/// `companion`: plays summed routes from the virtual output driver to real Core Audio hardware
+/// over a Mach-transferred read-only shared-memory board.
+Package {
+    name: "companion"
+    version: "0.1.0"
+    entry: "companion.main"
+    deps: [Dep { name: "driver", allow_ffi: true }]
+    ffi: Ffi {
+        macos: Link { frameworks: ["CoreAudio", "CoreFoundation"] }
+        symbols: [
+            "@indirect",
+            "artery_companion_*",
+            // Core Audio client HAL API
+            "AudioObjectGetPropertyData",
+            "AudioObjectSetPropertyData",
+            "AudioDeviceCreateIOProcID",
+            "AudioDeviceDestroyIOProcID",
+            "AudioDeviceStart",
+            "AudioDeviceStop",
+            // CoreFoundation helpers & CFPlugIn loader for in-process self-tests
+            "CFRelease",
+            "CFStringCreateWithBytes",
+            "CFNumberCreate",
+            "CFUUIDCreateFromUUIDBytes",
+            "CFURLCreateFromFileSystemRepresentation",
+            "CFPlugInCreate",
+            "CFPlugInGetBundle",
+            "CFPlugInFindFactoriesForPlugInTypeInPlugIn",
+            "CFPlugInInstanceCreate",
+            "CFArrayGetCount",
+            "CFArrayGetValueAtIndex",
+            "CFBundleGetFunctionPointerForName",
+            // Memory, atomics, threads
+            "aligned_alloc",
+            "free",
+            "memset",
+            "pthread_create",
+            "pthread_join",
+            "usleep",
+            "__atomic_load_4",
+            "__atomic_load_8",
+            "__atomic_store_4",
+            "__atomic_store_8",
+            "__atomic_fetch_add_8",
+        ]
+    }
+}

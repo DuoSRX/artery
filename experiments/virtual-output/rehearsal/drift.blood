@@ -7,7 +7,7 @@ priv const PULL: u64 = 256
 priv const SECOND: u64 = 48000
 
 priv struct Consumer {
-    clock: Follower = Follower {}
+    clock: driver.Follower = driver.Follower {}
     speed: u64
     route: u32
     credit: u64 = 0
@@ -78,8 +78,8 @@ priv fn drift_trial(host: FakeHost, shared: u64) -> bool needs { std.Unsafe, dri
     let out = Vec.filled<f32>(PULL * 2, 0.0)
     let fast = Consumer { speed: 1_000_180, route: 1 }
     let slow = Consumer { speed: 999_760, route: 2 }
-    let quick_a = Consumer { clock: Follower { reserve: 512 }, speed: 1_000_180, route: 1 }
-    let quick_b = Consumer { clock: Follower { reserve: 512 }, speed: 999_760, route: 2 }
+    let quick_a = Consumer { clock: driver.Follower { reserve: 512 }, speed: 1_000_180, route: 1 }
+    let quick_b = Consumer { clock: driver.Follower { reserve: 512 }, speed: 999_760, route: 2 }
     let seconds = 300u64
     let at = driver.newest(board)
     let prime = RESERVE / QUANTUM + 4

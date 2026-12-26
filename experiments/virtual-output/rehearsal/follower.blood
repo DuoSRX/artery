@@ -1,102 +1,15 @@
 namespace rehearsal
 
-// A simulated output consumes a route on its own nominal 48 kHz clock.
-// Keep some source history in reserve for jitter and resample by at most
-// 0.15% in either direction. This is a drift experiment, not format conversion.
-priv const RESERVE: u64 = 1536
-priv const MAX_PULL: u64 = 1024
-priv const WORK_SAMPLES: u64 = 2 * (MAX_PULL + 8)
-priv const START_FADE: u64 = 128
+// Re-export the shared route follower constants and helpers from `driver`.
+priv const RESERVE: u64 = driver.RESERVE
+priv const MAX_PULL: u64 = driver.MAX_PULL
+priv const WORK_SAMPLES: u64 = driver.WORK_SAMPLES
+priv const START_FADE: u64 = driver.START_FADE
 
-@derive(Copy)
-priv struct Follower {
-    reserve: u64 = RESERVE
-    generation: u64 = 0
-    earliest: u64 = 0
-    cursor: u64 = 0
-    fraction: f64 = 0.0
-    ppm: f64 = 0.0
-    fade: u64 = 0
-}
+priv fn rate_step(mut f: driver.Follower, lag: u64, frames: u64) -> f64 { driver.rate_step(mut f, lag, frames) }
 
-priv fn interpolate(a: f32, b: f32, c: f32, d: f32, t: f32) -> f32 {
-    // Four-point cubic with matching values and first derivatives where
-    // adjacent segments meet. Both channels use the very same phase.
-    let m = (c - a) * 0.5
-    let n = (d - b) * 0.5
-    let diff = c - b
-    b + t * (m + t * (3.0 * diff - 2.0 * m - n + t * (m + n - 2.0 * diff)))
-}
-
-priv fn rate_step(mut f: Follower, lag: u64, frames: u64) -> f64 {
-    // More queued frames means the output clock is behind. A half-second
-    // smoothing time keeps individual producer callbacks from jerking pitch.
-    let goal = (lag.to_f64() - f.reserve.to_f64()) * 6.0
-    goal = std.f64.min(1500.0, std.f64.max(-1500.0, goal))
-    let amount = frames.to_f64() / (24000.0 + frames.to_f64())
-    f.ppm += (goal - f.ppm) * amount
-    1.0 + f.ppm * 0.000001
-}
-
-// No heap allocation and no waiting in this path. The caller supplies scratch
-// space for the source window. False always means the entire block is silent.
 @budget(max_heap_allocs: 0)
-priv fn follow_route(mut f: Follower, board: u64, route: u32, mut work: [f32], mut output: [f32]) -> bool
+priv fn follow_route(mut f: driver.Follower, board: u64, route: u32, mut work: [f32], mut output: [f32]) -> bool
         needs { std.Unsafe, driver.System } {
-    for x in mut output { x = 0.0 }
-    let frames = output.len() / 2
-    if frames == 0 || frames > MAX_PULL || output.len() % 2 != 0 || route > driver.MAX_ROUTE ||
-            work.len() < (frames + 8) * 2 { return false }
-    let reserve = f.reserve
-    if reserve < frames + 6 || reserve >= driver.HISTORY_FRAMES { return false }
-    let clock = driver.timeline(board)
-    if clock == 0 { f = Follower { reserve }; return false }
-    if f.generation != clock { f = Follower { reserve, generation: clock } }
-    let end = driver.newest(board)
-    if f.cursor == 0 {
-        if end <= f.earliest + reserve { return false }
-        f.cursor = end - reserve
-        f.fade = START_FADE
-    }
-    if end < f.cursor || end - f.cursor >= driver.HISTORY_FRAMES {
-        f = Follower { reserve, generation: clock, earliest: end }
-        return false
-    }
-
-    let step = rate_step(mut f, end - f.cursor, frames)
-    let needed = (f.fraction + (frames - 1).to_f64() * step).to_u64() + 4
-    let first = f.cursor - 1
-    if needed > end - first || needed > work.len() / 2 {
-        // Waiting for the reserve to fill from this point prevents an
-        // underrun from replaying the tail of a paused app in a loop.
-        f = Follower { reserve, generation: clock, earliest: end }
-        return false
-    }
-    let _ = driver.mix(board, route, first, mut work[..2 * needed])
-    let after = driver.newest(board)
-    if after < end || after - first > driver.HISTORY_FRAMES || driver.timeline(board) != clock {
-        f = Follower { reserve, generation: clock, earliest: after }
-        return false
-    }
-    for i in 0..frames {
-        let phase = f.fraction + i.to_f64() * step
-        let whole = phase.to_u64()
-        let t = (phase - whole.to_f64()).to_f32()
-        let gain: f32 = 1.0
-        if f.fade > 0 {
-            f.fade -= 1
-            gain = (START_FADE - f.fade).to_f32() / START_FADE.to_f32()
-        }
-        for ch in 0..2u64 {
-            let k = whole * 2 + ch
-            // Multiple clients can sum beyond full scale. Only the simulated
-            // device edge clips. The shared data remains full precision.
-            let value = gain * interpolate(work[k], work[k + 2], work[k + 4], work[k + 6], t)
-            output[2 * i + ch] = if std.f32.is_finite(value) { std.f32.min(1.0, std.f32.max(-1.0, value)) } else { 0.0 }
-        }
-    }
-    let advance = f.fraction + frames.to_f64() * step
-    f.cursor += advance.to_u64()
-    f.fraction = advance - advance.to_u64().to_f64()
-    true
+    driver.follow_route(mut f, board, route, mut work, mut output)
 }

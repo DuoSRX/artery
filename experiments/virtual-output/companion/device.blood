@@ -1,0 +1,130 @@
+/// Core Audio output device control, default-output restoration, and HAL plug-in discovery.
+namespace companion
+
+priv const SYSTEM_OBJECT: u32 = 1
+priv const DEFAULT_OUTPUT: u32 = 0x644f7574 // 'dOut'
+priv const BUNDLE_TO_PLUGIN: u32 = 0x62696470 // 'bidp'
+priv const UID_TO_DEVICE: u32 = 0x75696464 // 'uidd'
+priv const NOMINAL_RATE: u32 = 0x6e737274 // 'nsrt'
+priv const UTF8: u32 = 0x08000100
+priv const FLOAT64: i64 = 6
+
+pub const DRIVER_BUNDLE_ID: str = "com.duosrx.artery.virtual-output.experiment"
+
+priv shareable extern service CoreAudio {
+    priv fn get_u32(object: u32, @ptr addr: [driver.Address], q_size: u32, @ptr qual: [u64], @ptr mut size: [u32], @ptr mut out: [u32]) -> i32 = "AudioObjectGetPropertyData"
+    priv fn get_f64(object: u32, @ptr addr: [driver.Address], q_size: u32, qual: u64, @ptr mut size: [u32], @ptr mut out: [f64]) -> i32 = "AudioObjectGetPropertyData"
+    priv fn set_u32(object: u32, @ptr addr: [driver.Address], q_size: u32, qual: u64, size: u32, @ptr data: [u32]) -> i32 = "AudioObjectSetPropertyData"
+    priv fn set_cf(object: u32, @ptr addr: [driver.Address], q_size: u32, @ptr qual: [u64], size: u32, @ptr data: [u64]) -> i32 = "AudioObjectSetPropertyData"
+    @c_symbol("artery_companion_io") priv fn io_callback() -> std.ffi.CFn<fn(u32, u64, u64, u64, u64, u64, u64) -> i32>
+    priv fn create_proc(device: u32, cb: std.ffi.CFn<fn(u32, u64, u64, u64, u64, u64, u64) -> i32>, data: u64, @ptr mut proc: [u64]) -> i32 = "AudioDeviceCreateIOProcID"
+    priv fn destroy_proc(device: u32, proc: u64) -> i32 = "AudioDeviceDestroyIOProcID"
+    priv fn start(device: u32, proc: u64) -> i32 = "AudioDeviceStart"
+    priv fn stop(device: u32, proc: u64) -> i32 = "AudioDeviceStop"
+}
+
+priv shareable extern service Cf {
+    priv fn release(object: u64) = "CFRelease"
+    priv fn string(allocator: u64, @ptr bytes: [u8], count: i64, encoding: u32, external: u8) -> u64 = "CFStringCreateWithBytes"
+    priv fn number(allocator: u64, kind: i64, @ptr value: [f64]) -> u64 = "CFNumberCreate"
+}
+
+priv fn make_cf_string(text: str) -> u64 needs { Cf } {
+    Cf.string(0, text, text.len().to_i64(), UTF8, 0)
+}
+
+/// Current macOS default output device ID, or 0 on error.
+pub fn default_output_device() -> u32 needs { CoreAudio } {
+    let size: [u32; 1] = [4]
+    let out: [u32; 1] = [0]
+    let status = CoreAudio.get_u32(SYSTEM_OBJECT, [driver.Address { selector: DEFAULT_OUTPUT }], 0, [0], mut size, mut out)
+    if status == 0 { out[0] } else { 0 }
+}
+
+/// Restore or switch the macOS default output device.
+pub fn set_default_output_device(device: u32) -> i32 needs { CoreAudio } {
+    if device == 0 { return driver.ILLEGAL }
+    CoreAudio.set_u32(SYSTEM_OBJECT, [driver.Address { selector: DEFAULT_OUTPUT }], 0, 0, 4, [device])
+}
+
+/// Nominal sample rate of `device`, or 0.0 on error.
+pub fn device_sample_rate(device: u32) -> f64 needs { CoreAudio } {
+    if device == 0 { return 0.0 }
+    let size: [u32; 1] = [8]
+    let rate: [f64; 1] = [0.0]
+    let status = CoreAudio.get_f64(device, [driver.Address { selector: NOMINAL_RATE }], 0, 0, mut size, mut rate)
+    if status == 0 { rate[0] } else { 0.0 }
+}
+
+/// Translate a device UID to its `AudioDeviceID`, or 0 if not present.
+pub fn find_device_by_uid(uid: str) -> u32 needs { CoreAudio, Cf } {
+    if uid.len() == 0 { return 0 }
+    let s = make_cf_string(uid)
+    if s == 0 { return 0 }
+    defer Cf.release(s)
+    let size: [u32; 1] = [4]
+    let out: [u32; 1] = [0]
+    let status = CoreAudio.get_u32(SYSTEM_OBJECT, [driver.Address { selector: UID_TO_DEVICE }], 8, [s], mut size, mut out)
+    if status == 0 { out[0] } else { 0 }
+}
+
+/// Translate an installed HAL plug-in bundle ID to its `AudioObjectID`, or 0 if not installed.
+pub fn find_plugin_by_bundle_id(bundle_id: str) -> u32 needs { CoreAudio, Cf } {
+    if bundle_id.len() == 0 { return 0 }
+    let s = make_cf_string(bundle_id)
+    if s == 0 { return 0 }
+    defer Cf.release(s)
+    let size: [u32; 1] = [4]
+    let out: [u32; 1] = [0]
+    let status = CoreAudio.get_u32(SYSTEM_OBJECT, [driver.Address { selector: BUNDLE_TO_PLUGIN }], 8, [s], mut size, mut out)
+    if status == 0 { out[0] } else { 0 }
+}
+
+/// Toggle the virtual device's visibility on an installed HAL plug-in.
+pub fn set_plugin_shown(plugin_object: u32, shown: bool) -> i32 needs { CoreAudio, Cf } {
+    if plugin_object == 0 { return driver.BAD_OBJECT }
+    let num = Cf.number(0, FLOAT64, [if shown { 1.0 } else { 0.0 }])
+    if num == 0 { return driver.ILLEGAL }
+    defer Cf.release(num)
+    CoreAudio.set_cf(plugin_object, [driver.Address { selector: driver.SHOWN }], 0, [0], 8, [num])
+}
+
+/// Live hardware playback session reading one route from a shared board onto `device`.
+pub linear struct OutputPlayer {
+    pub device: u32 = 0
+    pub proc_id: u64 = 0
+    pub state: u64 = 0
+    pub running: bool = false
+}
+
+/// Start playing `route` from `board` to Core Audio `device`.
+pub fn start_player(device: u32, board: u64, route: u32, reserve: u64) -> OutputPlayer
+        needs { std.Unsafe, Runtime, CoreAudio } {
+    if device == 0 || board == 0 { return OutputPlayer {} }
+    let state = alloc_state(board, route, reserve)
+    if state == 0 { return OutputPlayer {} }
+    let proc: [u64; 1] = [0]
+    if CoreAudio.create_proc(device, CoreAudio.io_callback(), state, mut proc) != 0 || proc[0] == 0 {
+        free_state(state)
+        return OutputPlayer {}
+    }
+    if CoreAudio.start(device, proc[0]) != 0 {
+        let _ = CoreAudio.destroy_proc(device, proc[0])
+        free_state(state)
+        return OutputPlayer {}
+    }
+    OutputPlayer { device, proc_id: proc[0], state, running: true }
+}
+
+/// Stop hardware playback, destroy the IOProc, and return final telemetry.
+pub fn stop_player(move player: OutputPlayer) -> OutputMetrics needs { std.Unsafe, Runtime, CoreAudio } {
+    let OutputPlayer { device, proc_id, state, running } = move player
+    if state != 0 { Runtime.store32(state + ST_ACTIVE, 0, RELEASE) }
+    if running && device != 0 && proc_id != 0 {
+        let _ = CoreAudio.stop(device, proc_id)
+        let _ = CoreAudio.destroy_proc(device, proc_id)
+    }
+    let metrics = read_metrics(state)
+    free_state(state)
+    metrics
+}

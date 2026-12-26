@@ -1,0 +1,167 @@
+/// Offline tests for companion AudioBufferList rendering, layouts, fault handling, and zero-alloc budget.
+namespace companion
+
+priv extern service HostOps {
+    @indirect fn make(f: u64, allocator: u64, kind: u64) -> u64
+    @indirect fn release(f: u64, this: u64) -> u32
+    @indirect fn attach(f: u64, this: u64, port: u32, pid: i32) -> i32
+    @indirect fn client(f: u64, this: u64, device: u32, @ptr info: [driver.ClientInfo]) -> i32
+    @indirect fn transport(f: u64, this: u64, device: u32, client: u32) -> i32
+    @indirect fn perform(f: u64, this: u64, device: u32, stream: u32, client: u32, operation: u32, frames: u32, @ptr cycle: [driver.Cycle], @ptr mut samples: [f32], secondary: u64) -> i32
+}
+
+priv extern service Uuid {
+    fn create(allocator: u64, low: u64, high: u64) -> u64 = "CFUUIDCreateFromUUIDBytes"
+}
+
+priv fn near(a: f32, b: f32) -> bool { std.f32.abs(a - b) < 0.001 }
+
+priv fn make_test_driver(mut mapping: driver.BoardMapping, mut endpoint: u32) -> u64
+        needs { std.Unsafe, driver.Exports, driver.MachIpc, HostOps, Cf, Uuid } {
+    let kind = Uuid.create(0, driver.PLUGIN_TYPE.low, driver.PLUGIN_TYPE.high)
+    let this = HostOps.make(driver.Exports.factory().raw(), 0, kind)
+    Cf.release(kind)
+    endpoint = driver.open_companion_endpoint()
+    assert endpoint != 0
+    assert HostOps.attach(driver.Exports.attach().raw(), this, endpoint, 0) == driver.OK
+    mapping = driver.receive_board(endpoint, 1000)
+    assert mapping.address != 0
+    this
+}
+
+priv fn feed_const(this: u64, client: u32, at: u64, frames: u64, left: f32, right: f32) needs { std.Unsafe, HostOps } {
+    let table = peek<driver.Interface>(peek<u64>(this))
+    let buf: Vec<f32> = []
+    for _ in 0..frames {
+        buf.push(left)
+        buf.push(right)
+    }
+    let stamp = driver.TimeStamp {}
+    let cycle: [driver.Cycle; 1] = [driver.Cycle {
+        counter: 1, frames: frames.to_u32(), now: stamp, input: stamp,
+        output: driver.TimeStamp { sample: at.to_f64(), ..stamp }, main_ticks: 500.0, device_ticks: 500.0
+    }]
+    assert HostOps.perform(table.do_operation, this, driver.DEVICE, driver.STREAM, client, driver.PROCESS_OUTPUT, frames.to_u32(), cycle, mut buf, 0) == driver.OK
+}
+
+test "AudioBuffer layout matches CoreAudio headers" {
+    assert std.mem.size_of<AudioBuf>() == 16
+    assert ABL_BUFFERS_OFFSET == 8 && ABL_BUFFER_STRIDE == 16
+    assert ST_FOLLOWER + std.mem.size_of<driver.Follower>() <= STATE_BYTES
+}
+
+test "render_output handles interleaved stereo, 4-channel, mono downmix, and planar buffers" {
+    provide { std.Unsafe } { provide { Runtime, driver.System, driver.MachIpc, driver.Exports, HostOps, Cf, Uuid } {
+        let mapping = driver.BoardMapping {}
+        let endpoint: u32 = 0
+        let this = make_test_driver(mut mapping, mut endpoint)
+        let table = peek<driver.Interface>(peek<u64>(this))
+        defer {
+            driver.unmap_board(mapping)
+            driver.close_companion_endpoint(endpoint)
+            let _ = HostOps.release(table.release, this)
+        }
+
+        let name = make_cf_string("com.example.synth")
+        defer Cf.release(name)
+        assert HostOps.client(table.add_client, this, driver.DEVICE, [driver.ClientInfo { client: 5, pid: 200, bundle: name }]) == driver.OK
+        assert HostOps.transport(table.start_io, this, driver.DEVICE, 5) == driver.OK
+        // Settle the 480-frame fade-in and fill reserve with constant (0.6, -0.2).
+        feed_const(this, 5, 0, 512, 0.6, -0.2)
+        feed_const(this, 5, 512, 2048, 0.6, -0.2)
+        feed_const(this, 5, 2560, 2048, 0.6, -0.2)
+
+        // 1. Interleaved stereo (256 frames)
+        let st = alloc_state(mapping.address, 0, 2048)
+        defer free_state(st)
+        let abl = Runtime.aligned(16, 64)
+        let buf = Runtime.aligned(16, 256 * 16)
+        defer { Runtime.free(abl); Runtime.free(buf) }
+        poke<u32>(abl, 1)
+        poke<AudioBuf>(abl + ABL_BUFFERS_OFFSET, AudioBuf { channels: 2, byte_size: 256 * 8, data: buf })
+        assert render_output(st, abl) == 0
+        let out = std.ffi.MutPtr.from_raw<f32>(buf)
+        // After 128-frame recovery fade-in, frames 128..256 are full (0.6, -0.2).
+        assert near(out.read_at(256), 0.6) && near(out.read_at(257), -0.2) && near(out.read_at(510), 0.6) && near(out.read_at(511), -0.2)
+
+        // 2. Interleaved 4-channel (channels 2 and 3 must be silenced)
+        let _ = Runtime.fill(buf, 0x3f, 256 * 16)
+        poke<AudioBuf>(abl + ABL_BUFFERS_OFFSET, AudioBuf { channels: 4, byte_size: 256 * 16, data: buf })
+        assert render_output(st, abl) == 0
+        assert near(out.read_at(0), 0.6) && near(out.read_at(1), -0.2) && near(out.read_at(2), 0.0) && near(out.read_at(3), 0.0)
+
+        // 3. Interleaved mono downmix: 0.5 * (0.6 + -0.2) = 0.2
+        poke<AudioBuf>(abl + ABL_BUFFERS_OFFSET, AudioBuf { channels: 1, byte_size: 256 * 4, data: buf })
+        assert render_output(st, abl) == 0
+        assert near(out.read_at(0), 0.2) && near(out.read_at(255), 0.2)
+
+        // 4. Non-interleaved planar stereo + extra 3rd buffer silenced
+        let left_mem = Runtime.aligned(16, 256 * 4)
+        let right_mem = Runtime.aligned(16, 256 * 4)
+        let extra_mem = Runtime.aligned(16, 256 * 4)
+        defer { Runtime.free(left_mem); Runtime.free(right_mem); Runtime.free(extra_mem) }
+        let _ = Runtime.fill(extra_mem, 0x3f, 256 * 4)
+        poke<u32>(abl, 3)
+        poke<AudioBuf>(abl + ABL_BUFFERS_OFFSET, AudioBuf { channels: 1, byte_size: 256 * 4, data: left_mem })
+        poke<AudioBuf>(abl + ABL_BUFFERS_OFFSET + ABL_BUFFER_STRIDE, AudioBuf { channels: 1, byte_size: 256 * 4, data: right_mem })
+        poke<AudioBuf>(abl + ABL_BUFFERS_OFFSET + 2 * ABL_BUFFER_STRIDE, AudioBuf { channels: 1, byte_size: 256 * 4, data: extra_mem })
+        assert render_output(st, abl) == 0
+        let pl = std.ffi.MutPtr.from_raw<f32>(left_mem)
+        let pr = std.ffi.MutPtr.from_raw<f32>(right_mem)
+        let px = std.ffi.MutPtr.from_raw<f32>(extra_mem)
+        assert near(pl.read_at(0), 0.6) && near(pr.read_at(0), -0.2) && near(px.read_at(0), 0.0) && near(px.read_at(255), 0.0)
+
+        let m = read_metrics(st)
+        assert m.callbacks == 4 && m.audibles == 4 && m.underruns == 0 && m.faults == 0
+    } }
+}
+
+@budget(max_heap_allocs: 0)
+priv fn render_loop(state: u64, abl: u64) needs { std.Unsafe, Runtime, driver.System } {
+    for _ in 0..8 { let _ = render_output(state, abl) }
+}
+
+test "render_output handles oversized chunked blocks, malformed buffers, and never allocates" {
+    provide { std.Unsafe } { provide { Runtime, driver.System, driver.MachIpc, driver.Exports, HostOps, Cf, Uuid } {
+        let mapping = driver.BoardMapping {}
+        let endpoint: u32 = 0
+        let this = make_test_driver(mut mapping, mut endpoint)
+        let table = peek<driver.Interface>(peek<u64>(this))
+        defer {
+            driver.unmap_board(mapping)
+            driver.close_companion_endpoint(endpoint)
+            let _ = HostOps.release(table.release, this)
+        }
+        let name = make_cf_string("com.example.big")
+        defer Cf.release(name)
+        assert HostOps.client(table.add_client, this, driver.DEVICE, [driver.ClientInfo { client: 5, pid: 200, bundle: name }]) == driver.OK
+        assert HostOps.transport(table.start_io, this, driver.DEVICE, 5) == driver.OK
+        feed_const(this, 5, 0, 512, 0.4, -0.4)
+        for b in 0..4u64 { feed_const(this, 5, 512 + b * 2048, 2048, 0.4, -0.4) }
+
+        let st = alloc_state(mapping.address, 0, 2048)
+        defer free_state(st)
+        let abl = Runtime.aligned(16, 64)
+        // Oversized 1536-frame stereo buffer (> MAX_PULL = 1024), forcing two chunks.
+        let big = Runtime.aligned(16, 1536 * 8)
+        defer { Runtime.free(abl); Runtime.free(big) }
+        poke<u32>(abl, 1)
+        poke<AudioBuf>(abl + ABL_BUFFERS_OFFSET, AudioBuf { channels: 2, byte_size: 1536 * 8, data: big })
+        assert render_output(st, abl) == 0
+        let out = std.ffi.MutPtr.from_raw<f32>(big)
+        assert near(out.read_at(3070), 0.4) && near(out.read_at(3071), -0.4)
+
+        // Faults: null list, zero buffers, misaligned byte_size.
+        assert render_output(st, 0) == 0
+        poke<u32>(abl, 0)
+        assert render_output(st, abl) == 0
+        poke<u32>(abl, 1)
+        poke<AudioBuf>(abl + ABL_BUFFERS_OFFSET, AudioBuf { channels: 2, byte_size: 7, data: big })
+        assert render_output(st, abl) == 0
+        assert read_metrics(st).faults == 3
+
+        // Zero-allocation verification across repeated callbacks.
+        poke<AudioBuf>(abl + ABL_BUFFERS_OFFSET, AudioBuf { channels: 2, byte_size: 256 * 8, data: big })
+        render_loop(st, abl)
+    } }
+}

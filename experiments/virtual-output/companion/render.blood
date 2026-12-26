@@ -1,0 +1,214 @@
+/// Real-time Core Audio output renderer consuming a shared route via `driver.follow_route`.
+///
+/// All state lives in one C-aligned `OutputState` block passed as `inClientData` to
+/// `AudioDeviceCreateIOProcID`. The IO callback never allocates heap memory and never locks.
+namespace companion
+
+/// `AudioBuffer` (16 bytes).
+@repr(C, nopad)
+@derive(Copy)
+pub struct AudioBuf {
+    pub channels: u32 = 0
+    pub byte_size: u32 = 0
+    pub data: u64 = 0
+}
+
+/// First 8 bytes of `AudioBufferList` (`mNumberBuffers` + 4 bytes alignment padding before `mBuffers[0]`).
+priv const ABL_BUFFERS_OFFSET: u64 = 8
+priv const ABL_BUFFER_STRIDE: u64 = 16
+
+// Offsets inside the C-aligned OutputState block (128 bytes).
+//   0    BOARD      u64 atomic (0 stops reading and outputs silence)
+//   8    ROUTE      u32 atomic (0..255)
+//   12   ACTIVE     u32 atomic (1 while running, 0 when stopping)
+//   16   CALLBACKS  u64 atomic
+//   24   AUDIBLES   u64 atomic
+//   32   UNDERRUNS  u64 atomic
+//   40   FAULTS     u64 atomic
+//   64   FOLLOWER   driver.Follower (56 bytes, IO-thread owned)
+priv const ST_BOARD: u64 = 0
+priv const ST_ROUTE: u64 = 8
+priv const ST_ACTIVE: u64 = 12
+priv const ST_CALLBACKS: u64 = 16
+priv const ST_AUDIBLES: u64 = 24
+priv const ST_UNDERRUNS: u64 = 32
+priv const ST_FAULTS: u64 = 40
+priv const ST_FOLLOWER: u64 = 64
+priv const STATE_BYTES: u64 = 128
+
+priv const RELAXED: i32 = 0
+priv const ACQUIRE: i32 = 2
+priv const RELEASE: i32 = 3
+
+priv shareable extern service Runtime {
+    priv fn aligned(alignment: u64, bytes: u64) -> u64 = "aligned_alloc"
+    priv fn free(address: u64) = "free"
+    priv fn fill(address: u64, value: i32, bytes: u64) -> u64 = "memset"
+    priv fn load32(address: u64, order: i32) -> u32 = "__atomic_load_4"
+    priv fn load64(address: u64, order: i32) -> u64 = "__atomic_load_8"
+    priv fn store32(address: u64, value: u32, order: i32) = "__atomic_store_4"
+    priv fn store64(address: u64, value: u64, order: i32) = "__atomic_store_8"
+    priv fn add64(address: u64, value: u64, order: i32) -> u64 = "__atomic_fetch_add_8"
+}
+
+priv fn poke<T: std.Copy>(address: u64, move value: T) needs { std.Unsafe } { std.ffi.MutPtr.from_raw<T>(address).write(value) }
+priv fn peek<T: std.Copy>(address: u64) -> T needs { std.Unsafe } { std.ffi.MutPtr.from_raw<T>(address).read() }
+
+@derive(Copy)
+pub struct OutputMetrics {
+    pub callbacks: u64 = 0
+    pub audibles: u64 = 0
+    pub underruns: u64 = 0
+    pub faults: u64 = 0
+    pub ppm: f64 = 0.0
+}
+
+priv fn alloc_state(board: u64, route: u32, reserve: u64) -> u64 needs { std.Unsafe, Runtime } {
+    let mem = Runtime.aligned(128, STATE_BYTES)
+    if mem == 0 { return 0 }
+    let _ = Runtime.fill(mem, 0, STATE_BYTES)
+    poke<driver.Follower>(mem + ST_FOLLOWER, driver.Follower { reserve })
+    Runtime.store64(mem + ST_BOARD, board, RELEASE)
+    Runtime.store32(mem + ST_ROUTE, route, RELEASE)
+    Runtime.store32(mem + ST_ACTIVE, 1, RELEASE)
+    mem
+}
+
+priv fn free_state(state: u64) needs { Runtime } {
+    if state != 0 { Runtime.free(state) }
+}
+
+priv fn read_metrics(state: u64) -> OutputMetrics needs { std.Unsafe, Runtime } {
+    if state == 0 { return OutputMetrics {} }
+    OutputMetrics {
+        callbacks: Runtime.load64(state + ST_CALLBACKS, ACQUIRE)
+        audibles: Runtime.load64(state + ST_AUDIBLES, ACQUIRE)
+        underruns: Runtime.load64(state + ST_UNDERRUNS, ACQUIRE)
+        faults: Runtime.load64(state + ST_FAULTS, ACQUIRE)
+        ppm: peek<driver.Follower>(state + ST_FOLLOWER).ppm
+    }
+}
+
+priv fn set_state_route(state: u64, route: u32) needs { Runtime } {
+    if state != 0 && route <= driver.MAX_ROUTE {
+        Runtime.store32(state + ST_ROUTE, route, RELEASE)
+    }
+}
+
+priv fn zero_buffer(buf: AudioBuf) needs { std.Unsafe } {
+    if buf.data == 0 || buf.byte_size < 4 { return }
+    let samples = (buf.byte_size / 4).to_u64()
+    let dst = std.ffi.MutPtr.from_raw<f32>(buf.data)
+    for i in 0..samples { dst.write_at(i, 0.0) }
+}
+
+priv fn zero_all_buffers(out_list: u64, count: u32) needs { std.Unsafe } {
+    let n = std.num.min(count, 16)
+    for i in 0..n {
+        zero_buffer(peek<AudioBuf>(out_list + ABL_BUFFERS_OFFSET + i.to_u64() * ABL_BUFFER_STRIDE))
+    }
+}
+
+/// Core Audio `AudioDeviceIOProc` entry point.
+@c_fn("artery_companion_io")
+priv fn io_proc(_device: u32, _now: u64, _in_data: u64, _in_time: u64, out_data: u64, _out_time: u64, client_data: u64) -> i32 {
+    provide { std.Unsafe } { provide { Runtime, driver.System } {
+        render_output(client_data, out_data)
+    } }
+}
+
+/// Render the current route into Core Audio's `AudioBufferList` at `out_list`.
+/// Supports interleaved (mono, stereo, or >2ch with extra channels silenced) and
+/// non-interleaved planar float buffers. Zero heap allocations and zero locks.
+@budget(max_heap_allocs: 0)
+pub fn render_output(state: u64, out_list: u64) -> i32 needs { std.Unsafe, Runtime, driver.System } {
+    if state == 0 { return 0 }
+    let _ = Runtime.add64(state + ST_CALLBACKS, 1, RELAXED)
+    if out_list == 0 {
+        let _ = Runtime.add64(state + ST_FAULTS, 1, RELAXED)
+        return 0
+    }
+    let count = peek<u32>(out_list)
+    if count == 0 || count > 16 {
+        let _ = Runtime.add64(state + ST_FAULTS, 1, RELAXED)
+        return 0
+    }
+
+    let b0 = peek<AudioBuf>(out_list + ABL_BUFFERS_OFFSET)
+    if b0.data == 0 || b0.channels == 0 || b0.byte_size == 0 || b0.byte_size % (b0.channels * 4) != 0 {
+        zero_all_buffers(out_list, count)
+        let _ = Runtime.add64(state + ST_FAULTS, 1, RELAXED)
+        return 0
+    }
+
+    let planar = count >= 2
+    let b1 = if planar { peek<AudioBuf>(out_list + ABL_BUFFERS_OFFSET + ABL_BUFFER_STRIDE) } else { AudioBuf {} }
+    if planar && (b0.channels != 1 || b1.channels != 1 || b1.data == 0 || b1.byte_size != b0.byte_size) {
+        zero_all_buffers(out_list, count)
+        let _ = Runtime.add64(state + ST_FAULTS, 1, RELAXED)
+        return 0
+    }
+
+    let total_frames = (b0.byte_size / (b0.channels * 4)).to_u64()
+    if total_frames == 0 {
+        let _ = Runtime.add64(state + ST_FAULTS, 1, RELAXED)
+        return 0
+    }
+
+    // Silence extra planar buffers beyond L/R.
+    if planar {
+        for i in 2..count {
+            zero_buffer(peek<AudioBuf>(out_list + ABL_BUFFERS_OFFSET + i.to_u64() * ABL_BUFFER_STRIDE))
+        }
+    }
+
+    let board = Runtime.load64(state + ST_BOARD, ACQUIRE)
+    let active = Runtime.load32(state + ST_ACTIVE, ACQUIRE) != 0
+    if !active || board == 0 {
+        zero_all_buffers(out_list, count)
+        let _ = Runtime.add64(state + ST_UNDERRUNS, 1, RELAXED)
+        return 0
+    }
+
+    let route = Runtime.load32(state + ST_ROUTE, ACQUIRE)
+    let follower = peek<driver.Follower>(state + ST_FOLLOWER)
+    let work: [f32; 2064] = [0.0; 2064]
+    let stereo: [f32; 2048] = [0.0; 2048]
+    let d0 = std.ffi.MutPtr.from_raw<f32>(b0.data)
+    let d1 = if planar { std.ffi.MutPtr.from_raw<f32>(b1.data) } else { d0 }
+    let ch = b0.channels.to_u64()
+
+    let any_audible = false
+    let offset: u64 = 0
+    while offset < total_frames {
+        let chunk = std.num.min(total_frames - offset, driver.MAX_PULL)
+        let ok = driver.follow_route(mut follower, board, route, mut work, mut stereo[..chunk * 2])
+        if ok { any_audible = true }
+        if planar {
+            for i in 0..chunk {
+                d0.write_at(offset + i, stereo[i * 2])
+                d1.write_at(offset + i, stereo[i * 2 + 1])
+            }
+        } else if ch == 1 {
+            for i in 0..chunk {
+                d0.write_at(offset + i, 0.5 * (stereo[i * 2] + stereo[i * 2 + 1]))
+            }
+        } else {
+            for i in 0..chunk {
+                let base = (offset + i) * ch
+                d0.write_at(base, stereo[i * 2])
+                d0.write_at(base + 1, stereo[i * 2 + 1])
+                for c in 2..ch { d0.write_at(base + c, 0.0) }
+            }
+        }
+        offset += chunk
+    }
+
+    poke<driver.Follower>(state + ST_FOLLOWER, follower)
+    if any_audible {
+        let _ = Runtime.add64(state + ST_AUDIBLES, 1, RELAXED)
+    } else {
+        let _ = Runtime.add64(state + ST_UNDERRUNS, 1, RELAXED)
+    }
+    0
+}
