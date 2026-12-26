@@ -50,6 +50,7 @@ pub extern service Native {
     priv fn convert_rect(obj: u64, sel: u64, move r: Rect, view_ref: u64) -> Rect = "objc_msgSend"
     priv fn with_rect(obj: u64, sel: u64, move r: Rect) -> u64 = "objc_msgSend"
     priv fn set_frame(obj: u64, sel: u64, move r: Rect, display: bool) = "objc_msgSend"
+    priv fn set_rect(obj: u64, sel: u64, move r: Rect) = "objc_msgSend"
     priv fn init_window(obj: u64, sel: u64, move r: Rect, style: u64, backing: u64, later: bool) -> u64 = "objc_msgSend"
     priv fn init_area(obj: u64, sel: u64, move r: Rect, options: u64, owner: u64, info: u64) -> u64 = "objc_msgSend"
     priv fn init_image(obj: u64, sel: u64, image: u64, move s: Size) -> u64 = "objc_msgSend"
@@ -87,6 +88,9 @@ pub extern service Native {
     @c_symbol("artery_desk_reopen") priv fn imp_reopen() -> std.ffi.CFn<fn(u64, u64, u64, bool) -> bool>
     @c_symbol("artery_desk_outside") priv fn imp_outside() -> std.ffi.CFn<fn(u64, u64) -> ()>
     @c_symbol("artery_desk_hotkey") priv fn imp_hotkey() -> std.ffi.CFn<fn(u64, u64, u64) -> i32>
+    @c_symbol("artery_desk_a11y_press") priv fn imp_a11y_press() -> std.ffi.CFn<fn(u64, u64) -> bool>
+    @c_symbol("artery_desk_a11y_inc") priv fn imp_a11y_inc() -> std.ffi.CFn<fn(u64, u64) -> bool>
+    @c_symbol("artery_desk_a11y_dec") priv fn imp_a11y_dec() -> std.ffi.CFn<fn(u64, u64) -> bool>
 }
 
 // The host is one calloc'd block: SLOTS words, then a ring of RING events. AppKit calls back into
@@ -111,6 +115,7 @@ priv const RESHADOW: u64 = 15
 priv const MONITOR: u64 = 16
 priv const HANDLER: u64 = 17
 priv const CAPTURE_KEY: u64 = 18 // local shortcut editor, never a system keyboard tap
+priv const A11Y_SIG: u64 = 19 // last accessibility tree hash, avoids resetting VoiceOver focus during animations
 priv const HEAD: u64 = 21
 priv const TAIL: u64 = 22
 priv const BLOCK: u64 = 24 // an Objective-C block literal and its descriptor, 7 words

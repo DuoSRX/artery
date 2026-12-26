@@ -195,7 +195,10 @@ pub fn close(host: u64) needs { Native } {
             tell(get(host, slot), c"close")
         }
         // A view can outlive this pool, so make its callbacks inert before the host goes.
-        for slot in [PANEL_VIEW, BOARD_VIEW] { let _ = Native.ivar_set(get(host, slot), c"_desk", 0) }
+        for slot in [PANEL_VIEW, BOARD_VIEW] {
+            clear_accessibility(host, get(host, slot))
+            let _ = Native.ivar_set(get(host, slot), c"_desk", 0)
+        }
         for slot in [PANEL_VIEW, BOARD_VIEW, PANEL, BOARD, ITEM, MODE, SPACE] { Native.release(get(host, slot)) }
     }
     Native.free(host)

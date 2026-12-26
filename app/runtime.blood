@@ -38,6 +38,7 @@ priv fn handle(mut m: Model, event: desk.Event) {
         16 => { m.mix.quiet = !m.mix.quiet; m.dirty = true },
         17 | 18 => set_level(mut m, stepped(m, current(m).level, if event.kind == desk.APP_DOWN { -1 } else { 1 })),
         19 => mute(mut m),
+        21 | 22 | 23 => handle_a11y(mut m, event.kind, event.key, event.x, event.y),
         _ => {},
     }
     // The set of required taps can change even on a fader move, a canceled
@@ -91,6 +92,7 @@ priv fn preview_peaks(mut m: Model, elapsed: f32) {
 priv fn present(host: u64, mut s: Surface, m: Model, mut frames: Frames, seconds: f32) needs { desk.Native, paint.Native } {
     draw(mut s, m, seconds)
     desk.present(host, s.frame, s.base.w, s.base.h)
+    desk.set_accessibility(host, if m.view_id == PATCH { "Artery Patchbay" } else { "Artery Mixer" }, accessible_elements(m))
     frame_finished(mut frames, m, s, seconds)
 }
 

@@ -1,0 +1,153 @@
+/// VoiceOver accessibility elements exposed by Artery's custom-drawn views.
+namespace desk
+
+pub const ROLE_BUTTON: u32 = 0
+pub const ROLE_CHECKBOX: u32 = 1
+pub const ROLE_SLIDER: u32 = 2
+pub const ROLE_POPUP: u32 = 3
+pub const ROLE_TEXT: u32 = 4
+
+pub const A11Y_PRESS: u32 = 21
+pub const A11Y_INCREMENT: u32 = 22
+pub const A11Y_DECREMENT: u32 = 23
+
+pub struct Accessible {
+    pub role: u32 = ROLE_BUTTON
+    pub label: str
+    pub value: str = ""
+    pub x: f32 = 0.0
+    pub y: f32 = 0.0
+    pub w: f32 = 0.0
+    pub h: f32 = 0.0
+    pub action: u32 = 0
+}
+
+priv fn role_string(role: u32) -> u64 needs { Native } {
+    match role {
+        1 => text(c"AXCheckBox"),
+        2 => text(c"AXSlider"),
+        3 => text(c"AXPopUpButton"),
+        4 => text(c"AXStaticText"),
+        _ => text(c"AXButton"),
+    }
+}
+
+priv fn accessible_class() -> u64 needs { Native } {
+    let known = cls(c"ArteryDeskAccessible")
+    if known != 0 { return known }
+    let parent = cls(c"NSAccessibilityElement")
+    if parent == 0 { return 0 }
+    let made = Native.class_new(parent, c"ArteryDeskAccessible", 0)
+    if made == 0 { return 0 }
+    if !Native.class_ivar(made, c"_desk", 8, 3, c"Q")
+        || !Native.class_ivar(made, c"_action", 8, 3, c"Q")
+        || !Native.class_ivar(made, c"_pos", 8, 3, c"Q") {
+        return 0
+    }
+    method(made, c"accessibilityPerformPress", Native.imp_a11y_press().raw(), c"B@:")
+    method(made, c"accessibilityPerformIncrement", Native.imp_a11y_inc().raw(), c"B@:")
+    method(made, c"accessibilityPerformDecrement", Native.imp_a11y_dec().raw(), c"B@:")
+    Native.class_ready(made)
+    made
+}
+
+priv fn a11y_signature(title: str, items: [Accessible]) -> u64 {
+    let h: u64 = std.hash.fnv1a_from(0xcbf29ce484222325, title)
+    for item in items {
+        h = std.hash.mix64(h ^ item.role.to_u64() ^ (item.action.to_u64() << 8))
+        h = std.hash.fnv1a_from(h, item.label)
+        h = std.hash.fnv1a_from(h, item.value)
+        h = std.hash.mix64(h ^ std.f32.to_bits(item.x).to_u64() ^ (std.f32.to_bits(item.y).to_u64() << 32))
+        h = std.hash.mix64(h ^ std.f32.to_bits(item.w).to_u64() ^ (std.f32.to_bits(item.h).to_u64() << 32))
+    }
+    if h == 0 { 1 } else { h }
+}
+
+priv fn clear_accessibility(host: u64, view_ref: u64) needs { Native } {
+    if host != 0 { set(host, A11Y_SIG, 0) }
+    if view_ref == 0 { return }
+    let children = call(view_ref, c"accessibilityChildren")
+    if children != 0 {
+        let count = call(children, c"count")
+        for i in 0..count {
+            let child = call1(children, c"objectAtIndex:", i)
+            if child != 0 { let _ = Native.ivar_set(child, c"_desk", 0) }
+        }
+    }
+    tell1(view_ref, c"setAccessibilityChildren:", 0)
+}
+
+/// Publishes the active view's interactive controls to macOS VoiceOver / NSAccessibility.
+/// Skips rebuilding the tree when unchanged so meter/liquid animations never reset VoiceOver focus.
+pub fn set_accessibility(host: u64, title: str, items: [Accessible]) needs { Native } {
+    if host == 0 || Native.on_main() == 0 { return }
+    let view_ref = shown_view(host)
+    if view_ref == 0 { return }
+    let sig = a11y_signature(title, items)
+    if get(host, A11Y_SIG) == sig { return }
+    let pool = Native.pool_push()
+    defer Native.pool_pop(pool)
+    let elem_cls = accessible_class()
+    if elem_cls == 0 { return }
+
+    clear_accessibility(host, view_ref)
+    set(host, A11Y_SIG, sig)
+    flag(view_ref, c"setAccessibilityElement:", false)
+    tell1(view_ref, c"setAccessibilityRole:", text(c"AXGroup"))
+    let view_label = ns_string(title)
+    if view_label != 0 { tell1(view_ref, c"setAccessibilityLabel:", view_label) }
+
+    let view_h = get(host, HEIGHT).to_f64()
+    let arr = call(cls(c"NSMutableArray"), c"array")
+    for item in items {
+        if item.w <= 0.0 || item.h <= 0.0 || item.label.is_empty() { continue }
+        let el = call(call(call(elem_cls, c"alloc"), c"init"), c"autorelease")
+        if el == 0 { continue }
+        tell1(el, c"setAccessibilityParent:", view_ref)
+        tell1(el, c"setAccessibilityRole:", role_string(item.role))
+        let lbl = ns_string(item.label)
+        if lbl != 0 { tell1(el, c"setAccessibilityLabel:", lbl) }
+        if !item.value.is_empty() {
+            let val = ns_string(item.value)
+            if val != 0 { tell1(el, c"setAccessibilityValue:", val) }
+        }
+        let ay = view_h - (item.y + item.h).to_f64()
+        let frame = Rect { x: item.x.to_f64(), y: if ay < 0.0 { 0.0 } else { ay }, w: item.w.to_f64(), h: item.h.to_f64() }
+        Native.set_rect(el, sel(c"setAccessibilityFrameInParentSpace:"), frame)
+        let cx = std.f32.to_bits(item.x + item.w * 0.5).to_u64()
+        let cy = std.f32.to_bits(item.y + item.h * 0.5).to_u64()
+        let _ = Native.ivar_set(el, c"_desk", host)
+        let _ = Native.ivar_set(el, c"_action", item.action.to_u64())
+        let _ = Native.ivar_set(el, c"_pos", cx | (cy << 32))
+        tell1(arr, c"addObject:", el)
+    }
+    tell1(view_ref, c"setAccessibilityChildren:", arr)
+}
+
+priv fn a11y_dispatch(this: u64, kind: u32) -> bool needs { Native } {
+    let host = host_of(this)
+    if host == 0 || get(host, SHOWN) == 0 { return false }
+    let act: [u64; 1] = [0]
+    let pos: [u64; 1] = [0]
+    let _ = Native.ivar_get(this, c"_action", mut act)
+    let _ = Native.ivar_get(this, c"_pos", mut pos)
+    let x = std.f32.from_bits((pos[0] & 0xffff_ffff).to_u32())
+    let y = std.f32.from_bits((pos[0] >> 32).to_u32())
+    wake(host, Event { kind, x, y, key: act[0].to_u32() })
+    true
+}
+
+@c_fn("artery_desk_a11y_press")
+priv fn on_a11y_press(this: u64, _cmd: u64) -> bool {
+    provide { Native } { a11y_dispatch(this, A11Y_PRESS) }
+}
+
+@c_fn("artery_desk_a11y_inc")
+priv fn on_a11y_inc(this: u64, _cmd: u64) -> bool {
+    provide { Native } { a11y_dispatch(this, A11Y_INCREMENT) }
+}
+
+@c_fn("artery_desk_a11y_dec")
+priv fn on_a11y_dec(this: u64, _cmd: u64) -> bool {
+    provide { Native } { a11y_dispatch(this, A11Y_DECREMENT) }
+}

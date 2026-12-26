@@ -345,7 +345,9 @@ priv fn reveal(host: u64) needs { Native } {
 priv fn put_away(host: u64) needs { Native } {
     let shown = get(host, SHOWN)
     if shown == 0 { return }
-    let layer = call(shown_view(host), c"layer")
+    let view_ref = shown_view(host)
+    clear_accessibility(host, view_ref)
+    let layer = call(view_ref, c"layer")
     // First, because ordering out resigns the keyboard, which would read as a dismissal.
     set(host, SHOWN, 0)
     set(host, PENDING, 0)

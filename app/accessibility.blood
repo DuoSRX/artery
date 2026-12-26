@@ -1,0 +1,324 @@
+namespace artery
+
+// Action IDs encoded onto NSAccessibilityElement instances.
+priv const A11Y_CLICK: u32 = 0
+priv const A11Y_DIAL: u32 = 1
+priv const A11Y_MASTER: u32 = 2
+priv const A11Y_APP_BASE: u32 = 100
+priv const A11Y_OUT_BASE: u32 = 300
+priv const A11Y_SEND: u32 = 500
+
+priv fn dial_value(m: Model) -> str {
+    let p = m.mix.position
+    if p == 0 { "Center" }
+    else if p < 0 { "Chat ${0 - p}%" }
+    else { "Other apps ${p}%" }
+}
+
+priv fn accessible_modal(m: Model) -> Vec<desk.Accessible> {
+    let out: Vec<desk.Accessible> = []
+    let p = m.menu
+    if settings_page(p.kind) {
+        out.push(desk.Accessible { role: desk.ROLE_BUTTON, label: "Keyboard controls", x: p.x + 234.0, y: p.y + 16.0, w: 31.0, h: 30.0 })
+        out.push(desk.Accessible { role: desk.ROLE_BUTTON, label: "Done", x: p.x + 276.0, y: p.y + 16.0, w: 64.0, h: 30.0 })
+        for i in 0..3 {
+            let name = if i == 0 { "General" } else if i == 1 { "Audio" } else { "Shortcuts" }
+            let active = settings_tab(i) == p.kind
+            out.push(desk.Accessible {
+                role: desk.ROLE_BUTTON, label: "$name tab",
+                value: if active { "Selected" } else { "" },
+                x: p.x + 18.0 + 108.0 * i.to_f32(), y: p.y + 59.0, w: 108.0, h: 36.0
+            })
+        }
+        if p.kind == .Keys {
+            let enabled = m.mix.prefs.shortcuts != 0
+            out.push(desk.Accessible {
+                role: desk.ROLE_CHECKBOX, label: "Global shortcuts",
+                value: if enabled { "On" } else { "Off" },
+                x: p.x + 12.0, y: p.y + settings_y(.Keys, 0) - 13.5, w: 336.0, h: 27.0
+            })
+            out.push(desk.Accessible {
+                role: desk.ROLE_CHECKBOX, label: "Show volume overlay",
+                value: if m.mix.prefs.shortcut_overlay { "On" } else { "Off" },
+                x: p.x + 12.0, y: p.y + settings_y(.Keys, 1) - 13.5, w: 336.0, h: 27.0
+            })
+            let keys = mixer.keymap(m.mix.prefs)
+            for i in 0..mixer.ACTIONS {
+                let cy = p.y + settings_y(.Keys, i + 2)
+                out.push(desk.Accessible {
+                    role: desk.ROLE_BUTTON, label: action_name(i),
+                    value: key_title(keys[i]),
+                    x: p.x + 12.0, y: cy - 13.0, w: 294.0, h: 26.0
+                })
+            }
+            return out
+        }
+        for i in 0..settings_count(p.kind) {
+            let cy = p.y + settings_y(p.kind, i)
+            let half: f32 = if p.kind == .Options || i > 0 { 20.5 } else { 24.0 }
+            let item = setting(m, i)
+            let is_toggle = (p.kind == .Options && i < 5) || (p.kind == .Playback && i == 1)
+            let role = if is_toggle { desk.ROLE_CHECKBOX } else { desk.ROLE_BUTTON }
+            let val = if is_toggle { if item.checked { "On" } else { "Off" } }
+                else if p.kind == .Playback && i == 0 { "${m.mix.prefs.volume_step}%" }
+                else if p.kind == .Playback && i == 3 {
+                    let db = mixer.scene(m.mix).duck_db
+                    if db == 0 { "Off" } else { "−${db} dB" }
+                } else { item.note.clone() }
+            out.push(desk.Accessible { role, label: item.label, value: val, x: p.x + 12.0, y: cy - half, w: 336.0, h: half * 2.0 })
+        }
+        return out
+    }
+    if p.kind == .Record {
+        let count = std.num.min(m.record_choices.len(), RECORD_ROWS)
+        for row in 0..count {
+            let idx = p.first + row
+            if idx >= m.record_choices.len() { break }
+            let id = m.record_choices[idx].clone()
+            let name = if index_of(m.sources, id) is .Some(si) { m.sources[si].name.clone() } else { id.clone() }
+            let on = m.record_plan.contains(id)
+            out.push(desk.Accessible {
+                role: desk.ROLE_CHECKBOX, label: "Record $name",
+                value: if on { "Selected" } else { "Not selected" },
+                x: p.x + 13.0, y: p.y + 82.0 + row.to_f32() * RECORD_ROW, w: 320.0, h: RECORD_ROW
+            })
+        }
+        out.push(desk.Accessible { role: desk.ROLE_BUTTON, label: "Cancel", x: p.x + 20.0, y: p.y + p.height - 58.0, w: 146.0, h: 38.0 })
+        out.push(desk.Accessible { role: desk.ROLE_BUTTON, label: if m.preview { "Apply sends" } else { "Start recording" }, x: p.x + 183.0, y: p.y + p.height - 58.0, w: 143.0, h: 38.0 })
+        return out
+    }
+    if p.kind == .Outputs {
+        let count = std.num.min(m.outputs.len(), 5)
+        for row in 0..count {
+            let idx = p.first + row
+            if idx >= m.outputs.len() { break }
+            let dev = m.outputs[idx]
+            let ov = mixer.output_level(m.mix, dev.uid)
+            let cy = p.y + 80.0 + row.to_f32() * 52.0
+            out.push(desk.Accessible {
+                role: desk.ROLE_SLIDER, label: "${dev.name} volume",
+                value: if ov.muted { "Muted" } else { "${ov.level}%" },
+                x: p.x + 16.0, y: cy - 22.0, w: 314.0, h: 44.0,
+                action: A11Y_OUT_BASE + idx.to_u32()
+            })
+        }
+        out.push(desk.Accessible { role: desk.ROLE_BUTTON, label: "Done", x: p.x + 258.0, y: p.y + 16.0, w: 68.0, h: 30.0 })
+        return out
+    }
+    if p.kind == .Send {
+        let ch = current(m)
+        out.push(desk.Accessible {
+            role: desk.ROLE_SLIDER, label: "Recording level",
+            value: "${ch.send}%",
+            x: p.x + 14.0, y: p.y + 100.0, w: 318.0, h: 44.0,
+            action: A11Y_SEND
+        })
+        out.push(desk.Accessible { role: desk.ROLE_BUTTON, label: "Done", x: p.x + 183.0, y: p.y + p.height - 58.0, w: 143.0, h: 38.0 })
+        return out
+    }
+    if p.kind == .Access || p.kind == .Reset || p.kind == .Trouble {
+        let primary = if p.kind == .Access { "Enable" } else if p.kind == .Reset { "Reset scene" } else { "Refresh" }
+        out.push(desk.Accessible { role: desk.ROLE_BUTTON, label: "Cancel", x: p.x + 20.0, y: p.y + p.height - 58.0, w: 146.0, h: 38.0 })
+        out.push(desk.Accessible { role: desk.ROLE_BUTTON, label: primary, x: p.x + 183.0, y: p.y + p.height - 58.0, w: 143.0, h: 38.0 })
+        return out
+    }
+    let count = std.num.min(option_count(m, p.kind), MAX_OPTIONS)
+    for row in 0..count {
+        let idx = p.first + row
+        if idx >= option_count(m, p.kind) { break }
+        let item = choice(m, p.kind, idx)
+        out.push(desk.Accessible {
+            role: if item.checked { desk.ROLE_CHECKBOX } else { desk.ROLE_BUTTON },
+            label: item.label,
+            value: if item.checked { "Selected" } else { "" },
+            x: p.x + 4.0, y: p.y + 6.0 + row.to_f32() * OPTION_H, w: p.width - 8.0, h: OPTION_H
+        })
+    }
+    out
+}
+
+/// Builds the active view's VoiceOver element list for `desk.set_accessibility`.
+priv fn accessible_elements(m: Model) -> Vec<desk.Accessible> {
+    if m.view_id == 0 { return [] }
+    if m.menu.kind != .None { return accessible_modal(m) }
+    let out: Vec<desk.Accessible> = []
+    let board = m.view_id == PATCH
+    let sc = mixer.scene(m.mix)
+    let cy: f32 = if board { 32.0 } else { 31.0 }
+    let scene_x: f32 = if board { 493.0 } else { 266.0 }
+
+    out.push(desk.Accessible {
+        role: desk.ROLE_CHECKBOX,
+        label: if m.preview { "Preview mode" } else { "Mixer" },
+        value: if m.preview { "Preview" } else if m.enabled { "Enabled" } else { "Bypassed" },
+        x: state_x(m), y: cy - 15.0, w: 107.0, h: 30.0
+    })
+    out.push(desk.Accessible {
+        role: desk.ROLE_POPUP, label: "Scene", value: sc.name.clone(),
+        x: scene_x, y: cy - 15.0, w: 110.0, h: 30.0
+    })
+    out.push(desk.Accessible {
+        role: desk.ROLE_CHECKBOX, label: "Keep on top",
+        value: if pinned(m) { "Pinned" } else { "Unpinned" },
+        x: pin_x(m) - 16.0, y: pin_y(m) - 16.0, w: 32.0, h: 32.0
+    })
+    out.push(desk.Accessible {
+        role: desk.ROLE_BUTTON, label: "Settings",
+        x: gear_x(m) - 16.0, y: gear_y(m) - 16.0, w: 32.0, h: 32.0
+    })
+    out.push(desk.Accessible {
+        role: desk.ROLE_BUTTON,
+        label: if m.recording { "Stop recording" } else { "Record" },
+        value: if m.recording { clock_label(m) } else { "" },
+        x: record_x(m), y: record_y(m) - 15.0, w: record_width(m), h: 30.0
+    })
+
+    if !board {
+        let dev = device_index(m.outputs, sc.output)
+        let dev_name = if dev is .Some(i) { m.outputs[i].name.clone() } else if sc.output == "" { "No output" } else { "Unavailable" }
+        out.push(desk.Accessible { role: desk.ROLE_POPUP, label: "Main output", value: dev_name, x: 19.0, y: 66.0, w: 177.0, h: 29.0 })
+        out.push(desk.Accessible { role: desk.ROLE_BUTTON, label: "Output volumes", x: 202.0, y: 69.0, w: 83.0, h: 26.0 })
+        out.push(desk.Accessible {
+            role: desk.ROLE_CHECKBOX, label: "Mute master",
+            value: if m.mix.quiet { "Muted" } else { "Active" },
+            x: 345.0, y: 67.0, w: 30.0, h: 30.0
+        })
+        out.push(desk.Accessible {
+            role: desk.ROLE_SLIDER, label: "Master volume",
+            value: if m.mix.quiet { "Muted" } else { "${sc.master}%" },
+            x: MASTER_LEFT, y: 98.0, w: MASTER_RIGHT - MASTER_LEFT, h: 28.0,
+            action: A11Y_MASTER
+        })
+        out.push(desk.Accessible {
+            role: desk.ROLE_POPUP, label: "Chat app", value: sc.chat_name.clone(),
+            x: 16.0, y: 208.0, w: 102.0, h: 44.0
+        })
+        out.push(desk.Accessible {
+            role: desk.ROLE_SLIDER, label: "Chat balance",
+            value: dial_value(m),
+            x: DIAL_X - 58.0, y: DIAL_Y - 58.0, w: 116.0, h: 116.0,
+            action: A11Y_DIAL
+        })
+        out.push(desk.Accessible {
+            role: desk.ROLE_BUTTON, label: "Balance mode",
+            value: if sc.lift { "Lift" } else { "Headset" },
+            x: 278.0, y: 208.0, w: 102.0, h: 44.0
+        })
+        for row in 0..PAGE {
+            let idx = m.first + row
+            if idx >= m.sources.len() { break }
+            let src = m.sources[idx]
+            let ch = mixer.channel(m.mix, src.id)
+            let y = row_y(row)
+            let state = if ch.bypassed { "Bypassed" } else if ch.muted { "Muted" } else { gain_label(m, ch) }
+            out.push(desk.Accessible {
+                role: desk.ROLE_SLIDER, label: "${src.name} volume", value: state,
+                x: APP_LEFT, y: y + 32.0, w: APP_RIGHT - APP_LEFT, h: 26.0,
+                action: A11Y_APP_BASE + idx.to_u32()
+            })
+            out.push(desk.Accessible {
+                role: desk.ROLE_CHECKBOX, label: "Mute ${src.name}",
+                value: if ch.muted { "Muted" } else { "Unmuted" },
+                x: 298.0, y: y + 30.0, w: 30.0, h: 28.0
+            })
+            out.push(desk.Accessible {
+                role: desk.ROLE_CHECKBOX, label: "Solo ${src.name}",
+                value: if m.mix.solo == src.id { "Soloed" } else { "Off" },
+                x: 332.0, y: y + 30.0, w: 30.0, h: 28.0
+            })
+        }
+        out.push(desk.Accessible { role: desk.ROLE_BUTTON, label: "Open patchbay", x: 16.0, y: 619.0, w: 168.0, h: 30.0 })
+    } else {
+        out.push(desk.Accessible { role: desk.ROLE_BUTTON, label: "Mixer", x: 613.0, y: 17.0, w: 80.0, h: 30.0 })
+        for row in 0..RACK {
+            let idx = m.first + row
+            if idx >= m.sources.len() { break }
+            let src = m.sources[idx]
+            let ch = mixer.channel(m.mix, src.id)
+            let y = rack_y(row)
+            out.push(desk.Accessible {
+                role: desk.ROLE_SLIDER, label: "${src.name} volume",
+                value: if ch.bypassed { "Bypassed" } else if ch.muted { "Muted" } else { "${ch.level}%" },
+                x: 21.0, y: y - 30.0, w: 196.0, h: 60.0,
+                action: A11Y_APP_BASE + idx.to_u32()
+            })
+        }
+        let count = std.num.min(m.outputs.len(), RACK - 1)
+        for row in 0..count {
+            let idx = m.out_first + row
+            if idx >= m.outputs.len() { break }
+            let dev = m.outputs[idx]
+            let ov = mixer.output_level(m.mix, dev.uid)
+            let y = out_y(m, row)
+            out.push(desk.Accessible {
+                role: desk.ROLE_SLIDER, label: "${dev.name} output",
+                value: if ov.muted { "Muted" } else { "${ov.level}%" },
+                x: 493.0, y: y - 30.0, w: 206.0, h: 60.0,
+                action: A11Y_OUT_BASE + idx.to_u32()
+            })
+        }
+    }
+    out
+}
+
+priv fn handle_a11y(mut m: Model, kind: u32, action: u32, x: f32, y: f32) {
+    if kind == desk.A11Y_PRESS {
+        if action == A11Y_DIAL { adjust_dial(mut m, 0); return }
+        if action >= A11Y_APP_BASE && action < A11Y_OUT_BASE {
+            let idx = (action - A11Y_APP_BASE).to_u64()
+            if idx < m.sources.len() { m.selected = idx; focus(mut m); m.dirty = true }
+            return
+        }
+        press(mut m, x, y)
+        release(mut m, x, y)
+        return
+    }
+    let dir: i32 = if kind == desk.A11Y_INCREMENT { 1 } else { -1 }
+    if action == A11Y_DIAL {
+        adjust_dial(mut m, dir * 5)
+    } else if action == A11Y_MASTER {
+        nudge_master(mut m, dir)
+    } else if action == A11Y_SEND {
+        nudge_send(mut m, dir)
+    } else if action >= A11Y_APP_BASE && action < A11Y_OUT_BASE {
+        let idx = (action - A11Y_APP_BASE).to_u64()
+        if idx < m.sources.len() {
+            m.selected = idx
+            focus(mut m)
+            set_level(mut m, stepped(m, current(m).level, dir))
+        }
+    } else if action >= A11Y_OUT_BASE && action < A11Y_SEND {
+        let idx = (action - A11Y_OUT_BASE).to_u64()
+        if idx < m.outputs.len() {
+            let uid = m.outputs[idx].uid.clone()
+            let ov = mixer.output_level(m.mix, uid)
+            ov.level = stepped(m, ov.level, dir)
+            mixer.set_output(mut m.mix, move ov)
+            m.changed = true
+            m.dirty = true
+        }
+    }
+}
+
+test "accessibility exposes panel, patchbay, and settings controls and responds to VoiceOver actions" {
+    let m = demo()
+    let panel_items = accessible_elements(m)
+    assert panel_items.any({ el => el.label == "Chat balance" && el.role == desk.ROLE_SLIDER && el.value == "Center" })
+    assert panel_items.any({ el => el.label == "Master volume" && el.role == desk.ROLE_SLIDER && el.value == "76%" })
+    assert panel_items.any({ el => el.label == "Game volume" && el.role == desk.ROLE_SLIDER })
+    handle_a11y(mut m, desk.A11Y_INCREMENT, A11Y_DIAL, 0.0, 0.0)
+    assert m.mix.position == 5
+    handle_a11y(mut m, desk.A11Y_PRESS, A11Y_DIAL, 0.0, 0.0)
+    assert m.mix.position == 0
+    handle_a11y(mut m, desk.A11Y_INCREMENT, A11Y_MASTER, 0.0, 0.0)
+    assert mixer.scene(m.mix).master == 81
+    handle_a11y(mut m, desk.A11Y_DECREMENT, A11Y_APP_BASE, 0.0, 0.0)
+    assert current(m).level == 55
+    popup(mut m, .Options, 0.0, 0.0)
+    let pref_items = accessible_elements(m)
+    assert pref_items.any({ el => el.label == "Launch at login" && el.role == desk.ROLE_CHECKBOX })
+    assert pref_items.any({ el => el.label == "Check for updates" && el.role == desk.ROLE_BUTTON })
+    switch_view(mut m, PATCH)
+    let patch_items = accessible_elements(m)
+    assert patch_items.any({ el => el.label == "AirPods Pro output" && el.role == desk.ROLE_SLIDER })
+}
