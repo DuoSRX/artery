@@ -18,7 +18,7 @@ priv fn draw_gear(c: u64, m: Model) needs { paint.Native } {
     let x = gear_x(m)
     let y = gear_y(m)
     if m.menu.kind == .None && on_gear(m, m.x, m.y) { paint.circle(c, x, y, 15.0, 0x16ffffff) }
-    glyph(c, x, y, 19.0, "gearshape", SUB)
+    glyph(c, x, y, 19.0, "gearshape", secondary(m))
 }
 
 priv fn settings_count(kind: Menu) -> u64 {
@@ -230,38 +230,38 @@ priv fn draw_settings(c: u64, m: Model) needs { paint.Native } {
     let p = m.menu
     let x = p.x
     let y = p.y
-    paint.rect(c, 0.0, 0.0, width(m).to_f32(), height(m).to_f32(), 0.0, 0x94030001)
-    popover_base(c, p)
+    paint.rect(c, 0.0, 0.0, width(m).to_f32(), height(m).to_f32(), 0.0, if m.visual.reduce_transparency { 0xee090607 } else { 0x94030001 })
+    popover_base(c, m, p)
     glyph(c, x + 30.0, y + 31.0, 21.0, "gearshape", HOT)
     label(c, x + 51.0, y + 31.0, 200.0, "Settings", 17.0, 1, INK)
-    chip(c, x + 234.0, y + 16.0, 31.0, 30.0, inside(m.x, m.y, x + 229.0, y + 10.0, 40.0, 42.0), false)
+    chip(c, m, x + 234.0, y + 16.0, 31.0, 30.0, inside(m.x, m.y, x + 229.0, y + 10.0, 40.0, 42.0), false)
     center(c, x + 249.5, y + 31.0, 24.0, "?", 14.0, 1, INK)
-    chip(c, x + 276.0, y + 16.0, 64.0, 30.0, inside(m.x, m.y, x + 276.0, y + 16.0, 64.0, 30.0), false)
+    chip(c, m, x + 276.0, y + 16.0, 64.0, 30.0, inside(m.x, m.y, x + 276.0, y + 16.0, 64.0, 30.0), false)
     center(c, x + 308.0, y + 31.0, 58.0, "Done", 12.0, 1, INK)
     paint.rect(c, x + 18.0, y + 59.0, 324.0, 36.0, 10.0, 0xff171214)
     for i in 0..3 {
         let left = x + 18.0 + 108.0 * i.to_f32()
         let active = settings_tab(i) == p.kind
-        if active { chip(c, left + 2.0, y + 61.0, 104.0, 32.0, false, true) }
+        if active { chip(c, m, left + 2.0, y + 61.0, 104.0, 32.0, false, true) }
         let name = if i == 0 { "General" } else if i == 1 { "Audio" } else { "Shortcuts" }
-        center(c, left + 54.0, y + 77.0, 100.0, name, 12.5, 1, if active { INK } else { SUB })
+        center(c, left + 54.0, y + 77.0, 100.0, name, 12.5, 1, if active { INK } else { secondary(m) })
     }
     if p.kind == .Playback {
         for j in 0..4 {
             let left = x + 20.0 + j.to_f32() * 80.0
             let selected = m.mix.prefs.volume_step == STEP_SIZES[j]
-            chip(c, left + 1.0, y + 176.0, 76.0, 32.0, inside(m.x, m.y, left, y + 175.0, 80.0, 35.0), selected)
-            center(c, left + 39.0, y + 192.0, 72.0, "${STEP_SIZES[j]}%", 12.0, 1, if selected { INK } else { SUB })
+            chip(c, m, left + 1.0, y + 176.0, 76.0, 32.0, inside(m.x, m.y, left, y + 175.0, 80.0, 35.0), selected)
+            center(c, left + 39.0, y + 192.0, 72.0, "${STEP_SIZES[j]}%", 12.0, 1, if selected { INK } else { secondary(m) })
         }
         paint.circle(c, x + 28.0, y + 480.0, 4.0, 0xff9a87ff)
-        label(c, x + 43.0, y + 480.0, 298.0, "macOS shows a purple dot during capture.", 12.0, 0, SUB)
+        label(c, x + 43.0, y + 480.0, 298.0, "macOS shows a purple dot during capture.", 12.0, 0, secondary(m))
         let tip = if m.mix.prefs.on_demand { "Audio can play while a new tap starts." } else { "Only Record saves audio to disk." }
-        label(c, x + 43.0, y + 500.0, 298.0, tip, 12.0, 0, SUB)
+        label(c, x + 43.0, y + 500.0, 298.0, tip, 12.0, 0, secondary(m))
     } else if p.kind == .Keys {
         draw_shortcuts(c, m)
         return
     } else {
-        for sep in [324.0f32, 460.0] { paint.line(c, x + 21.0, y + sep, x + 339.0, y + sep, 0.8, DIM) }
+        for sep in [324.0f32, 460.0] { paint.line(c, x + 21.0, y + sep, x + 339.0, y + sep, 0.8, divider(m)) }
     }
     for i in 0..settings_count(p.kind) {
         let cy = y + settings_y(p.kind, i)
@@ -271,16 +271,16 @@ priv fn draw_settings(c: u64, m: Model) needs { paint.Native } {
         if hot { paint.rect(c, x + 12.0, cy - half, 336.0, half * 2.0, 8.0, 0x10ffffff) }
         let tint = if item.destructive { 0xffff8070 } else if p.kind == .Options && i == 7 && m.update_state == .Available { 0xffffb187 } else { INK }
         let text_y = if item.note == "" { cy } else { cy - 9.0 }
-        if item.symbol != "" { glyph(c, x + 34.0, cy, 18.0, item.symbol, if item.destructive || (p.kind == .Options && i == 7 && m.update_state == .Available) { HOT } else { SUB }) }
+        if item.symbol != "" { glyph(c, x + 34.0, cy, 18.0, item.symbol, if item.destructive || (p.kind == .Options && i == 7 && m.update_state == .Available) { HOT } else { secondary(m) }) }
         label(c, x + 56.0, text_y, 234.0, item.label, 13.0, 1, tint)
-        if item.note != "" { label(c, x + 56.0, cy + 10.0, 246.0, item.note, 11.5, 0, SUB) }
+        if item.note != "" { label(c, x + 56.0, cy + 10.0, 246.0, item.note, 11.5, 0, secondary(m)) }
         if (p.kind == .Options && i < 5) || (p.kind == .Playback && i == 1) { draw_toggle(c, x + 318.0, cy, item.checked) }
         else if p.kind == .Playback && i == 3 {
             let db = mixer.scene(m.mix).duck_db
             let selected = db != 0 && !m.mix.prefs.on_demand
-            chip(c, x + 267.0, cy - 13.5, 71.0, 27.0, hot, selected)
-            center(c, x + 302.5, cy, 66.0, if db == 0 { "Off" } else { "−${db} dB" }, 12.0, 1, if selected { INK } else { SUB })
+            chip(c, m, x + 267.0, cy - 13.5, 71.0, 27.0, hot, selected)
+            center(c, x + 302.5, cy, 66.0, if db == 0 { "Off" } else { "−${db} dB" }, 12.0, 1, if selected { INK } else { secondary(m) })
         }
-        else if p.kind != .Playback || i != 0 { glyph(c, x + 319.0, cy, 13.5, "chevron.right", SUB) }
+        else if p.kind != .Playback || i != 0 { glyph(c, x + 319.0, cy, 13.5, "chevron.right", secondary(m)) }
     }
 }

@@ -17,6 +17,10 @@ priv fn snapshot(kind: str, path: str) -> bool needs { paint.Native, catalog.Nat
         paint.replace_pixels(canvas, pixels)
         return paint.save_png(canvas, path)
     }
+    if kind == "contrast" {
+        m.visual = desk.VisualPrefs { increase_contrast: true, reduce_motion: true, reduce_transparency: true }
+        m.sources[0].clipped = true
+    }
     if kind == "inventory" {
         m = Model { mix: mixer.defaults() }
         refresh_catalog(mut m)

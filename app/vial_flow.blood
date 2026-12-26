@@ -1,0 +1,97 @@
+namespace artery
+
+// What one meter remembers between frames, so its blood has some weight.
+@derive(Copy)
+priv struct VialFlow {
+    x: i32
+    y: i32
+    level: f32              // drawn fill, 0 to 1
+    lean: f32 = 0.0         // tilt of the surface, positive with the foot ahead
+    swing: f32 = 0.0
+    stir: f32 = 0.0         // recent movement, 0 to 1
+    film: f32               // reach of the wet glass a falling level leaves
+    dry: f32 = 0.0          // seconds since that glass was last covered
+    hold: f32              // peak in the same square-root scale as fill
+    hold_age: f32 = 0.0
+    clip_hold: f32 = 0.0
+    seen: f32
+}
+
+priv const FLOWS: u64 = 16
+
+priv const CLIP_SECONDS: f32 = 1.75
+priv const HOLD_SECONDS: f32 = 0.9
+
+// Always show a full-scale crossing, even below the normal redraw threshold.
+priv fn source_peak(a: Source) -> f32 { if a.clipped { 1.0 } else { a.peak } }
+
+// The fill for a peak. A square root keeps quiet sources off the bottom.
+priv fn vial_fill(level: f32) -> f32 {
+    if std.f32.is_finite(level) { std.f32.sqrt(unit(level)) } else { 0.0 }
+}
+
+priv fn still_flow(x: i32, y: i32, fill: f32, seconds: f32) -> VialFlow {
+    VialFlow { x, y, level: fill, film: fill, hold: fill, seen: seconds,
+               clip_hold: if fill >= 1.0 { CLIP_SECONDS } else { 0.0 } }
+}
+
+// Follow the level quickly, then let the surface swing and settle. A clock
+// that stops, jumps or runs backwards gives a still.
+priv fn flow_on(was: VialFlow, fill: f32, seconds: f32, reduced: bool) -> VialFlow {
+    let dt = seconds - was.seen
+    if reduced || !(dt > 0.0 && dt < 0.5) { return still_flow(was.x, was.y, fill, seconds) }
+    let f = was
+    f.seen = seconds
+    f.clip_hold = if fill >= 1.0 { CLIP_SECONDS } else { std.f32.max(0.0, f.clip_hold - dt) }
+    if fill >= f.hold {
+        f.hold = fill
+        f.hold_age = 0.0
+    } else {
+        f.hold_age += dt
+        if f.hold_age > HOLD_SECONDS {
+            let decay = std.f32.min(dt, f.hold_age - HOLD_SECONDS)
+            f.hold = std.f32.max(fill, f.hold - decay * 0.7)
+        }
+    }
+    let steps = std.f32.ceil(dt * 125.0).to_u64()
+    let h = dt / steps.to_f32()
+    for _ in 0..steps {
+        let speed = (fill - f.level) * (if fill > f.level { 36.0 } else { 17.0 })
+        f.level += speed * h
+        f.swing += (speed * 30.0 - 290.0 * f.lean - 5.2 * f.swing) * h
+        f.lean = std.f32.clamp(f.lean + f.swing * h, -1.0, 1.0)
+        let push = unit(std.f32.abs(speed) * 0.45)
+        f.stir += (push - f.stir) * (if push > f.stir { 9.0 } else { 1.7 }) * h
+        f.dry += h
+        if f.level >= f.film { f.film = f.level; f.dry = 0.0 }
+        else if f.dry > 0.28 { f.film = std.f32.max(f.level, f.film - (0.12 + 1.1 * (f.film - f.level)) * h) }
+    }
+    if std.f32.abs(fill - f.level) < 0.0008 { f.level = fill }
+    f.film = std.f32.max(f.film, f.level)
+    f
+}
+
+priv fn flow_for(mut v: Vials, x: i32, y: i32, fill: f32, seconds: f32, reduced: bool) -> VialFlow {
+    let oldest: u64 = 0
+    for i in 0..v.flows.len() {
+        if v.flows[i].x == x && v.flows[i].y == y {
+            v.flows[i] = flow_on(v.flows[i], fill, seconds, reduced)
+            return v.flows[i]
+        }
+        if v.flows[i].seen < v.flows[oldest].seen { oldest = i }
+    }
+    let f = still_flow(x, y, fill, seconds)
+    if v.flows.len() < FLOWS { v.flows.push(f) } else { v.flows[oldest] = f }
+    f
+}
+
+// Whether the vials drawn last still hold or shed blood, so a view that only
+// redraws on change knows when it may rest.
+priv fn restless(v: Vials, seconds: f32) -> bool {
+    let since = seconds - v.clock
+    if !(since >= 0.0 && since < 0.5) { return false }
+    for f in v.flows {
+        if f.seen == v.clock && (f.film > 0.0 || f.hold > f.level || f.clip_hold > 0.0) { return true }
+    }
+    false
+}

@@ -152,14 +152,14 @@ priv fn draw_shortcuts(c: u64, m: Model) needs { paint.Native } {
         label(c, x + 23.0, cy, 218.0, name, 13.0, 1, INK)
         draw_toggle(c, x + 318.0, cy, if i == 0 { enabled } else { m.mix.prefs.shortcut_overlay })
     }
-    label(c, x + 23.0, y + 182.0, 118.0, "Balance presets", 12.0, 0, SUB)
+    label(c, x + 23.0, y + 182.0, 118.0, "Balance presets", 12.0, 0, secondary(m))
     for j in 0..3 {
         let left = x + 142.0 + 67.0 * j.to_f32()
         let choice = mixer.preset_keys(j.to_u32() + 1)
         let on = keys[0] == choice[0] && keys[1] == choice[1] && keys[2] == choice[2]
         let title = if j == 0 { "J  K  L" } else if j == 1 { "← ↑ →" } else { "1  2  3" }
-        chip(c, left, y + 169.0, 62.0, 26.0, inside(m.x, m.y, left, y + 166.0, 66.0, 32.0), on)
-        center(c, left + 31.0, y + 182.0, 60.0, title, 11.5, 1, if on { INK } else { SUB })
+        chip(c, m, left, y + 169.0, 62.0, 26.0, inside(m.x, m.y, left, y + 166.0, 66.0, 32.0), on)
+        center(c, left + 31.0, y + 182.0, 60.0, title, 11.5, 1, if on { INK } else { secondary(m) })
     }
     for i in 0..mixer.ACTIONS {
         let cy = y + settings_y(.Keys, i + 2)
@@ -168,14 +168,14 @@ priv fn draw_shortcuts(c: u64, m: Model) needs { paint.Native } {
         if hot { paint.rect(c, x + 12.0, cy - 13.0, 336.0, 26.0, 6.0, 0x10ffffff) }
         let key = keys[i]
         let name = if editing { "Press keys…" } else { key_title(key) }
-        let ink = if editing || (key != 0 && enabled) { INK } else { SUB }
+        let ink = if editing || (key != 0 && enabled) { INK } else { secondary(m) }
         label(c, x + 23.0, cy, 161.0, action_name(i), 12.0, 0, if hot { INK } else { 0xffeadfdd })
         paint.rect(c, x + 188.0, cy - 10.5, 116.0, 21.0, 6.0, if editing { 0xff922929 } else { 0xff1a1516 })
         paint.stroke(c, x + 188.0, cy - 10.5, 116.0, 21.0, 6.0, 0.8, if hot { 0xace97f72 } else { 0x31fff1ef })
         center(c, x + 246.0, cy, 112.0, name, if key == 0 || editing { 11.0 } else { 12.0 }, 1, ink)
-        if key != 0 { glyph(c, x + 323.0, cy, 13.0, "xmark.circle.fill", if hot { INK } else { FAINT }) }
+        if key != 0 { glyph(c, x + 323.0, cy, 13.0, "xmark.circle.fill", if hot { INK } else { faint(m) }) }
     }
-    paint.line(c, x + 21.0, y + 477.0, x + 339.0, y + 477.0, 0.7, DIM)
+    paint.line(c, x + 21.0, y + 477.0, x + 339.0, y + 477.0, 0.7, divider(m))
     let edit = p.listening.is_some()
     let info = if m.key_problem != "" { m.key_problem.clone() }
         else if edit { "Press a key with ⌃, ⌥ or ⌘. Add ⇧ if you like." }
@@ -183,5 +183,5 @@ priv fn draw_shortcuts(c: u64, m: Model) needs { paint.Native } {
         else if m.preview { "Preview only · global shortcuts stay off." }
         else { "Click an action to assign a shortcut." }
     center(c, x + 180.0, y + 493.0, 335.0, info, 11.5, 1, if m.key_problem != "" { 0xffffb490 } else { INK })
-    center(c, x + 180.0, y + 511.0, 325.0, if edit { "Escape cancels  ·  Delete clears" } else { "⌃ Control    ⌥ Option    ⇧ Shift    ⌘ Command" }, 11.0, 0, SUB)
+    center(c, x + 180.0, y + 511.0, 325.0, if edit { "Escape cancels  ·  Delete clears" } else { "⌃ Control    ⌥ Option    ⇧ Shift    ⌘ Command" }, 11.0, 0, secondary(m))
 }

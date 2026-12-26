@@ -133,6 +133,22 @@ test "blood moves with weight, then comes to rest" {
     assert f.level == 0.0 && f.film == 0.0
 }
 
+test "peak hold and clip cap outlive a transient and clear under reduced motion" {
+    let m = demo()
+    meter_source(mut m, 0, 1.02, 0.5)
+    let b = shelf()
+    pour_at(mut b, source_peak(m.sources[0]), 0.0, false)
+    meter_source(mut m, 0, 0.9999, 0.5)
+    assert source_peak(m.sources[0]) < 1.0
+    for i in 1..9 { pour_at(mut b, 0.0, i.to_f32() * 0.1, false) }
+    assert b.vials.flows[0].hold == 1.0 && b.vials.flows[0].clip_hold > 0.0
+    for i in 9..19 { pour_at(mut b, 0.0, i.to_f32() * 0.1, false) }
+    assert b.vials.flows[0].hold < 0.5 && b.vials.flows[0].clip_hold == 0.0
+    assert restless(b.vials, 1.81)
+    pour_at(mut b, 0.0, 1.9, true)
+    assert !restless(b.vials, 1.91)
+}
+
 test "slow frames and wild levels never throw the surface" {
     let f = still_flow(0, 0, 0.0, 0.0)
     let now: f32 = 0.0

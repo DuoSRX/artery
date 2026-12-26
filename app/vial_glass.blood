@@ -1,0 +1,143 @@
+namespace artery
+
+// Level meters as glass blood vials lying on their side. Blood enters at the
+// rounded end and climbs toward the stopper. The glass, its reflections and
+// the still body of the blood are shaded once per size. A frame only moves
+// the surface, the light inside the blood and a few bubbles.
+
+// Everything below is in pixels. Images are rows of w premultiplied pixels.
+priv struct Glass {
+    w: u64
+    h: u64
+    axis: f32               // center line of the tube
+    bore: f32               // inner radius
+    start: f32              // the bore runs from here
+    finish: f32             // to the face of the stopper
+    back: Vec<u32>          // cast shadow and the dark inside of the tube
+    front: Vec<u32>         // wall, graduations, reflections and stopper
+    body: Vec<u32>          // blood when full: coverage << 8 | brightness
+    pull: Vec<i32>          // how far a ripple in the light moves each row
+}
+
+priv const GLASS_SIZES: u64 = 4
+
+priv fn glass(w: u64, h: u64) -> Glass {
+    let high = h.to_f32()
+    let axis = high * 0.47
+    let cap_half = axis - 0.5
+    let outer = cap_half * 0.87
+    let bore = outer - std.f32.max(1.2, outer * 0.13)
+    let cap = w.to_f32() - std.f32.round(high * 0.48)
+    let finish = cap - high * 0.15
+    let start = 0.5 + outer - bore
+    let count = w * h
+    let g = Glass {
+        w, h, axis, bore, start, finish
+        back: Vec.filled<u32>(count, 0), front: Vec.filled<u32>(count, 0), body: Vec.filled<u32>(count, 0), pull: []
+    }
+    for j in 0..h {
+        let dy = j.to_f32() + 0.5 - axis
+        let ripple = (dy / bore - 0.50) / 0.27
+        g.pull.push(std.f32.round(512.0 * ripple * bell(ripple)).to_i32())
+        for i in 0..w {
+            let x = i.to_f32() + 0.5
+            let dx = std.f32.min(x - 0.5 - outer, 0.0)
+            let far = std.f32.sqrt(dx * dx + dy * dy)
+            let up = (0.0 - dy) / std.f32.max(far, 0.001)
+            let r = far / outer
+            let q = far / bore
+            let behind = unit(cap + 1.0 - x)
+            let tube = unit(outer - far + 0.5) * behind
+            let k = j * w + i
+
+            // A shadow just below, then the unlit inside.
+            let drop_y = dy - high * 0.065
+            let shade = unit((outer + 1.6 - std.f32.sqrt(dx * dx + drop_y * drop_y)) * 0.36) * 0.50 * behind
+            let low = unit(dy / outer)
+            g.back[k] = blend(rgba(0.0, 0.0, 0.0, shade),
+                rgba(15.0 + 17.0 * low, 7.0 + 7.0 * low, 9.0 + 8.0 * low, 0.74 * tube))
+
+            // Seen through the wall, blood seems to reach almost to the outside.
+            let inside = unit(bore - far + 0.5) * unit(finish - x + 0.5)
+            let cast = 0.26 * unit(1.0 - (far - outer) / (high * 0.13)) * unit(0.0 - up) * unit(finish - x)
+            let cover = std.f32.max(inside, std.f32.max(0.48 * tube * unit(finish - x + 0.5), cast * (1.0 - tube)))
+            let glow = 0.38 + 0.44 * bell((q - 0.52) / 0.27) * unit(-1.6 * up) + 0.16 * bell((q - 0.74) / 0.2) * unit(up)
+                - 0.23 * unit((q - 0.80) * 4.0) + 0.05 * unit(up) * (1.0 - q)
+            g.body[k] = (byte(cover * 255.0) << 8) | byte(glow * 255.0)
+
+            let wall = unit(far - bore + 0.5) * tube
+            let edge = bell((far - outer + 0.65) / 0.75) * tube
+            let end = unit((cap - 3.0 - x) / 7.0)
+            // A window along the shoulder, broken once, that bends round the end.
+            let pane = 1.0 - 0.9 * bell((x - start - (finish - start) * 0.82) / 1.5)
+            let window = bell((r - 0.60) / 0.095) * unit((up - 0.12) * 1.9) * end * pane
+            let sheen = 0.075 * bell((r - 0.40) / 0.30) * unit(up) * end
+            let foot = 0.42 * bell((r - 0.80) / 0.055) * unit((0.0 - up - 0.25) * 1.7) * end
+            let light = rgba(0.0, 0.0, 0.0, 0.34 * bell((far - bore) / 0.8) * tube)
+            light = blend(light, rgba(255.0, 218.0, 211.0, wall * (0.10 + 0.25 * unit(up) + 0.13 * unit(0.0 - up))))
+            light = blend(light, rgba(255.0, 232.0, 226.0, edge * (0.20 + 0.42 * unit(up) + 0.20 * unit(0.0 - up - 0.4))))
+            light = blend(light, rgba(255.0, 186.0, 170.0, foot * tube))
+            light = blend(light, rgba(255.0, 246.0, 240.0, unit(window * 0.90 + sheen) * tube))
+            g.front[k] = light
+        }
+    }
+    graduate(mut g)
+    stopper(mut g, cap, cap_half)
+    g
+}
+
+// Etched marks at even steps of the fill: quarters, or tenths when long.
+priv fn graduate(mut g: Glass) {
+    let span = g.finish - g.start
+    let steps: u64 = if span > 170.0 { 10 } else { 4 }
+    let half = steps / 2
+    for i in 1..steps {
+        let x = std.f32.round(g.start + span * i.to_f32() / steps.to_f32()).to_u64()
+        let tall = if i % half == 0 { 0.62 } else { 0.38 }
+        for j in 0..g.h {
+            let v = (j.to_f32() + 0.5 - g.axis) / g.bore
+            let ink = unit((v - 0.93 + tall) * g.bore + 0.5) * unit((0.93 - v) * g.bore + 0.5)
+            let k = j * g.w + x
+            if ink > 0.0 && x < g.w { g.front[k] = blend(g.front[k], rgba(255.0, 236.0, 226.0, 0.56 * ink)) }
+        }
+    }
+}
+
+// Dark ruby rubber: a plug in the bore, a smooth lip and a ribbed grip.
+priv fn stopper(mut g: Glass, cap: f32, half: f32) {
+    let right = g.w.to_f32() - 0.5
+    for j in 0..g.h {
+        let dy = j.to_f32() + 0.5 - g.axis
+        for i in (std.f32.max(0.0, g.finish - 1.0)).to_u64()..g.w {
+            let x = i.to_f32() + 0.5
+            let k = j * g.w + i
+            let q = dy / g.bore
+            let plug = unit(x - g.finish + 0.5) * unit(cap + 1.0 - x) * unit(g.bore - std.f32.abs(dy) + 0.5)
+            if plug > 0.0 {
+                let l = 0.20 + 0.42 * unit(1.0 - q * q) * unit(0.75 - 0.5 * q) + 0.32 * bell((x - g.finish - 0.5) / 0.8)
+                g.front[k] = blend(rgba(26.0 + 92.0 * l, 9.0 + 44.0 * l, 12.0 + 45.0 * l, plug), g.front[k])
+            }
+            if x < cap - 0.5 { continue }
+            let c = x - cap
+            let grip = c > half * 0.30
+            // The grip sits a little below the lip.
+            let tall = if grip { half - 0.9 } else { half }
+            let bend = std.f32.max(0.0, std.f32.max(c - (right - cap) + 2.8, 0.0))
+            let round_y = std.f32.max(0.0, std.f32.abs(dy) - tall + 2.8)
+            let a = unit(2.8 - std.f32.sqrt(bend * bend + round_y * round_y) + 0.5) * unit(c + 0.5)
+            let v = dy / tall
+            let lit = 0.10 + 0.40 * std.f32.sqrt(unit(1.0 - v * v)) * unit(0.62 - 0.55 * v)
+                + 0.62 * bell((v + 0.52) / 0.13) + 0.13 * bell((v - 0.78) / 0.12)
+            let rib = std.f32.round(c - half * 0.30).to_i32() % 3
+            let l = if grip { lit * (if rib == 0 { 0.40 } else if rib == 1 { 0.92 } else { 0.72 }) } else { lit * 1.10 }
+            g.front[k] = blend(g.front[k], rgba(30.0 + 150.0 * l, 9.0 + 56.0 * l, 13.0 + 58.0 * l, a))
+        }
+    }
+}
+
+priv fn glass_for(mut v: Vials, w: u64, h: u64) -> u64 {
+    for i in 0..v.glasses.len() { if v.glasses[i].w == w && v.glasses[i].h == h { return i } }
+    if v.glasses.len() >= GLASS_SIZES { v.glasses.clear() }
+    v.glasses.push(glass(w, h))
+    v.glasses.len() - 1
+}

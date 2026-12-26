@@ -15,20 +15,20 @@ priv fn draw_pin(c: u64, m: Model) needs { paint.Native } {
     if on || hot {
         paint.rect(c, x - 14.0, y - 14.0, 28.0, 28.0, 8.0, if on { 0x39ff453a } else { 0x16ffffff })
     }
-    glyph(c, x, y, 17.0, if on { "pin.fill" } else { "pin" }, if on { 0xffff7461 } else { SUB })
+    glyph(c, x, y, 17.0, if on { "pin.fill" } else { "pin" }, if on { 0xffff7461 } else { secondary(m) })
 }
 
 priv fn draw_state(c: u64, m: Model, cy: f32) needs { paint.Native } {
     let x = state_x(m)
     let hot = m.menu.kind == .None && on_state(m, m.x, m.y)
     if m.preview {
-        chip(c, x + 16.0, cy - 14.0, 91.0, 28.0, hot, false)
-        glyph(c, x + 33.0, cy, 14.0, "eye", SUB)
+        chip(c, m, x + 16.0, cy - 14.0, 91.0, 28.0, hot, false)
+        glyph(c, x + 33.0, cy, 14.0, "eye", secondary(m))
         center(c, x + 71.0, cy, 65.0, "Preview", 12.0, 1, INK)
         return
     }
     let on = m.enabled
-    chip(c, x, cy - 15.0, 107.0, 30.0, hot, on)
+    chip(c, m, x, cy - 15.0, 107.0, 30.0, hot, on)
     let track = x + 71.0
     paint.rect(c, track, cy - 8.0, 28.0, 16.0, 8.0, if on { 0xfffb382a } else { 0xff766e70 })
     paint.circle(c, track + (if on { 20.0 } else { 8.0 }), cy, 6.1, 0xfffff9f5)
@@ -40,7 +40,7 @@ priv fn draw_record(c: u64, m: Model) needs { paint.Native } {
     let y = record_y(m)
     let w = record_width(m)
     let hot = m.menu.kind == .None && on_record(m, m.x, m.y)
-    chip(c, x, y - 15.0, w, 30.0, hot, m.recording)
+    chip(c, m, x, y - 15.0, w, 30.0, hot, m.recording)
     if m.recording { paint.rect(c, x + 12.0, y - 5.0, 10.0, 10.0, 2.0, HOT) }
     else { paint.circle(c, x + 17.0, y, 5.2, HOT) }
     center(c, x + w * 0.5 + 9.0, y, w - 34.0, if m.recording { clock_label(m) } else { "Record" }, 12.0, 1, INK)
@@ -52,16 +52,16 @@ priv fn heading(c: u64, m: Model) needs { paint.Native } {
     let cy: f32 = if board { 32.0 } else { 31.0 }
     label(c, if board { 54.0 } else { 51.0 }, cy, 122.0, "Artery", 34.0, 2, INK)
     draw_state(c, m, cy)
-    chip(c, scene_x, cy - 15.0, 110.0, 30.0, over(m, scene_x, cy - 15.0, 110.0, 30.0), false)
+    chip(c, m, scene_x, cy - 15.0, 110.0, 30.0, over(m, scene_x, cy - 15.0, 110.0, 30.0), false)
     glyph(c, scene_x + 16.0, cy, 14.0, "slider.horizontal.3", INK)
     center(c, scene_x + 57.0, cy, 66.0, mixer.scene(m.mix).name, 12.0, 1, INK)
-    chevron(c, scene_x + 97.0, cy, SUB)
+    chevron(c, scene_x + 97.0, cy, secondary(m))
     if board {
         draw_pin(c, m)
         draw_gear(c, m)
         draw_record(c, m)
-        chip(c, 613.0, cy - 15.0, 80.0, 30.0, over(m, 613.0, 17.0, 80.0, 30.0), false)
-        glyph(c, 629.0, cy, 16.0, "slider.vertical.3", SUB)
+        chip(c, m, 613.0, cy - 15.0, 80.0, 30.0, over(m, 613.0, 17.0, 80.0, 30.0), false)
+        glyph(c, 629.0, cy, 16.0, "slider.vertical.3", secondary(m))
         label(c, 643.0, cy, 49.0, "Mixer", 12.0, 1, INK)
     }
 }
@@ -71,18 +71,19 @@ priv fn draw_master(c: u64, m: Model) needs { paint.Native } {
     let device = device_index(m.outputs, sc.output)
     let name = if device is .Some(i) { m.outputs[i].name.clone() }
         else if sc.output == "" { "No output" } else { "Unavailable" }
-    paint.gradient(c, 13.0, 60.0, 370.0, 72.0, 14.0, 0xff402023, 0xff2a1d1e)
-    paint.stroke(c, 13.0, 60.0, 370.0, 72.0, 14.0, 0.85, 0x32ffd4ce)
+    if m.visual.reduce_transparency { paint.rect(c, 13.0, 60.0, 370.0, 72.0, 14.0, 0xff2a1d1e) }
+    else { paint.gradient(c, 13.0, 60.0, 370.0, 72.0, 14.0, 0xff402023, 0xff2a1d1e) }
+    paint.stroke(c, 13.0, 60.0, 370.0, 72.0, 14.0, 1.0, if m.visual.increase_contrast { 0xffbda5a3 } else { 0x32ffd4ce })
     if over(m, 21.0, 64.0, 177.0, 33.0) { paint.rect(c, 19.0, 66.0, 177.0, 29.0, 8.0, 0x12ffffff) }
     let silent = device is .Some(idx) && output_silent(m, idx)
     glyph(c, 35.0, 82.0, 19.0, if silent { "speaker.slash.fill" } else { output_symbol(name) }, if silent { HOT } else { INK })
     label(c, 54.0, 82.0, 118.0, name, 14.0, 1, INK)
     let chevron_x = 67.0 + paint.measure(c, name, 14.0, 1, 118.0)
-    chevron(c, chevron_x, 82.0, SUB)
-    chip(c, 202.0, 69.0, 83.0, 26.0, m.menu.kind == .None && on_outputs(m, m.x, m.y), m.menu.kind == .Outputs)
-    glyph(c, 217.0, 82.0, 14.0, "slider.horizontal.3", SUB)
+    chevron(c, chevron_x, 82.0, secondary(m))
+    chip(c, m, 202.0, 69.0, 83.0, 26.0, m.menu.kind == .None && on_outputs(m, m.x, m.y), m.menu.kind == .Outputs)
+    glyph(c, 217.0, 82.0, 14.0, "slider.horizontal.3", secondary(m))
     label(c, 230.0, 82.0, 53.0, "Outputs", 11.5, 1, INK)
-    right(c, 338.0, 82.0, 51.0, "${sc.master}%", 15.0, 1, if m.mix.quiet { FAINT } else { INK })
+    right(c, 338.0, 82.0, 51.0, "${sc.master}%", 15.0, 1, if m.mix.quiet { faint(m) } else { INK })
     speaker(c, 361.0, 82.0, m.mix.quiet, over(m, 345.0, 67.0, 30.0, 30.0))
     tube(c, MASTER_LEFT, MASTER_RIGHT, 113.0, sc.master, true, !m.mix.quiet)
 }
@@ -113,16 +114,16 @@ priv fn app_row(c: u64, m: Model, i: u64) needs { paint.Native } {
     let selected = m.selected == i
     if selected {
         paint.rect(c, 13.0, top + 2.0, 370.0, 60.0, 10.0, 0x16ff5249)
-        paint.stroke(c, 13.0, top + 2.0, 370.0, 60.0, 10.0, 0.9, 0x66ff8b76)
+        paint.stroke(c, 13.0, top + 2.0, 370.0, 60.0, 10.0, if m.visual.increase_contrast { 1.8 } else { 0.9 }, if m.visual.increase_contrast { 0xffffb39e } else { 0x66ff8b76 })
     } else if over(m, 13.0, top, 370.0, 64.0) {
         paint.rect(c, 13.0, top + 2.0, 370.0, 60.0, 10.0, 0x0affffff)
     }
-    if i > m.first { paint.line(c, 22.0, top, 374.0, top, 0.65, DIM) }
+    if i > m.first { paint.line(c, 22.0, top, 374.0, top, 0.65, divider(m)) }
     source_icon(c, a, 22.0, top + 13.0, 38.0)
     if ch.bypassed {
         label(c, 73.0, y, 185.0, a.name, 14.0, 1, INK)
-        label(c, 73.0, fy - 2.0, 188.0, "Bypassed · macOS playback", 12.0, 0, SUB)
-        chip(c, 271.0, top + 17.0, 103.0, 30.0, over(m, 266.0, top + 9.0, 113.0, 46.0), false)
+        label(c, 73.0, fy - 2.0, 188.0, "Bypassed · macOS playback", 12.0, 0, secondary(m))
+        chip(c, m, 271.0, top + 17.0, 103.0, 30.0, over(m, 266.0, top + 9.0, 113.0, 46.0), false)
         center(c, 322.5, top + 32.0, 99.0, "Resume mixing", 11.5, 1, INK)
         return
     }
@@ -133,31 +134,31 @@ priv fn app_row(c: u64, m: Model, i: u64) needs { paint.Native } {
     let passthrough = direct(m, ch)
     label(c, 73.0, y, if source_error(m, i) { 64.0 } else if passthrough { 85.0 } else { 110.0 }, a.name, 14.0, 1, INK)
     if source_error(m, i) { issue_badge(c, m, i, 142.0, y) }
-    else if passthrough { right(c, 207.0, y, 46.0, "Direct", 10.5, 1, SUB) }
-    else if a.health == .Opening { glyph(c, 195.0, y, 14.0, "clock", SUB) }
-    else if ch.exempt { glyph(c, 194.0, y, 13.0, "equal.circle", SUB) }
+    else if passthrough { right(c, 207.0, y, 46.0, "Direct", 10.5, 1, secondary(m)) }
+    else if a.health == .Opening { glyph(c, 195.0, y, 14.0, "clock", secondary(m)) }
+    else if ch.exempt { glyph(c, 194.0, y, 13.0, "equal.circle", secondary(m)) }
     let silent = outputs_silent(m, ch)
     let target = resolved_name(m, ch)
     let room: f32 = if silent { 82.0 } else { 102.0 }
     if ch.listen && ch.outputs.len() > 1 && paint.measure(c, target, 12.0, 0, 400.0) > room {
         target = "${ch.outputs.len()} outputs"
     }
-    right(c, 354.0, y, room, target, 12.0, 0, if source_error(m, i) { 0xffffb897 } else { SUB })
+    right(c, 354.0, y, room, target, 12.0, 0, if source_error(m, i) { 0xffffb897 } else { secondary(m) })
     if silent { glyph(c, 344.0 - paint.measure(c, target, 12.0, 0, room), y, 13.0, "speaker.slash.fill", HOT) }
-    chevron(c, 368.0, y, SUB)
+    chevron(c, 368.0, y, secondary(m))
     tube(c, APP_LEFT, APP_RIGHT, fy, ch.level, false, active)
     let level = gain_label(m, ch)
     let compact = level.len() > 5
     right(c, 317.0, fy, 67.0, level, if compact { 9.7 } else { 11.5 }, 3,
-          if !active { FAINT } else if compact { 0xffffab99 } else { INK })
+          if !active { faint(m) } else if compact { 0xffffab99 } else { INK })
     solo_badge(c, 336.0, fy, m.mix.solo == ch.id, over(m, 322.0, fy - 14.0, 27.0, 28.0))
     speaker(c, 365.0, fy, ch.muted, over(m, 351.0, fy - 14.0, 29.0, 28.0))
 }
 
-priv fn empty_state(c: u64, x: f32, y: f32) needs { paint.Native } {
+priv fn empty_state(c: u64, m: Model, x: f32, y: f32) needs { paint.Native } {
     glyph(c, x, y - 31.0, 39.0, "waveform", HOT)
     center(c, x, y + 9.0, 320.0, "Waiting for playback", 16.0, 1, INK)
-    center(c, x, y + 34.0, 335.0, "Apps appear here when they play audio.", 12.0, 0, SUB)
+    center(c, x, y + 34.0, 335.0, "Apps appear here when they play audio.", 12.0, 0, secondary(m))
 }
 
 priv fn panel(mut s: Surface, m: Model, seconds: f32) needs { paint.Native } {
@@ -166,24 +167,24 @@ priv fn panel(mut s: Surface, m: Model, seconds: f32) needs { paint.Native } {
     heading(c, m)
     draw_master(c, m)
     draw_dial(c, m)
-    paint.line(c, 22.0, 309.0, 374.0, 309.0, 0.8, DIM)
+    paint.line(c, 22.0, 309.0, 374.0, 309.0, 0.8, divider(m))
     let count = m.sources.len()
-    label(c, 22.0, 328.0, 190.0, "APPLICATIONS", 11.0, 3, SUB)
+    label(c, 22.0, 328.0, 190.0, "APPLICATIONS", 11.0, 3, secondary(m))
     if trouble(m).is_some() {
         label(c, 124.0, 328.0, 104.0, "Check audio", 11.0, 1, 0xffffb678)
     }
     if m.mix.solo != "" { right(c, 327.0, 328.0, 122.0, "Clear solo", 11.5, 1, 0xffffb778) }
-    else if count > PAGE { right(c, 325.0, 328.0, 124.0, "${m.first + 1}–${m.first + PAGE} of $count", 10.5, 3, FAINT) }
+    else if count > PAGE { right(c, 325.0, 328.0, 124.0, "${m.first + 1}–${m.first + PAGE} of $count", 10.5, 3, faint(m)) }
     if count > PAGE { draw_pages(c, 347.0, 328.0, m.first > 0, m.first + PAGE < count) }
-    if count == 0 { empty_state(c, 198.0, 469.0) }
+    if count == 0 { empty_state(c, m, 198.0, 469.0) }
     let end = std.num.min(count, m.first + PAGE)
     for i in m.first..end { app_row(c, m, i) }
     paint.rect(c, 0.0, 610.0, 396.0, 48.0, 0.0, 0x0bffffff)
-    paint.line(c, 0.0, 610.0, 396.0, 610.0, 0.7, DIM)
+    paint.line(c, 0.0, 610.0, 396.0, 610.0, 0.7, divider(m))
     if over(m, 13.0, 615.0, 174.0, 37.0) { paint.rect(c, 13.0, 615.0, 174.0, 37.0, 8.0, 0x11ffffff) }
     glyph(c, 32.0, 634.0, 20.0, "point.3.connected.trianglepath.dotted", HOT)
     label(c, 51.0, 634.0, 128.0, "Open patchbay", 13.0, 1, INK)
-    glyph(c, 171.0, 634.0, 13.0, "arrow.up.right", SUB)
+    glyph(c, 171.0, 634.0, 13.0, "arrow.up.right", secondary(m))
     draw_record(c, m)
     draw_pin(c, m)
     draw_gear(c, m)
@@ -197,7 +198,7 @@ priv fn panel(mut s: Surface, m: Model, seconds: f32) needs { paint.Native } {
         thumb(mut s, APP_LEFT, APP_RIGHT, row_y(i - m.first) + 45.0, ch.level, false, active)
         if has_vial(m, i, ch) {
             vial(mut s.vials, mut s.frame, s.base.w, 189.0, row_y(i - m.first) + 17.0, 54.0, 17.0,
-                 if active { m.sources[i].peak } else { 0.0 }, seconds, m.mix.prefs.reduce_motion)
+                 if active { source_peak(m.sources[i]) } else { 0.0 }, seconds, effective_reduce_motion(m))
         }
     }
 }

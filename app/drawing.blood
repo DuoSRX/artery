@@ -8,6 +8,7 @@ priv const DIM: u32 = 0x22ffddd7
 priv const PANEL_RADIUS: f32 = 19.0
 
 priv struct Surface {
+    visual: desk.VisualPrefs
     canvas: u64
     base: Sprite
     frame: Vec<u32>
@@ -18,13 +19,22 @@ priv struct Surface {
 }
 
 priv fn create_surface(board: bool) -> Surface needs { paint.Native } {
-    let base = background(board)
-    let c = paint.create(base.w / SCALE, base.h / SCALE, 2.0)
+    styled_surface(board, desk.VisualPrefs {})
+}
+
+priv fn base_sprite(board: bool, visual: desk.VisualPrefs) -> Sprite {
+    let base = background(board, visual)
     let logo = drop(65)
     stamp(mut base.data, base.w, logo, if board { 19.0 } else { 16.0 }, 14.0)
     if !board { stamp(mut base.data, base.w, dial_texture(), DIAL_X - 58.0, DIAL_Y - 58.0) }
+    base
+}
+
+priv fn styled_surface(board: bool, visual: desk.VisualPrefs) -> Surface needs { paint.Native } {
+    let base = base_sprite(board, visual)
+    let c = paint.create(base.w / SCALE, base.h / SCALE, 2.0)
     let frame = Vec.filled<u32>(base.data.len(), 0)
-    Surface { canvas: c, base, frame, port: port_bead(26), vessels: liquid.create(),
+    Surface { visual, canvas: c, base, frame, port: port_bead(26), vessels: liquid.create(),
               vials: create_vials(), tides: FaderTides {} }
 }
 
@@ -52,9 +62,20 @@ priv fn chevron(c: u64, cx: f32, cy: f32, tint: u32) needs { paint.Native } {
     paint.line(c, cx, cy + 1.35, cx + 3.3, cy - 1.35, 1.25, tint)
 }
 
-priv fn chip(c: u64, x: f32, y: f32, w: f32, h: f32, hot: bool, selected: bool) needs { paint.Native } {
+priv fn secondary(m: Model) -> u32 { if m.visual.increase_contrast { 0xfffffafa } else { SUB } }
+priv fn faint(m: Model) -> u32 { if m.visual.increase_contrast { 0xffe4d9d6 } else { FAINT } }
+priv fn divider(m: Model) -> u32 { if m.visual.increase_contrast { 0xffad9b98 } else { DIM } }
+
+priv fn chip(c: u64, m: Model, x: f32, y: f32, w: f32, h: f32, hot: bool, selected: bool) needs { paint.Native } {
     let top: u32 = if selected { 0xff563035 } else if hot { 0xff453737 } else { 0xff312727 }
     let end: u32 = if selected { 0xff3c2023 } else if hot { 0xff332829 } else { 0xff241d1e }
+    if m.visual.increase_contrast || m.visual.reduce_transparency {
+        let fill: u32 = if selected { 0xff772126 } else if hot { 0xff483637 } else { 0xff251d1e }
+        let edge: u32 = if selected { 0xffff9982 } else if hot { INK } else { 0xffa99d9b }
+        paint.rect(c, x, y, w, h, 9.0, fill)
+        paint.stroke(c, x, y, w, h, 9.0, if m.visual.increase_contrast { 1.5 } else { 0.9 }, edge)
+        return
+    }
     paint.rect(c, x, y + 1.5, w, h, 9.0, 0x33000000)
     paint.gradient(c, x, y, w, h, 9.0, top, end)
     paint.stroke(c, x, y, w, h, 9.0, 0.8, if selected { 0x99fa645e } else { 0x31ffffff })

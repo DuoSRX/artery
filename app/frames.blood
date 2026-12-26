@@ -19,7 +19,7 @@ priv fn take_seconds(m: Model) -> u64 {
 priv fn wants_frame(m: Model, f: Frames) -> bool {
     if m.view_id == 0 { return false }
     if m.dirty || (m.recording && f.timer != take_seconds(m)) { return true }
-    !m.mix.prefs.reduce_motion && (m.preview || f.moving)
+    !effective_reduce_motion(m) && (m.preview || f.moving)
 }
 
 priv fn frame_time(mut f: Frames, now: u64) -> f32 {
@@ -33,10 +33,10 @@ priv fn frame_time(mut f: Frames, now: u64) -> f32 {
 
 priv fn frame_finished(mut f: Frames, m: Model, s: Surface, seconds: f32) {
     f.timer = take_seconds(m)
-    f.moving = !m.mix.prefs.reduce_motion && (s.tides.restless || restless(s.vials, seconds) ||
+    f.moving = !effective_reduce_motion(m) && (s.tides.restless || restless(s.vials, seconds) ||
         (m.view_id == PATCH && liquid.moving(s.vessels)))
     let fast = m.drag != .None || s.tides.restless
-    f.next = m.now + (if fast { 16 } else if m.mix.prefs.reduce_motion { 100 } else { 33 })
+    f.next = m.now + (if fast { 16 } else if effective_reduce_motion(m) { 100 } else { 33 })
 }
 
 priv fn wait_ms(m: Model, r: Audio, f: Frames) -> u32 {
@@ -46,7 +46,7 @@ priv fn wait_ms(m: Model, r: Audio, f: Frames) -> u32 {
     let delay: u64 = if r.busy || m.recording { 10 }
         else if m.view_id == 0 { if m.enabled { 95 } else { 700 } }
         else if m.drag != .None { 6 }
-        else if !r.links.is_empty() { if m.mix.prefs.reduce_motion { 75 } else { 33 } }
+        else if !r.links.is_empty() { if effective_reduce_motion(m) { 75 } else { 33 } }
         else { 130 }
     if m.enabled && !r.links.is_empty() && duck_source(m).is_some() { delay = std.num.min(delay, 20) }
     if wants_frame(m, f) { delay = std.num.min(delay, f.next - std.num.min(f.next, m.now)) }

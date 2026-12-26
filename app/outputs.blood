@@ -125,15 +125,15 @@ priv fn draw_outputs(c: u64, m: Model) needs { paint.Native } {
     let sc = mixer.scene(m.mix)
     let count = m.outputs.len()
     let end = std.num.min(count, p.first + OUTPUT_ROWS)
-    paint.rect(c, 0.0, 0.0, width(m).to_f32(), height(m).to_f32(), 0.0, 0x85030001)
-    popover_base(c, p)
+    paint.rect(c, 0.0, 0.0, width(m).to_f32(), height(m).to_f32(), 0.0, if m.visual.reduce_transparency { 0xee090607 } else { 0x85030001 })
+    popover_base(c, m, p)
     glyph(c, x + 30.0, y + 31.0, 21.0, "slider.horizontal.3", HOT)
     label(c, x + 51.0, y + 31.0, 185.0, "Output volumes", 17.0, 1, INK)
-    chip(c, x + 262.0, y + 16.0, 64.0, 30.0, inside(m.x, m.y, x + 262.0, y + 16.0, 64.0, 30.0), false)
+    chip(c, m, x + 262.0, y + 16.0, 64.0, 30.0, inside(m.x, m.y, x + 262.0, y + 16.0, 64.0, 30.0), false)
     center(c, x + 294.0, y + 31.0, 58.0, "Done", 12.0, 1, INK)
     let master = if m.mix.quiet { "Master muted" } else { "Master ${sc.master}%" }
-    label(c, x + 21.0, y + 61.0, 310.0, "$master  ·  Hardware volume stays the same.", 12.0, 0, SUB)
-    if count == 0 { center(c, x + 173.0, y + 109.0, 300.0, "No outputs connected", 13.0, 1, SUB) }
+    label(c, x + 21.0, y + 61.0, 310.0, "$master  ·  Hardware volume stays the same.", 12.0, 0, secondary(m))
+    if count == 0 { center(c, x + 173.0, y + 109.0, 300.0, "No outputs connected", 13.0, 1, secondary(m)) }
     let main = device_index(m.outputs, sc.output)
     for i in p.first..end {
         let device = m.outputs[i]
@@ -142,23 +142,23 @@ priv fn draw_outputs(c: u64, m: Model) needs { paint.Native } {
         let active = main is .Some(j) && j == i
         if p.key_focus && p.cursor == i {
             paint.rect(c, x + 12.0, cy - 40.0, 322.0, 60.0, 9.0, 0x22ff5249)
-            paint.stroke(c, x + 12.0, cy - 40.0, 322.0, 60.0, 9.0, 1.0, 0x99ff8b76)
+            paint.stroke(c, x + 12.0, cy - 40.0, 322.0, 60.0, 9.0, if m.visual.increase_contrast { 2.0 } else { 1.0 }, if m.visual.increase_contrast { INK } else { 0x99ff8b76 })
         }
-        paint.line(c, x + 19.0, cy - 41.0, x + 327.0, cy - 41.0, 0.7, DIM)
-        glyph(c, x + 31.0, cy - 22.0, 17.0, output_symbol(device.name), if active { HOT } else { SUB })
+        paint.line(c, x + 19.0, cy - 41.0, x + 327.0, cy - 41.0, 0.7, divider(m))
+        glyph(c, x + 31.0, cy - 22.0, 17.0, output_symbol(device.name), if active { HOT } else { secondary(m) })
         label(c, x + 49.0, cy - 22.0, if active { 123.0 } else { 160.0 }, device.name, 13.0, 1, INK)
         if active { right(c, x + 217.0, cy - 22.0, 40.0, "Main", 11.0, 1, 0xffff9386) }
-        right(c, x + 274.0, cy - 22.0, 51.0, "${o.level}%", 12.0, 3, if o.muted { SUB } else { INK })
+        right(c, x + 274.0, cy - 22.0, 51.0, "${o.level}%", 12.0, 3, if o.muted { secondary(m) } else { INK })
         speaker(c, x + 310.0, cy - 6.0, o.muted, inside(m.x, m.y, x + 289.0, cy - 38.0, 46.0, 57.0))
         tube(c, x + OUTPUT_LEFT, x + OUTPUT_RIGHT, cy, o.level, false, !o.muted)
     }
     let fy = y + p.height - 25.0
     if count > OUTPUT_ROWS {
-        label(c, x + 21.0, fy, 246.0, "Outputs ${p.first + 1}–$end of $count", 12.0, 0, SUB)
+        label(c, x + 21.0, fy, 246.0, "Outputs ${p.first + 1}–$end of $count", 12.0, 0, secondary(m))
         draw_pages(c, x + 290.0, fy, p.first > 0, end < count)
     } else {
         let footer = if p.key_focus { "↑ ↓  Select     ← →  Volume     M  Mute" } else { "Saved per scene  ·  Recording is unaffected." }
-        label(c, x + 21.0, fy, 305.0, footer, 12.0, 0, SUB)
+        label(c, x + 21.0, fy, 305.0, footer, 12.0, 0, secondary(m))
     }
 }
 

@@ -1,6 +1,11 @@
 namespace artery
 
-priv fn popover_base(c: u64, p: Popup) needs { paint.Native } {
+priv fn popover_base(c: u64, m: Model, p: Popup) needs { paint.Native } {
+    if m.visual.reduce_transparency || m.visual.increase_contrast {
+        paint.rect(c, p.x, p.y, p.width, p.height, 12.0, if m.visual.increase_contrast { 0xff161113 } else { 0xff292023 })
+        paint.stroke(c, p.x, p.y, p.width, p.height, 12.0, 1.5, if m.visual.increase_contrast { INK } else { 0xff967f81 })
+        return
+    }
     for i in 1..9 {
         let d = i.to_f32()
         paint.rect(c, p.x - d, p.y - 0.3 * d, p.width + 2.0 * d, p.height + 1.9 * d, 11.0 + d, 0x0d000000)
@@ -11,7 +16,7 @@ priv fn popover_base(c: u64, p: Popup) needs { paint.Native } {
 
 priv fn draw_list(c: u64, m: Model) needs { paint.Native } {
     let p = m.menu
-    popover_base(c, p)
+    popover_base(c, m, p)
     let count = option_count(m, p.kind)
     let end = std.num.min(count, p.first + MAX_OPTIONS)
     for i in p.first..end {
@@ -21,11 +26,11 @@ priv fn draw_list(c: u64, m: Model) needs { paint.Native } {
         if active { paint.rect(c, p.x + 5.0, y + 1.0, p.width - 10.0, OPTION_H - 2.0, 7.0, 0xff783036) }
         let cy = y + 15.0
         if item.checked { glyph(c, p.x + 21.0, cy, 14.0, "checkmark", if active { INK } else { 0xffff7969 }) }
-        else if item.symbol != "" { glyph(c, p.x + 21.0, cy, 15.0, item.symbol, if active { INK } else { SUB }) }
+        else if item.symbol != "" { glyph(c, p.x + 21.0, cy, 15.0, item.symbol, if active { INK } else { secondary(m) }) }
         label(c, p.x + 37.0, cy, p.width - 53.0, item.label, 13.0, 0, INK)
     }
-    if p.first > 0 { glyph(c, p.x + p.width - 15.0, p.y + 14.0, 10.0, "chevron.up", SUB) }
-    if end < count { glyph(c, p.x + p.width - 15.0, p.y + p.height - 14.0, 10.0, "chevron.down", SUB) }
+    if p.first > 0 { glyph(c, p.x + p.width - 15.0, p.y + 14.0, 10.0, "chevron.up", secondary(m)) }
+    if end < count { glyph(c, p.x + p.width - 15.0, p.y + p.height - 14.0, 10.0, "chevron.down", secondary(m)) }
 }
 
 priv fn planned_recording(c: u64, m: Model) needs { paint.Native } {
@@ -35,8 +40,8 @@ priv fn planned_recording(c: u64, m: Model) needs { paint.Native } {
     let n = m.record_choices.len()
     let end = std.num.min(n, first + RECORD_ROWS)
     let count = if n > RECORD_ROWS { "${first + 1}–$end of $n" } else { "Stereo WAV" }
-    label(c, x + 21.0, y + 67.0, 203.0, "${m.record_plan.len()} selected", 12.0, 0, SUB)
-    right(c, x + 324.0, y + 67.0, 110.0, count, 11.0, 3, SUB)
+    label(c, x + 21.0, y + 67.0, 203.0, "${m.record_plan.len()} selected", 12.0, 0, secondary(m))
+    right(c, x + 324.0, y + 67.0, 110.0, count, 11.0, 3, secondary(m))
     let hover = record_row(m, m.x, m.y)
     for i in first..end {
         let cy = y + 98.0 + (i - first).to_f32() * RECORD_ROW
@@ -44,24 +49,24 @@ priv fn planned_recording(c: u64, m: Model) needs { paint.Native } {
         let checked = m.record_plan.contains(id)
         let active = if !m.menu.key_focus && hover is .Some(j) { j == i } else { i == m.menu.cursor }
         if active { paint.rect(c, x + 13.0, cy - 15.0, 320.0, 30.0, 6.0, 0x14ffffff) }
-        glyph(c, x + 30.0, cy, 17.0, if checked { "checkmark.square.fill" } else { "square" }, if checked { HOT } else { SUB })
+        glyph(c, x + 30.0, cy, 17.0, if checked { "checkmark.square.fill" } else { "square" }, if checked { HOT } else { secondary(m) })
         if index_of(m.sources, id) is .Some(j) {
             let a = m.sources[j]
             let ch = mixer.channel(m.mix, id)
             source_icon(c, a, x + 49.0, cy - 10.0, 20.0)
-            label(c, x + 78.0, cy, 170.0, a.name, 13.0, 1, if checked { INK } else { SUB })
+            label(c, x + 78.0, cy, 170.0, a.name, 13.0, 1, if checked { INK } else { secondary(m) })
             let status = if source_error(m, j) { issue_name(a) }
                 else if !m.preview && checked && a.health != .Live { "Starting" }
                 else if ch.muted { "Muted" } else { "${ch.send}%" }
-            right(c, x + 324.0, cy, 74.0, status, 11.5, 3, SUB)
+            right(c, x + 324.0, cy, 74.0, status, 11.5, 3, secondary(m))
         } else {
-            label(c, x + 49.0, cy, 245.0, "App disconnected", 12.0, 0, SUB)
+            label(c, x + 49.0, cy, 245.0, "App disconnected", 12.0, 0, secondary(m))
         }
     }
     let note = if m.preview { "Preview only · no audio will be saved." }
         else if !m.record_plan.is_empty() && !plan_ready(m) { "Play audio in selected apps to ready them." }
         else { "Saved in Music/Artery. No microphone." }
-    label(c, x + 21.0, y + m.menu.height - 85.0, 309.0, note, 12.0, 0, SUB)
+    label(c, x + 21.0, y + m.menu.height - 85.0, 309.0, note, 12.0, 0, secondary(m))
 }
 
 priv fn draw_sheet(c: u64, m: Model) needs { paint.Native } {
@@ -90,8 +95,8 @@ priv fn draw_sheet(c: u64, m: Model) needs { paint.Native } {
         .Send | .Tone => "slider.horizontal.3",
         _ => "waveform",
     }
-    paint.rect(c, 0.0, 0.0, width(m).to_f32(), height(m).to_f32(), 0.0, 0x85030001)
-    popover_base(c, p)
+    paint.rect(c, 0.0, 0.0, width(m).to_f32(), height(m).to_f32(), 0.0, if m.visual.reduce_transparency { 0xee090607 } else { 0x85030001 })
+    popover_base(c, m, p)
     glyph(c, x + 32.0, y + 32.0, 23.0, symbol, HOT)
     label(c, x + 55.0, y + 32.0, 260.0, title, 17.0, 1, INK)
     let left = x + 21.0
@@ -101,7 +106,7 @@ priv fn draw_sheet(c: u64, m: Model) needs { paint.Native } {
         let ch = current(m)
         if m.selected < m.sources.len() { label(c, left, y + 67.0, 211.0, m.sources[m.selected].name, 13.0, 1, INK) }
         right(c, x + 321.0, y + 67.0, 70.0, "${ch.send}%", 13.0, 3, INK)
-        label(c, left, y + 91.0, 306.0, "Independent of chat balance, solo and master.", 12.0, 0, SUB)
+        label(c, left, y + 91.0, 306.0, "Independent of chat balance, solo and master.", 12.0, 0, secondary(m))
         tube(c, x + 26.0, x + 320.0, y + 123.0, ch.send, true, true)
     } else if p.kind == .Trouble {
         if m.selected < m.sources.len() {
@@ -117,8 +122,8 @@ priv fn draw_sheet(c: u64, m: Model) needs { paint.Native } {
             let next = if a.error.contains("permission") { "under Privacy & Security, then refresh." }
                 else { "Refresh to try the route again." }
             if current {
-                label(c, left, y + 116.0, 304.0, hint, 12.0, 0, SUB)
-                label(c, left, y + 136.0, 304.0, next, 12.0, 0, SUB)
+                label(c, left, y + 116.0, 304.0, hint, 12.0, 0, secondary(m))
+                label(c, left, y + 136.0, 304.0, next, 12.0, 0, secondary(m))
             }
         }
     } else if p.kind == .Record {
@@ -128,19 +133,19 @@ priv fn draw_sheet(c: u64, m: Model) needs { paint.Native } {
         label(c, left, y + 87.0, 305.0, "mix the apps on this Mac.", 13.0, 0, INK)
         paint.circle(c, left + 4.0, y + 119.0, 4.0, 0xff9a87ff)
         label(c, left + 15.0, y + 119.0, 294.0, "macOS may show a purple dot while mixing.", 12.0, 0, INK)
-        label(c, left + 15.0, y + 138.0, 294.0, "Only Start recording saves audio to disk.", 12.0, 0, SUB)
+        label(c, left + 15.0, y + 138.0, 294.0, "Only Start recording saves audio to disk.", 12.0, 0, secondary(m))
     } else {
         label(c, left, y + 72.0, 305.0, "Clear this scene’s faders, mutes, output pins", 13.0, 0, INK)
         label(c, left, y + 94.0, 305.0, "and recording sends. This cannot be undone.", 13.0, 0, INK)
-        label(c, left, y + 131.0, 305.0, "Your other scenes will stay as they are.", 12.0, 0, SUB)
+        label(c, left, y + 131.0, 305.0, "Your other scenes will stay as they are.", 12.0, 0, secondary(m))
     }
     if p.kind != .Send {
-        chip(c, x + 20.0, buttons, 146.0, 38.0, inside(m.x, m.y, x + 20.0, buttons, 146.0, 38.0), false)
+        chip(c, m, x + 20.0, buttons, 146.0, 38.0, inside(m.x, m.y, x + 20.0, buttons, 146.0, 38.0), false)
         center(c, x + 93.0, buttons + 19.0, 125.0, if p.kind == .Tone { "Reset" } else { "Cancel" }, 13.0, 1, INK)
     }
     if p.kind == .Record && !plan_ready(m) {
-        chip(c, x + 183.0, buttons, 143.0, 38.0, false, false)
-        center(c, x + 254.5, buttons + 19.0, 134.0, action, 13.0, 1, SUB)
+        chip(c, m, x + 183.0, buttons, 143.0, 38.0, false, false)
+        center(c, x + 254.5, buttons + 19.0, 134.0, action, 13.0, 1, secondary(m))
         return
     }
     let hot = inside(m.x, m.y, x + 183.0, buttons, 143.0, 38.0)
@@ -168,7 +173,7 @@ priv fn overlay(mut s: Surface, m: Model) needs { paint.Native } {
         let cx = width(m).to_f32() * 0.5
         let y = height(m).to_f32() - 76.0
         let p = Popup { x: cx - w * 0.5, y: y - 18.0, width: w, height: 36.0 }
-        popover_base(c, p)
+        popover_base(c, m, p)
         center(c, cx, y, w - 24.0, m.banner, 12.0, 1, INK)
     }
     paint.copy_pixels(c, mut s.frame)
@@ -190,8 +195,15 @@ priv fn overlay(mut s: Surface, m: Model) needs { paint.Native } {
 }
 
 priv fn draw(mut s: Surface, m: Model, seconds: f32) needs { paint.Native } {
+    if s.visual != m.visual {
+        s.visual = m.visual
+        s.base = base_sprite(m.view_id == PATCH, m.visual)
+        s.port = port_bead(26)
+        s.vials = create_vials()
+        s.tides = FaderTides {}
+    }
     if sync_vials(mut s.vials, m) { s.tides = FaderTides {} }
-    turn_faders(mut s.tides, seconds, m.mix.prefs.reduce_motion)
+    turn_faders(mut s.tides, seconds, effective_reduce_motion(m))
     let before = s.vials.clock
     if m.view_id == PATCH { board(mut s, m, seconds) }
     else { panel(mut s, m, seconds) }

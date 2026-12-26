@@ -6,6 +6,25 @@ pub const LOGIN_ENABLED: u32 = 1
 pub const LOGIN_APPROVAL: u32 = 2
 pub const LOGIN_UNAVAILABLE: u32 = 3
 
+@derive(Copy, Eq)
+pub struct VisualPrefs {
+    pub reduce_motion: bool = false
+    pub reduce_transparency: bool = false
+    pub increase_contrast: bool = false
+}
+
+pub fn visual_prefs() -> VisualPrefs needs { Native } {
+    if Native.on_main() == 0 { return VisualPrefs {} }
+    let pool = Native.pool_push()
+    defer Native.pool_pop(pool)
+    let ws = call(cls(c"NSWorkspace"), c"sharedWorkspace")
+    VisualPrefs {
+        reduce_motion: Native.ask(ws, sel(c"accessibilityDisplayShouldReduceMotion"))
+        reduce_transparency: Native.ask(ws, sel(c"accessibilityDisplayShouldReduceTransparency"))
+        increase_contrast: Native.ask(ws, sel(c"accessibilityDisplayShouldIncreaseContrast"))
+    }
+}
+
 priv fn ns_string(s: str) -> u64 needs { Native } {
     let bytes: [u8] = s
     let raw = Native.init_bytes(call(cls(c"NSString"), c"alloc"), sel(c"initWithBytes:length:encoding:"), bytes, bytes.len(), 4)

@@ -39,10 +39,16 @@ priv fn wire_list(m: Model) -> Vec<liquid.Cable> {
     cables
 }
 
-priv fn node(c: u64, x: f32, y: f32, hot: bool, focused: bool, hover: bool) needs { paint.Native } {
+priv fn node(c: u64, m: Model, x: f32, y: f32, hot: bool, focused: bool, hover: bool) needs { paint.Native } {
     let top: u32 = if focused { 0xff6c191b } else if hot { 0xff422020 } else if hover { 0xff382e2e } else { 0xff292325 }
     let bottom: u32 = if focused { 0xff451415 } else if hot { 0xff2d1517 } else { 0xff1c1719 }
     let edge: u32 = if focused { 0xffffa07c } else if hot { 0xffff7859 } else if hover { 0xffa58b85 } else { 0xff554445 }
+    if m.visual.increase_contrast || m.visual.reduce_transparency {
+        paint.rect(c, x, y - 29.0, 183.0, 58.0, 12.0, top)
+        let border: u32 = if focused { INK } else if hot { 0xffff927b } else if hover { INK } else { 0xffa59693 }
+        paint.stroke(c, x, y - 29.0, 183.0, 58.0, 12.0, if focused || hot { 2.0 } else { 1.2 }, border)
+        return
+    }
     paint.rect(c, x, y - 26.0, 183.0, 59.0, 12.0, 0x4a000000)
     paint.gradient(c, x, y - 29.0, 183.0, 58.0, 12.0, top, bottom)
     paint.stroke(c, x, y - 29.0, 183.0, 58.0, 12.0, if focused || hot { 1.5 } else { 0.9 }, edge)
@@ -70,19 +76,19 @@ priv fn rack_source(c: u64, m: Model, i: u64) needs { paint.Native } {
     let ch = mixer.channel(m.mix, a.id)
     let y = rack_y(i - m.first)
     let connected = ch.record || (ch.listen && destination(m, ch).is_some())
-    node(c, 24.0, y, false, m.selected == i, over(m, 22.0, y - 31.0, 195.0, 62.0))
+    node(c, m, 24.0, y, false, m.selected == i, over(m, 22.0, y - 31.0, 195.0, 62.0))
     source_icon(c, a, 36.0, y - 18.0, 20.0)
     if ch.bypassed {
-        label(c, 63.0, y - 7.5, 132.0, a.name, 13.5, 1, SUB)
-        label(c, 37.0, y + 13.0, 152.0, "Bypassed", 11.5, 0, SUB)
+        label(c, 63.0, y - 7.5, 132.0, a.name, 13.5, 1, secondary(m))
+        label(c, 37.0, y + 13.0, 152.0, "Bypassed", 11.5, 0, secondary(m))
         socket(c, FROM_X, y, false, false)
         return
     }
     let warning = source_error(m, i)
     label(c, 63.0, y - 7.5, if warning { 56.0 } else { 90.0 }, a.name, 13.5, 1, INK)
     if warning { issue_badge(c, m, i, 124.0, y - 7.5) }
-    else { right(c, 190.0, y - 7.5, 40.0, if ch.muted { "Off" } else { "${ch.level}%" }, 10.5, 3, SUB) }
-    if direct(m, ch) { label(c, 37.0, y + 13.0, 151.0, "Direct · macOS playback", 11.0, 0, SUB) }
+    else { right(c, 190.0, y - 7.5, 40.0, if ch.muted { "Off" } else { "${ch.level}%" }, 10.5, 3, secondary(m)) }
+    if direct(m, ch) { label(c, 37.0, y + 13.0, 151.0, "Direct · macOS playback", 11.0, 0, secondary(m)) }
     socket(c, FROM_X, y, connected, i == m.selected)
 }
 
@@ -96,15 +102,15 @@ priv fn rack_output(c: u64, m: Model, row: u64, idx: u64) needs { paint.Native }
     let symbol = if recorder { "record.circle" } else { output_symbol(name) }
     let linked = false
     for a in m.sources { if routed(m, idx, mixer.channel(m.mix, a.id)) { linked = true } }
-    node(c, TO_X, y, selected, hot && m.drag == .Cable && !m.recording, hot)
-    glyph(c, 536.0, y - 7.0, 18.0, symbol, if selected || (recorder && m.recording) { HOT } else { SUB })
+    node(c, m, TO_X, y, selected, hot && m.drag == .Cable && !m.recording, hot)
+    glyph(c, 536.0, y - 7.0, 18.0, symbol, if selected || (recorder && m.recording) { HOT } else { secondary(m) })
     label(c, 552.0, y - 7.0, 111.0, name, 13.0, 1, INK)
     if selected { glyph(c, 676.0, y - 7.0, 15.0, "checkmark.circle.fill", 0xffffb187) }
     if !recorder {
         let o = mixer.output_level(m.mix, m.outputs[idx].uid)
         speaker(c, 532.0, y + 14.0, o.muted, over(m, 519.0, y + 2.0, 25.0, 26.0))
         tube(c, OUT_LEFT, OUT_RIGHT, y + 14.0, o.level, false, !o.muted)
-        right(c, 682.0, y + 14.0, 36.0, "${o.level}%", 10.5, 3, if o.muted { SUB } else { INK })
+        right(c, 682.0, y + 14.0, 36.0, "${o.level}%", 10.5, 3, if o.muted { secondary(m) } else { INK })
     }
     socket(c, TO_X, y, linked, selected)
 }
@@ -124,16 +130,16 @@ priv fn recorded_peak(m: Model) -> f32 {
 priv fn board(mut s: Surface, m: Model, seconds: f32) needs { paint.Native } {
     let c = s.canvas
     let wires = wire_list(m)
-    let t = if m.mix.prefs.reduce_motion { 0.0 } else { seconds }
+    let t = if effective_reduce_motion(m) { 0.0 } else { seconds }
     for i in 0..s.frame.len() { s.frame[i] = s.base.data[i] }
     liquid.render(mut s.vessels, mut s.frame, s.base.w, s.base.h, 2.0, wires, t)
     paint.replace_pixels(c, s.frame)
     heading(c, m)
-    paint.line(c, 0.0, 64.0, 716.0, 64.0, 0.75, DIM)
-    label(c, 24.0, 88.0, 150.0, "SOURCES", 11.0, 3, SUB)
-    chip(c, 593.0, 74.0, 99.0, 27.0, m.menu.kind == .None && on_outputs(m, m.x, m.y), false)
-    glyph(c, 609.0, 88.0, 14.0, "slider.horizontal.3", SUB)
-    right(c, 678.0, 88.0, 59.0, "OUTPUTS", 11.0, 3, SUB)
+    paint.line(c, 0.0, 64.0, 716.0, 64.0, 0.75, divider(m))
+    label(c, 24.0, 88.0, 150.0, "SOURCES", 11.0, 3, secondary(m))
+    chip(c, m, 593.0, 74.0, 99.0, 27.0, m.menu.kind == .None && on_outputs(m, m.x, m.y), false)
+    glyph(c, 609.0, 88.0, 14.0, "slider.horizontal.3", secondary(m))
+    right(c, 678.0, 88.0, 59.0, "OUTPUTS", 11.0, 3, secondary(m))
     pulse_line(c)
     if m.sources.len() > RACK { draw_pages(c, 170.0, 88.0, m.first > 0, m.first + RACK < m.sources.len()) }
     if m.outputs.len() >= RACK { draw_pages(c, 528.0, 88.0, m.out_first > 0, m.out_first + RACK - 1 < m.outputs.len()) }
@@ -142,38 +148,38 @@ priv fn board(mut s: Surface, m: Model, seconds: f32) needs { paint.Native } {
     let count = std.num.min(m.outputs.len(), RACK - 1)
     for j in 0..count { rack_output(c, m, j, m.out_first + j) }
     rack_output(c, m, count, m.outputs.len())
-    if m.sources.len() == 0 { empty_state(c, 252.0, 277.0) }
+    if m.sources.len() == 0 { empty_state(c, m, 252.0, 277.0) }
     let guide = if m.recording { "Recording selected sources  ·  Listening controls only change what you hear" }
         else if m.drag == .Cable { "Release on an output to toggle the connection" }
         else { "Drag a source to an output, or select both to toggle a route" }
-    center(c, 358.0, 491.5, 680.0, guide, 12.0, 0, SUB)
-    paint.line(c, 0.0, 514.0, 716.0, 514.0, 0.75, DIM)
+    center(c, 358.0, 491.5, 680.0, guide, 12.0, 0, secondary(m))
+    paint.line(c, 0.0, 514.0, 716.0, 514.0, 0.75, divider(m))
     let ch = current(m)
     let active = ch.listen && !ch.muted && (m.mix.solo == "" || m.mix.solo == ch.id)
     if ch.bypassed {
-        label(c, 24.0, 548.0, 513.0, "${m.sources[m.selected].name}  ·  Bypassed  ·  macOS handles playback", 13.0, 1, SUB)
-        chip(c, 565.0, 533.0, 127.0, 30.0, over(m, 560.0, 524.0, 137.0, 48.0), false)
+        label(c, 24.0, 548.0, 513.0, "${m.sources[m.selected].name}  ·  Bypassed  ·  macOS handles playback", 13.0, 1, secondary(m))
+        chip(c, m, 565.0, 533.0, 127.0, 30.0, over(m, 560.0, 524.0, 137.0, 48.0), false)
         center(c, 628.0, 548.0, 123.0, "Resume mixing", 12.0, 1, INK)
     } else if ch.id != "" {
         label(c, 24.0, 548.0, 115.0, m.sources[m.selected].name, 14.0, 1, INK)
-        chevron(c, 147.0, 548.0, SUB)
+        chevron(c, 147.0, 548.0, secondary(m))
         tube(c, BUS_LEFT, BUS_RIGHT, 548.0, ch.level, true, active)
-        right(c, 633.0, 548.0, 65.0, gain_label(m, ch), 10.5, 3, if active { INK } else { FAINT })
+        right(c, 633.0, 548.0, 65.0, gain_label(m, ch), 10.5, 3, if active { INK } else { faint(m) })
         solo_badge(c, 652.0, 548.0, ch.id == m.mix.solo, over(m, 635.0, 531.0, 34.0, 34.0))
         speaker(c, 684.0, 548.0, ch.muted, over(m, 669.0, 531.0, 32.0, 34.0))
-    } else { label(c, 24.0, 548.0, 620.0, "No source selected", 13.0, 0, SUB) }
+    } else { label(c, 24.0, 548.0, 620.0, "No source selected", 13.0, 0, secondary(m)) }
     paint.copy_pixels(c, mut s.frame)
     if ch.id != "" && !ch.bypassed { thumb(mut s, BUS_LEFT, BUS_RIGHT, 548.0, ch.level, true, active) }
     for j in 0..count {
         let o = mixer.output_level(m.mix, m.outputs[m.out_first + j].uid)
         thumb(mut s, OUT_LEFT, OUT_RIGHT, out_y(m, j) + 14.0, o.level, false, !o.muted)
     }
-    let calm = m.mix.prefs.reduce_motion
+    let calm = effective_reduce_motion(m)
     for i in m.first..end {
         let source = mixer.channel(m.mix, m.sources[i].id)
         if source.bypassed || direct(m, source) { continue }
         vial(mut s.vials, mut s.frame, s.base.w, 36.0, rack_y(i - m.first) + 13.5, 152.0, 17.0,
-             if source.muted { 0.0 } else { m.sources[i].peak }, seconds, calm)
+             if source.muted { 0.0 } else { source_peak(m.sources[i]) }, seconds, calm)
     }
     vial(mut s.vials, mut s.frame, s.base.w, 526.0, out_y(m, count) + 13.5, 157.0, 17.0, recorded_peak(m), seconds, calm)
     let seen: [bool; 5] = [false; 5]

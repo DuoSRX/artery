@@ -61,6 +61,7 @@ priv struct Popup {
 
 priv struct Model {
     mix: mixer.Session
+    visual: desk.VisualPrefs = desk.VisualPrefs {}
     sources: Vec<Source> = []
     outputs: Vec<Output> = []
     selected: u64 = 0
@@ -108,6 +109,8 @@ priv struct Model {
     retry: bool = false
     quit: bool = false
 }
+
+priv fn effective_reduce_motion(m: Model) -> bool { m.visual.reduce_motion || m.mix.prefs.reduce_motion }
 
 priv fn width(m: Model) -> u32 { if m.view_id == PATCH { PATCH_W } else { PANEL_W } }
 priv fn height(m: Model) -> u32 { if m.view_id == PATCH { PATCH_H } else { PANEL_H } }

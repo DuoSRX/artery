@@ -41,13 +41,13 @@ priv fn side_change(m: Model, chat_side: bool) -> str {
 
 priv fn draw_dial(c: u64, m: Model) needs { paint.Native } {
     let sc = mixer.scene(m.mix)
-    label(c, 22.0, 154.0, 170.0, "CHAT BALANCE", 11.0, 3, SUB)
+    label(c, 22.0, 154.0, 170.0, "CHAT BALANCE", 11.0, 3, secondary(m))
     if sc.duck_db != 0 {
         let armed = duck_source(m).is_some()
         let active = armed && m.mix.duck.gain < 1.0
         let title = if !armed { "Duck paused" } else if active { "Ducking −${sc.duck_db} dB" } else { "Auto −${sc.duck_db} dB" }
-        chip(c, 126.0, 142.0, 117.0, 25.0, on_duck_badge(m, m.x, m.y), active)
-        center(c, 184.5, 154.5, 110.0, title, 11.5, 1, if active { INK } else { SUB })
+        chip(c, m, 126.0, 142.0, 117.0, 25.0, on_duck_badge(m, m.x, m.y), active)
+        center(c, 184.5, 154.5, 110.0, title, 11.5, 1, if active { INK } else { secondary(m) })
     }
     paint.rect(c, 259.0, 141.0, 115.0, 28.0, 9.0, 0xff0e0a0a)
     paint.stroke(c, 259.0, 141.0, 115.0, 28.0, 9.0, 0.6, 0x1affffff)
@@ -55,8 +55,8 @@ priv fn draw_dial(c: u64, m: Model) needs { paint.Native } {
     let sw = if sc.lift { 41.0 } else { 68.0 }
     paint.gradient(c, sx, 143.0, sw, 24.0, 7.5, 0xff4e3536, 0xff332223)
     paint.stroke(c, sx, 143.0, sw, 24.0, 7.5, 0.8, 0x65ffc7bc)
-    center(c, 295.0, 155.0, 64.0, "Headset", 11.5, 0, if sc.lift { SUB } else { INK })
-    center(c, 351.0, 155.0, 40.0, "Lift", 11.5, 0, if sc.lift { INK } else { SUB })
+    center(c, 295.0, 155.0, 64.0, "Headset", 11.5, 0, if sc.lift { secondary(m) } else { INK })
+    center(c, 351.0, 155.0, 40.0, "Lift", 11.5, 0, if sc.lift { INK } else { secondary(m) })
 
     let angle = m.mix.position.to_f32() * 0.023561945
     for i in 0..41 {
@@ -86,19 +86,19 @@ priv fn draw_dial(c: u64, m: Model) needs { paint.Native } {
     if over(m, 146.0, 278.0, 104.0, 26.0) {
         paint.rect(c, 150.0, 279.0, 96.0, 23.0, 6.0, 0x11ffffff)
     }
-    center(c, DIAL_X, 290.0, 99.0, value, 11.5, 3, if pos == 0 { SUB } else { HOT })
+    center(c, DIAL_X, 290.0, 99.0, value, 11.5, 3, if pos == 0 { secondary(m) } else { HOT })
 
     if over(m, 12.0, 190.0, 123.0, 96.0) { paint.rect(c, 17.0, 193.0, 112.0, 89.0, 10.0, 0x0cffffff) }
     if chat_index(m) is .Some(i) { source_icon(c, m.sources[i], 58.0, 202.0, 31.0) }
     else {
         paint.rect(c, 58.0, 202.0, 31.0, 31.0, 8.0, 0xff362d32)
-        glyph(c, 73.5, 217.5, 21.0, "bubble.left.and.bubble.right.fill", SUB)
+        glyph(c, 73.5, 217.5, 21.0, "bubble.left.and.bubble.right.fill", secondary(m))
     }
     center(c, 68.0, 248.0, 88.0, sc.chat_name, 13.0, 1, INK)
-    chevron(c, 118.0, 248.0, SUB)
+    chevron(c, 118.0, 248.0, secondary(m))
     let ldb = side_change(m, true)
-    center(c, 73.5, 268.5, 119.0, ldb, 11.0, 3, if pos < 0 { HOT } else { SUB })
+    center(c, 73.5, 268.5, 119.0, ldb, 11.0, 3, if pos < 0 { HOT } else { secondary(m) })
     glyph(c, 320.0, 217.5, 36.0, "gamecontroller", INK)
     center(c, 320.0, 248.0, 132.0, "Everything else", 13.0, 1, INK)
-    center(c, 320.0, 268.5, 116.0, side_change(m, false), 11.0, 3, if pos > 0 || (mixer.duck_enabled(m.mix) && m.mix.duck.gain < 1.0) { HOT } else { SUB })
+    center(c, 320.0, 268.5, 116.0, side_change(m, false), 11.0, 3, if pos > 0 || (mixer.duck_enabled(m.mix) && m.mix.duck.gain < 1.0) { HOT } else { secondary(m) })
 }

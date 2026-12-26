@@ -69,7 +69,7 @@ priv fn schedule_audio(mut m: Model, mut r: Audio, jobs: std.sync.Channel<Job>, 
 }
 
 priv fn preview_peaks(mut m: Model, elapsed: f32) {
-    let clock: f32 = if m.mix.prefs.reduce_motion { 0.0 } else { elapsed }
+    let clock: f32 = if effective_reduce_motion(m) { 0.0 } else { elapsed }
     let source = duck_source(m)
     for i in 0..m.sources.len() {
         let t = clock + i.to_f32() * 1.31
@@ -85,8 +85,9 @@ priv fn preview_peaks(mut m: Model, elapsed: f32) {
     for i in 0..m.sources.len() {
         let ch = mixer.channel(m.mix, m.sources[i].id)
         m.sources[i].peak = m.sources[i].input_peak * listen_gain(m, ch)
+        m.sources[i].clipped = m.sources[i].peak >= 1.0
     }
-    if !m.mix.prefs.reduce_motion { m.dirty = true }
+    if !effective_reduce_motion(m) { m.dirty = true }
 }
 
 priv fn present(host: u64, mut s: Surface, m: Model, mut frames: Frames, seconds: f32) needs { desk.Native, paint.Native } {
@@ -129,9 +130,11 @@ priv fn control_loop(host: u64, preview: bool, jobs: std.sync.Channel<Job>, resu
     let m = start_model(preview, folder, mut writable)
     m.version = desk.app_version()
     if !preview { m.launch_at_login = desk.launch_at_login() }
-    let small = create_surface(false)
+    m.visual = desk.visual_prefs()
+    let next_visual = m.now + 1500
+    let small = styled_surface(false, m.visual)
     defer paint.destroy(small.canvas)
-    let large = create_surface(true)
+    let large = styled_surface(true, m.visual)
     defer paint.destroy(large.canvas)
     let hud_canvas = paint.create(324, 74, 2.0)
     defer if hud_canvas != 0 { paint.destroy(hud_canvas) }
@@ -152,6 +155,11 @@ priv fn control_loop(host: u64, preview: bool, jobs: std.sync.Channel<Job>, resu
         let was_recording = m.recording
         let tape = take_back(m, slot)
         m.now = millis()
+        if m.now >= next_visual || (m.view_id != 0 && m.view_id != shown) {
+            let visual = desk.visual_prefs()
+            if m.visual != visual { m.visual = visual; m.dirty = true }
+            next_visual = m.now + 1500
+        }
         if m.hud_until != 0 && (m.now >= m.hud_until || m.view_id != 0) {
             desk.hide_overlay(host)
             m.hud_until = 0

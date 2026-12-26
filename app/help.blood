@@ -101,8 +101,8 @@ priv fn draw_hint(c: u64, m: Model, h: Hint) needs { paint.Native } {
     let x = std.f32.clamp(m.x - 18.0, 9.0, width(m).to_f32() - w - 9.0)
     let below = m.y + 22.0
     let y = if below + size < height(m).to_f32() - 9.0 { below } else { m.y - size - 15.0 }
-    popover_base(c, Popup { x, y, width: w, height: size })
+    popover_base(c, m, Popup { x, y, width: w, height: size })
     label(c, x + 14.0, y + 18.0, w - 25.0, h.title, 12.0, 1, if h.warning { 0xffffbf78 } else { INK })
     label(c, x + 14.0, y + 38.0, w - 25.0, h.detail, 12.0, 0, INK)
-    if h.extra != "" { label(c, x + 14.0, y + 56.0, w - 25.0, h.extra, 12.0, 0, SUB) }
+    if h.extra != "" { label(c, x + 14.0, y + 56.0, w - 25.0, h.extra, 12.0, 0, secondary(m)) }
 }

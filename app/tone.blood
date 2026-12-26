@@ -75,16 +75,16 @@ priv fn draw_tone(c: u64, m: Model) needs { paint.Native } {
     let ch = current(m)
     paint.rect(c, p.x + 14.0, p.y + 60.0, 318.0, 53.0, 9.0, 0x0effffff)
     label(c, p.x + 24.0, p.y + 76.0, 245.0, "Voice Clarity", 13.0, 1, INK)
-    label(c, p.x + 24.0, p.y + 96.0, 245.0, "100 Hz high-pass + vocal presence", 11.5, 0, SUB)
+    label(c, p.x + 24.0, p.y + 96.0, 245.0, "100 Hz high-pass + vocal presence", 11.5, 0, secondary(m))
     draw_toggle(c, p.x + 301.0, p.y + 86.0, ch.voice_clarity)
     for i in 0..3u64 {
         let y = band_y(p, i)
         let level = band_db(ch, i)
         let focused = m.menu.cursor == i && (m.menu.key_focus || m.drag == .Tone)
         label(c, p.x + 22.0, y - 21.0, 125.0, band_name(i), 13.0, 1, if focused { HOT } else { INK })
-        right(c, p.x + 324.0, y - 21.0, 90.0, db_label(level), 12.0, 3, if level == 0 { SUB } else { INK })
+        right(c, p.x + 324.0, y - 21.0, 90.0, db_label(level), 12.0, 3, if level == 0 { secondary(m) } else { INK })
         paint.line(c, p.x + 173.0, y - 11.0, p.x + 173.0, y + 11.0, 1.0, 0x88ffffff)
         tube(c, p.x + 26.0, p.x + 320.0, y, band_percent(ch, i), true, true)
     }
-    label(c, p.x + 22.0, p.y + 295.0, 305.0, "Playback only · recordings stay unfiltered", 12.0, 0, SUB)
+    label(c, p.x + 22.0, p.y + 295.0, 305.0, "Playback only · recordings stay unfiltered", 12.0, 0, secondary(m))
 }

@@ -71,9 +71,13 @@ priv fn surface(u: f32, v: f32, board: bool) -> u32 {
     rgba(base + 8.0 + 22.0 * wash, base + 3.0 * wash, base + 1.0 + 4.0 * wash, 1.0)
 }
 
-priv fn background(board: bool) -> Sprite {
+priv fn background(board: bool, visual: desk.VisualPrefs) -> Sprite {
     let w = if board { PATCH_W * SCALE } else { PANEL_W * SCALE }
     let h = if board { PATCH_H * SCALE } else { PANEL_H * SCALE }
+    if visual.reduce_transparency || visual.increase_contrast {
+        let ink: u32 = if visual.increase_contrast { 0xff0b0809 } else { 0xff1b1214 }
+        return Sprite { w, h, data: Vec.filled(w.to_u64() * h.to_u64(), ink) }
+    }
     let result = blank(w, h)
     for y in 0..h.to_u64() {
         let v = y.to_f32() / h.to_f32()

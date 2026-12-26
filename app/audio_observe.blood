@@ -62,6 +62,7 @@ priv fn meter_source(mut m: Model, i: u64, heard: f32, raw: f32) {
     let peak = unit(heard)
     if m.sources[i].clipped != (heard >= 1.0) {
         m.sources[i].clipped = heard >= 1.0
+        m.sources[i].peak = peak
         m.dirty = true
     }
     let listening = peak_changed(m.sources[i].peak, peak)
@@ -116,7 +117,7 @@ priv fn observe(mut r: Audio, mut m: Model) needs { transport.Engine } {
     let check = m.now >= r.next_health
     if check { r.next_health = m.now + 260 }
     let meters = m.view_id != 0 && m.now >= r.next_meter
-    if meters { r.next_meter = m.now + (if m.mix.prefs.reduce_motion { 150 } else { 34 }) }
+    if meters { r.next_meter = m.now + (if effective_reduce_motion(m) { 150 } else { 34 }) }
     if !meters && !check { return }
     let changed = false
     let heard: Vec<Proof> = []
