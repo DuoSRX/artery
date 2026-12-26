@@ -92,6 +92,13 @@ priv struct Model {
     record_plan: Vec<str> = []
     record_choices: Vec<str> = []
     reveal_recordings: bool = false
+    version: str = "0.1.0"
+    launch_at_login: bool = false
+    request_login_toggle: bool = false
+    update_state: UpdateState = .Idle
+    latest_version: str = ""
+    request_update_check: bool = false
+    open_release_url: bool = false
     dirty: bool = true
     changed: bool = false
     keys_dirty: bool = true

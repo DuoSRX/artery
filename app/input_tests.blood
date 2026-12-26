@@ -168,13 +168,28 @@ test "a global shortcut preset is opt-in and the overlay can be toggled separate
 test "resetting a scene requires a separate confirmation" {
     let m = demo()
     popup(mut m, .Options, 10.0, 10.0)
-    setting_action(mut m, 5, 1)
+    setting_action(mut m, 6, 1)
     assert m.menu.kind == .Reset && current(m).level == 60
     key_down(mut m, 53, 0)
     assert m.menu.kind == .None && current(m).level == 60
     popup(mut m, .Reset, 0.0, 0.0)
     click(mut m, m.menu.x + 250.0, m.menu.y + 183.0)
     assert current(m).level == 100 && m.changed
+    // Launch at login & update check rows stay offline in preview mode and request action when live.
+    popup(mut m, .Options, 10.0, 10.0)
+    setting_action(mut m, 4, 1)
+    assert !m.request_login_toggle
+    setting_action(mut m, 7, 1)
+    assert !m.request_update_check && m.update_state == .Idle
+    m.preview = false
+    setting_action(mut m, 4, 1)
+    assert m.request_login_toggle
+    setting_action(mut m, 7, 1)
+    assert m.request_update_check && m.update_state == .Checking
+    m.update_state = .Available
+    m.latest_version = "0.2.0"
+    setting_action(mut m, 7, 1)
+    assert m.open_release_url && m.menu.kind == .None
 }
 
 test "the Lift ceiling remains visible when a favored fader is already at unity" {

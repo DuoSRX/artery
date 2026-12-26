@@ -2,7 +2,7 @@ namespace artery
 
 priv bundle Platform = {
     desk.Native, paint.Native, catalog.Survey, archive.System, transport.Engine,
-    std.sys.Stdio, std.sys.Clock, std.sys.Env, std.tasks.Tasks
+    std.sys.Stdio, std.sys.Clock, std.sys.Env, std.sys.Process, std.tasks.Tasks
 }
 
 priv fn millis() -> u64 needs { std.sys.Clock } { std.sys.Clock.now() / 1000000 }
@@ -118,12 +118,15 @@ priv fn indicator(m: Model) -> desk.Indicator {
 
 priv fn control_loop(host: u64, preview: bool, jobs: std.sync.Channel<Job>, results: std.sync.Channel<Answer>,
         requests: std.sync.Channel<bool>, snapshots: std.sync.Channel<catalog.Inventory>,
+        update_req: std.sync.Channel<bool>, update_res: std.sync.Channel<UpdateReply>,
         wake: std.sync.Channel<bool>, slot: std.sync.Channel<Tape>) -> u8 needs { Platform } {
     let home = std.os.env("HOME") ?? ""
     let folder = if home == "" { "" } else { std.path.join(home, "Library/Application Support/Artery") }
     let library = if home == "" { "" } else { std.path.join(home, "Music/Artery") }
     let writable = false
     let m = start_model(preview, folder, mut writable)
+    m.version = desk.app_version()
+    if !preview { m.launch_at_login = desk.launch_at_login() }
     let small = create_surface(false)
     defer paint.destroy(small.canvas)
     let large = create_surface(true)
@@ -165,6 +168,44 @@ priv fn control_loop(host: u64, preview: bool, jobs: std.sync.Channel<Job>, resu
                 notify(mut m, "Can’t open Music/Artery")
             }
         }
+        if m.request_login_toggle {
+            m.request_login_toggle = false
+            let want = !m.launch_at_login
+            let next = desk.set_launch_at_login(want)
+            m.launch_at_login = next == desk.LOGIN_ENABLED
+            if want && next == desk.LOGIN_APPROVAL {
+                notify(mut m, "Approve Artery in System Settings → Login Items")
+            } else if want && next != desk.LOGIN_ENABLED {
+                notify(mut m, "Install Artery.app to enable launch at login")
+            }
+            m.dirty = true
+        }
+        if m.request_update_check {
+            m.request_update_check = false
+            if update_req.try_send(true) is .Err(_) {
+                m.update_state = .Failed
+                m.dirty = true
+            }
+        }
+        if update_res.try_recv() is .Ok(reply) {
+            if !reply.ok {
+                m.update_state = .Failed
+                notify(mut m, "Couldn’t check for updates")
+            } else if is_newer_version(m.version, reply.version) {
+                m.latest_version = reply.version
+                m.update_state = .Available
+                notify(mut m, "Artery v${m.latest_version} is available")
+            } else {
+                m.update_state = .UpToDate
+                notify(mut m, "Artery v${m.version} is up to date")
+            }
+            m.dirty = true
+        }
+        if m.open_release_url {
+            m.open_release_url = false
+            let url = if m.latest_version != "" { "${RELEASES_WEB}/tag/v${m.latest_version}" } else { RELEASES_WEB }
+            if !desk.open_url(url) { notify(mut m, "Couldn’t open GitHub Releases") }
+        }
         if m.changed {
             if writable { save_at = m.now + 450 }
             m.changed = false
@@ -194,7 +235,7 @@ priv fn control_loop(host: u64, preview: bool, jobs: std.sync.Channel<Job>, resu
             m.dirty = false
         }
         let wait = wait_ms(m, r, frames)
-        let event = desk.poll(host, if scan.pending { std.num.min(wait, 12) } else { wait })
+        let event = desk.poll(host, if scan.pending || m.update_state == .Checking { std.num.min(wait, 12) } else { wait })
         m.now = millis()
         handle(mut m, event)
         if event.kind >= desk.BALANCE_LEFT && event.kind <= desk.APP_MUTE && event.kind != desk.TOGGLE_MIXER
@@ -220,24 +261,31 @@ priv fn run_desktop(preview: bool) -> u8 needs { Platform } {
     let answers = std.sync.Channel.new<Answer>(1)
     let requests = std.sync.Channel.new<bool>(1)
     let snapshots = std.sync.Channel.new<catalog.Inventory>(1)
+    let update_req = std.sync.Channel.new<bool>(1)
+    let update_res = std.sync.Channel.new<UpdateReply>(1)
     let wake = std.sync.Channel.unbounded<bool>()
     let slot = std.sync.Channel.new<Tape>(1)
     let status: u8 = 1
     scope {
         let audio = fork { worker(jobs, answers) }
         let scanner = fork { scan_worker(requests, snapshots) }
+        let updater = fork { update_worker(update_req, update_res) }
         let recorder = fork { tape_worker(wake, slot) }
-        status = control_loop(host, preview, jobs, answers, requests, snapshots, wake, slot)
+        status = control_loop(host, preview, jobs, answers, requests, snapshots, update_req, update_res, wake, slot)
         wake.close()
+        update_req.close()
         requests.close()
         jobs.close()
         std.tasks.Task.join_ok(move recorder)
+        std.tasks.Task.join_ok(move updater)
         std.tasks.Task.join_ok(move scanner)
         std.tasks.Task.join_ok(move audio)
     }
     while answers.try_recv() is .Ok(reply) { transport.stop(reply.opened.handle) }
     std.sync.Channel.release(move slot)
     std.sync.Channel.release(move wake)
+    std.sync.Channel.release(move update_res)
+    std.sync.Channel.release(move update_req)
     std.sync.Channel.release(move snapshots)
     std.sync.Channel.release(move requests)
     std.sync.Channel.release(move answers)

@@ -1,0 +1,68 @@
+/// Bundle version, Login Item management (SMAppService), and browser URL opening.
+namespace desk
+
+pub const LOGIN_OFF: u32 = 0
+pub const LOGIN_ENABLED: u32 = 1
+pub const LOGIN_APPROVAL: u32 = 2
+pub const LOGIN_UNAVAILABLE: u32 = 3
+
+priv fn ns_string(s: str) -> u64 needs { Native } {
+    let bytes: [u8] = s
+    let raw = Native.init_bytes(call(cls(c"NSString"), c"alloc"), sel(c"initWithBytes:length:encoding:"), bytes, bytes.len(), 4)
+    if raw == 0 { return 0 }
+    call(raw, c"autorelease")
+}
+
+/// Bundle `CFBundleShortVersionString`, or `"0.1.0"` when running outside an `.app` bundle.
+pub fn app_version() -> str needs { Native } {
+    let pool = Native.pool_push()
+    defer Native.pool_pop(pool)
+    let bundle = call(cls(c"NSBundle"), c"mainBundle")
+    if bundle == 0 { return "0.1.0" }
+    let value = call1(bundle, c"objectForInfoDictionaryKey:", text(c"CFBundleShortVersionString"))
+    if value == 0 { return "0.1.0" }
+    let out = Native.cstr(value, sel(c"UTF8String")).to_str() ?? ""
+    if out.is_empty() { "0.1.0" } else { out }
+}
+
+/// Current macOS Login Item status for the main app bundle (`LOGIN_*`).
+pub fn login_status() -> u32 needs { Native } {
+    let pool = Native.pool_push()
+    defer Native.pool_pop(pool)
+    let sm = cls(c"SMAppService")
+    if sm == 0 { return LOGIN_UNAVAILABLE }
+    let svc = call(sm, c"mainAppService")
+    if svc == 0 { return LOGIN_UNAVAILABLE }
+    call(svc, c"status").to_u32()
+}
+
+pub fn launch_at_login() -> bool needs { Native } {
+    login_status() == LOGIN_ENABLED
+}
+
+/// Registers or unregisters the main app bundle with macOS Login Items and returns the new status.
+pub fn set_launch_at_login(on: bool) -> u32 needs { Native } {
+    let pool = Native.pool_push()
+    defer Native.pool_pop(pool)
+    let sm = cls(c"SMAppService")
+    if sm == 0 { return LOGIN_UNAVAILABLE }
+    let svc = call(sm, c"mainAppService")
+    if svc == 0 { return LOGIN_UNAVAILABLE }
+    let err: [u64; 1] = [0]
+    let action = if on { c"registerAndReturnError:" } else { c"unregisterAndReturnError:" }
+    let _ = Native.msg1_err(svc, sel(action), mut err)
+    call(svc, c"status").to_u32()
+}
+
+/// Opens an `https://` URL in the default browser in response to an explicit user click.
+pub fn open_url(url: str) -> bool needs { Native } {
+    if Native.on_main() == 0 || !url.starts_with("https://") { return false }
+    let pool = Native.pool_push()
+    defer Native.pool_pop(pool)
+    let text_obj = ns_string(url)
+    if text_obj == 0 { return false }
+    let ns_url = call1(cls(c"NSURL"), c"URLWithString:", text_obj)
+    if ns_url == 0 { return false }
+    let ws = call(cls(c"NSWorkspace"), c"sharedWorkspace")
+    (call1(ws, c"openURL:", ns_url) & 1) == 1
+}

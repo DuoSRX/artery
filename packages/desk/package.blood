@@ -4,7 +4,7 @@ Package {
     name: "desk"
     version: "0.1.0"
     ffi: Ffi {
-        macos: Link { frameworks: ["AppKit", "QuartzCore", "CoreGraphics", "CoreFoundation", "Carbon"] }
+        macos: Link { frameworks: ["AppKit", "QuartzCore", "CoreGraphics", "CoreFoundation", "Carbon", "ServiceManagement"] }
         symbols: [
             "objc_getClass", "objc_msgSend", "objc_release", "objc_retain",
             "objc_autoreleasePoolPush", "objc_autoreleasePoolPop",

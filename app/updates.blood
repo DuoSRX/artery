@@ -1,0 +1,109 @@
+namespace artery
+
+priv const RELEASES_API: str = "https://api.github.com/repos/DuoSRX/artery/releases/latest"
+priv const RELEASES_WEB: str = "https://github.com/DuoSRX/artery/releases"
+
+@derive(Copy, Eq)
+priv enum UpdateState { Idle, Checking, UpToDate, Available, Failed }
+
+@derive(std.Json)
+priv struct ReleaseMeta {
+    tag_name: str = ""
+}
+
+priv struct UpdateReply {
+    ok: bool = false
+    version: str = ""
+}
+
+priv fn strip_v(raw: str) -> str {
+    let s = raw.trim()
+    if s.starts_with("v") || s.starts_with("V") { s[1..].clone() } else { s.clone() }
+}
+
+priv fn parse_u32_prefix(s: str) -> Option<u32> {
+    if s.is_empty() { return .None }
+    let n: u64 = 0
+    let digits: u64 = 0
+    for i in 0..s.len() {
+        let b = s.byte(i)
+        if b >= 48 && b <= 57 {
+            n = n * 10 + (b - 48).to_u64()
+            if n > 999_999 { return .None }
+            digits += 1
+        } else {
+            break
+        }
+    }
+    if digits == 0 { .None } else { .Some(n.to_u32()) }
+}
+
+priv fn parse_semver(raw: str) -> Option<(u32, u32, u32)> {
+    let clean = strip_v(raw)
+    // Drop any pre-release/build metadata suffix (e.g. "-rc.1").
+    let core = clean.clone()
+    for i in 0..clean.len() {
+        let b = clean.byte(i)
+        if b == 45 || b == 43 { core = clean[0..i].clone(); break }
+    }
+    let parts = core.split(".")
+    if parts.len() < 2 || parts.len() > 3 { return .None }
+    let .Some(major) = parse_u32_prefix(parts[0]) else { return .None }
+    let .Some(minor) = parse_u32_prefix(parts[1]) else { return .None }
+    let patch: u32 = if parts.len() == 3 {
+        let .Some(p) = parse_u32_prefix(parts[2]) else { return .None }
+        p
+    } else { 0 }
+    .Some((major, minor, patch))
+}
+
+priv fn is_newer_version(current: str, candidate: str) -> bool {
+    let .Some(a) = parse_semver(current) else { return false }
+    let .Some(b) = parse_semver(candidate) else { return false }
+    if b.0 != a.0 { return b.0 > a.0 }
+    if b.1 != a.1 { return b.1 > a.1 }
+    b.2 > a.2
+}
+
+priv fn parse_release_version(body: str) -> Option<str> {
+    let .Ok(meta) = try std.json.decode<ReleaseMeta>(body) else { return .None }
+    let clean = strip_v(meta.tag_name)
+    if parse_semver(clean).is_none() { return .None }
+    .Some(clean)
+}
+
+priv fn fetch_latest_version() -> UpdateReply needs { std.sys.Process } {
+    let cmd = std.sys.command("/usr/bin/curl")
+    cmd.args = [
+        "-fsSL",
+        "--max-time", "6",
+        "-H", "Accept: application/vnd.github+json",
+        "-H", "User-Agent: Artery",
+        RELEASES_API,
+    ]
+    cmd.timeout_ns = 7_000_000_000
+    let .Ok(out) = try std.sys.Process.run_status(cmd) else { return UpdateReply {} }
+    if out.timed_out || out.status != .Code(0) { return UpdateReply {} }
+    if parse_release_version(out.stdout) is .Some(version) {
+        return UpdateReply { ok: true, version }
+    }
+    UpdateReply {}
+}
+
+priv fn update_worker(requests: std.sync.Channel<bool>, results: std.sync.Channel<UpdateReply>)
+        needs { std.sys.Process } {
+    while (try requests.recv()).ok() is .Some(_) {
+        if results.try_send(fetch_latest_version()) is .Err(_) { return }
+    }
+}
+
+test "semver parsing and release comparison handle v prefixes and equal versions" {
+    assert is_newer_version("0.1.0", "v0.1.1")
+    assert is_newer_version("0.1.1", "0.2.0")
+    assert is_newer_version("0.9.9", "v1.0.0")
+    assert !is_newer_version("0.1.1", "v0.1.1")
+    assert !is_newer_version("0.2.0", "v0.1.9")
+    assert !is_newer_version("0.1.1", "not-a-version")
+    assert parse_release_version("{\"tag_name\":\"v0.2.3\",\"draft\":false}") == .Some("0.2.3")
+    assert parse_release_version("{}") == .None
+}
