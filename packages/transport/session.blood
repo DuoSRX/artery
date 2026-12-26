@@ -7,7 +7,7 @@ namespace transport
 //   8    Config         written before the callback exists, read-only afterwards
 //   128  GAIN etc.      written by control and reader threads
 //   256  CALLS etc.     written by the callback, read by anyone
-//   384  Ramp           touched by the callback alone
+//   384  Ramp and EQ    touched by the callback alone
 //
 // Only the ring is freed on stop. The block itself stays behind for good, so a stale handle, or a
 // callback that arrives late, finds a closed session instead of freed memory.
@@ -25,14 +25,15 @@ priv const PEAK: u64 = 288
 priv const INPUT_PEAK: u64 = 292
 priv const INSIDE: u64 = 296
 priv const WINDOW_PEAK: u64 = 304
+priv const CLIPPED: u64 = 312
 priv const RAMP: u64 = 384
-// Callback cache (208 bytes) and two independent 80-byte histories.
+// Each callback path has 208 bytes of coefficients and two 80-byte histories.
 // The producer's sequence and atomic coefficient words have their own lines.
 priv const EQ_CACHE: u64 = 400
-priv const EQ_LEFT: u64 = 608
-priv const EQ_RIGHT: u64 = 688
-priv const EQ_SEQUENCE: u64 = 768
-priv const BLOCK_BYTES: u64 = 1024
+priv const EQ_OUTGOING: u64 = 768
+priv const EQ_REMAINING: u64 = 1136
+priv const EQ_SEQUENCE: u64 = 1152
+priv const BLOCK_BYTES: u64 = 1408
 
 priv const LIVE: u64 = 0x5452414e53504f52
 priv const ENDED: u64 = 0x454e444544
@@ -61,6 +62,8 @@ priv shareable extern service Memory {
     priv fn fill(address: u64, value: i32, bytes: u64) -> u64 = "memset"
     priv fn put_config(address: u64, @ptr source: [Config], bytes: u64) -> u64 = "memcpy"
     priv fn get_config(@ptr mut dest: [Config], address: u64, bytes: u64) -> u64 = "memcpy"
+    priv fn get_path(mut dest: EqPath, address: u64, bytes: u64) -> u64 = "memcpy"
+    priv fn put_path(address: u64, source: EqPath, bytes: u64) -> u64 = "memcpy"
     priv fn get_samples(@ptr mut dest: [f32], address: u64, bytes: u64) -> u64 = "memcpy"
     priv fn load32(address: u64, order: i32) -> u32 = "__atomic_load_4"
     priv fn load64(address: u64, order: i32) -> u64 = "__atomic_load_8"
@@ -299,6 +302,12 @@ priv fn level(handle: u64, field: u64) -> f32 needs { Memory } {
 priv fn take_window(handle: u64) -> f32 needs { Memory } {
     if handle == 0 || Memory.load32(handle + CLOSED, RELAXED) != 0 { return 0.0 }
     std.f32.from_bits(Memory.swap64(handle + WINDOW_PEAK, 0, RELAXED).to_u32())
+}
+
+/// Independent of the ducking detector and the decaying display peaks.
+priv fn take_clipped(handle: u64) -> bool needs { Memory } {
+    if handle == 0 || Memory.load32(handle + CLOSED, RELAXED) != 0 { return false }
+    Memory.swap64(handle + CLIPPED, 0, RELAXED) != 0
 }
 
 /// The reader's half of a ring with one writer and one reader. Neither index ever wraps.

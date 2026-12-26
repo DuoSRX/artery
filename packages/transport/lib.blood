@@ -49,6 +49,7 @@ pub shareable service Engine {
     fn peak(handle: u64) -> f32
     fn input_peak(handle: u64) -> f32
     fn take_peak(handle: u64) -> f32 { 0.0 }
+    fn take_clip(handle: u64) -> bool { false }
     fn calls(handle: u64) -> u64
     fn faults(handle: u64) -> u64
     fn sample_rate(handle: u64) -> u32
@@ -94,6 +95,7 @@ pub layer Sessions: Engine needs { Hal, Memory } {
     fn peak(handle: u64) -> f32 { level(handle, PEAK) }
     fn input_peak(handle: u64) -> f32 { level(handle, INPUT_PEAK) }
     fn take_peak(handle: u64) -> f32 { take_window(handle) }
+    fn take_clip(handle: u64) -> bool { take_clipped(handle) }
     fn calls(handle: u64) -> u64 { counter(handle, CALLS) }
     fn faults(handle: u64) -> u64 { counter(handle, FAULTS) }
     fn sample_rate(handle: u64) -> u32 { if handle == 0 { 0 } else { config_of(handle).rate } }
@@ -144,6 +146,9 @@ pub fn input_peak(handle: u64) -> f32 needs { Engine } { Engine.input_peak(handl
 /// Highest absolute input since the previous read. Single consumer. Discard
 /// the first result when arming a detector. The display and ring are unaffected.
 pub fn take_peak(handle: u64) -> f32 needs { Engine } { Engine.take_peak(handle) }
+
+/// Whether input or pre-limiter playback reached full scale since the last read.
+pub fn take_clip(handle: u64) -> bool needs { Engine } { Engine.take_clip(handle) }
 
 /// Callbacks so far. A count that stands still means the output is gone or asleep.
 pub fn calls(handle: u64) -> u64 needs { Engine } { Engine.calls(handle) }

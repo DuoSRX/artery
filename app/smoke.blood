@@ -79,11 +79,11 @@ priv fn smoke_idle(mut s: Surface) -> bool needs { paint.Native, std.sys.Stdio }
         }
         if i == 160 {
             if wants_frame(m, f) || draws < 8 { return false }
-            meter_source(mut m, 0, 0.0, 0.9)
+            meter_source(mut m, 0, 0.0, 0.9, false)
         }
         if i == 176 {
             if !wants_frame(m, f) { return false }
-            meter_source(mut m, 0, 0.0, 0.0)
+            meter_source(mut m, 0, 0.0, 0.0, false)
         }
         if m.now < f.next || !wants_frame(m, f) { continue }
         let t = frame_time(mut f, m.now)

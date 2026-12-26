@@ -30,6 +30,7 @@ priv struct Link {
     old: u64 = 0 // plays until the replacement is accepted
     old_output: str = ""
     old_gain: f32 = 0.0
+    old_eq: Tone = Tone {}
     beat: Heartbeat = Heartbeat {}
     old_beat: Heartbeat = Heartbeat {}
     opened_at: u64 = 0
@@ -43,7 +44,7 @@ priv struct Link {
 }
 
 priv struct Retry { id: str, output: str, tries: u32, retry_at: u64, error: str }
-priv struct Held { id: str, destination: str, handle: u64, output: str, gain: f32, beat: Heartbeat }
+priv struct Held { id: str, destination: str, handle: u64, output: str, gain: f32, eq: Tone, beat: Heartbeat }
 priv struct Proof { id: str, pid: i32 }
 
 priv struct Audio {

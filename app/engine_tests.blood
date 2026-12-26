@@ -11,6 +11,7 @@ priv layer TestAudio: transport.Engine {
     fn set_gain(handle: u64, gain: f32) {}
     fn peak(handle: u64) -> f32 { if handle == 11 { 0.25 } else { 0.0 } }
     fn input_peak(handle: u64) -> f32 { if handle == 11 { 0.5 } else { 0.0 } }
+    fn take_clip(handle: u64) -> bool { handle == 16 }
     fn take_peak(handle: u64) -> f32 { if handle == 11 { 0.5 } else { 0.0 } }
     fn calls(handle: u64) -> u64 { 40 }
     fn faults(handle: u64) -> u64 { if handle == 12 { 40 } else if handle == 15 { 6 } else { 0 } }
@@ -261,6 +262,44 @@ test "a new route starts silent until its callback runs while the old one stays 
         apply_gains(mut r, m)
         assert r.links[0].old == 0 && r.links[0].handle == 14 && r.links[0].last_gain > 0.0
         assert m.mix.solo == "game"
+    }
+}
+
+test "tone changes follow both handles until playback transfers" {
+    provide { TestAudio } {
+        let r = Audio {}
+        let m = playing()
+        set_band(mut m, 0, 6)
+        reconcile(mut r, mut m)
+        r.links[0].handle = 11
+        r.links[0].meter = false
+        apply_gains(mut r, m)
+        mixer.device(mut m.mix, "builtin")
+        reconcile(mut r, mut m)
+        assert r.links[0].old_eq.low == 6
+        reset_tone(mut m)
+        apply_gains(mut r, m)
+        assert r.links[0].old_eq.low == 0
+        let .Some(job) = next_job(mut r, m) else { assert false; return }
+        accepted(mut r, mut m, Answer { ticket: job.ticket, opened: transport.Opened { handle: 14, status: 0, stage: 0 } })
+        toggle_voice(mut m)
+        apply_gains(mut r, m)
+        assert r.links[0].old_eq.voice && r.links[0].last_eq.voice && r.links[0].last_gain == 0.0
+    }
+}
+
+test "a latched clip survives meter decay without changing the route level" {
+    provide { TestAudio } {
+        let r = Audio {}
+        let m = playing()
+        reconcile(mut r, mut m)
+        r.links[0].handle = 16
+        r.links[0].meter = false
+        observe_meters(r, mut m)
+        assert m.sources[0].clipped && m.sources[0].peak == 0.0 && source_peak(m.sources[0]) == 1.0
+        r.links[0].handle = 11
+        observe_meters(r, mut m)
+        assert !m.sources[0].clipped && source_peak(m.sources[0]) == 0.25
     }
 }
 

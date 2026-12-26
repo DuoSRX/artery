@@ -56,12 +56,12 @@ priv fn render(session: u64, input: u64, output: u64) needs { std.Unsafe, Memory
     let kept = std.num.min(frames, room)
     let ring = std.ffi.MutPtr.from_raw<f32>(config.ring)
 
-    let eq = filters(session)
-    let active = playing && (eq.rumble.b0 != 0.0 || eq.low.b0 != 0.0 || eq.mid.b0 != 0.0 || eq.high.b0 != 0.0)
-    let left_at = std.ffi.MutPtr.from_raw<History>(session + EQ_LEFT)
-    let right_at = std.ffi.MutPtr.from_raw<History>(session + EQ_RIGHT)
-    let left_state = left_at.read()
-    let right_state = right_at.read()
+    let eq = EqPath {}
+    let old = EqPath {}
+    let fade = std.ffi.MutPtr.from_raw<u32>(session + EQ_REMAINING)
+    let remaining = if playing { update_eq(session, mut eq, mut old, fade.read(), config.ramp_frames) } else { 0 }
+    let active = playing && active_eq(eq.filters)
+    let was_active = remaining != 0 && active_eq(old.filters)
     let mono = out_left.data == out_right.data
     let heard: f32 = 0.0
     let raw: f32 = 0.0
@@ -76,24 +76,34 @@ priv fn render(session: u64, input: u64, output: u64) needs { std.Unsafe, Memory
         raw = std.f32.max(raw, std.f32.max(std.f32.abs(l), std.f32.abs(r)))
         if playing {
             let gain = next_gain(mut ramp)
-            let a = if active { equalize(eq, mut left_state, l) * gain } else { l * gain }
-            let b = if active { equalize(eq, mut right_state, r) * gain } else { r * gain }
-            if mono {
-                a = (a + b) * 0.5
-                b = a
+            let (a, b) = playback(mut eq, active, l, r, gain, mono)
+            let left = if active { limit_eq(a) } else { a }
+            let right = if active { limit_eq(b) } else { b }
+            if remaining != 0 {
+                let (x, y) = playback(mut old, was_active, l, r, gain, mono)
+                remaining -= 1
+                let weight = remaining.to_f32() / config.ramp_frames.to_f32()
+                // Fade the limiter too, while metering before its knee.
+                a = blend(x, a, weight)
+                b = blend(y, b, weight)
+                left = blend(if was_active { limit_eq(x) } else { x }, left, weight)
+                right = blend(if was_active { limit_eq(y) } else { y }, right, weight)
             }
             heard = std.f32.max(heard, std.f32.max(std.f32.abs(a), std.f32.abs(b)))
-            put(out_left, i, if active { limit_eq(a) } else { a })
-            put(out_right, i, if active { limit_eq(b) } else { b })
+            put(out_left, i, left)
+            put(out_right, i, right)
         }
     }
-    if active {
-        left_at.write(left_state)
-        right_at.write(right_state)
+    if playing {
+        let _ = Memory.put_path(session + EQ_CACHE, eq, std.mem.size_of<EqPath>())
+        if remaining != 0 { let _ = Memory.put_path(session + EQ_OUTGOING, old, std.mem.size_of<EqPath>()) }
+        fade.write(remaining)
     }
     ramp_at.write(ramp)
     Memory.store64(session + WRITE_AT, from + kept, RELEASE)
     if kept < frames { let _ = Memory.add64(session + DROPPED, frames - kept, RELAXED) }
+
+    if raw >= 1.0 || heard >= 1.0 { Memory.store64(session + CLIPPED, 1, RELAXED) }
 
     // Only this callback can raise the peak; a single reader may clear it to 0.
     // CAS ensures a concurrent reset never drops a peak from both windows.

@@ -788,7 +788,9 @@ test "a reconfiguration silences even a matching layout before the control tick"
 test "playback EQ keeps raw capture, meters before limiting and skips an incomplete update" {
     provide { std.Unsafe, Memory, CoreAudio, Lab } {
         assert !CoreAudio.callback().is_null()
-        assert std.mem.size_of<Filters>() == EQ_LEFT - EQ_CACHE && std.mem.size_of<History>() == EQ_RIGHT - EQ_LEFT
+        assert std.mem.size_of<EqPath>() == EQ_OUTGOING - EQ_CACHE
+        assert std.mem.size_of<EqPath>() == EQ_REMAINING - EQ_OUTGOING
+        assert EQ_SEQUENCE + std.mem.size_of<Filters>() <= BLOCK_BYTES
         let rig = new_rig(stereo(), 1.0)
         defer free_rig(rig)
         plug_in(rig, 4096)
@@ -808,5 +810,90 @@ test "playback EQ keeps raw capture, meters before limiting and skips an incompl
         publish_eq(rig.session, 48000, 0, 0, 0, true)
         cycle(rig)
         assert near(peek_f32(rig.samples_out, 8190), 0.0)
+    }
+}
+
+test "a full-scale input or boosted playback latches once across quieter callbacks" {
+    provide { std.Unsafe, Memory, Lab } {
+        let rig = new_rig(stereo(), 0.0)
+        defer free_rig(rig)
+        plug_in(rig, 480)
+        assert !take_clipped(0) && !take_clipped(rig.session)
+        feed(rig, 480, 0.0, -1.0)
+        cycle(rig)
+        feed(rig, 480, 0.0, 0.0)
+        cycle(rig)
+        assert holds(level(rig.session, INPUT_PEAK) < 1.0 && level(rig.session, PEAK) == 0.0)
+        assert holds(take_window(rig.session) == 1.0)
+        assert take_clipped(rig.session) && !take_clipped(rig.session)
+
+        Memory.store32(rig.session + TARGET, std.f32.to_bits(1.0), RELAXED)
+        publish_eq(rig.session, 48000, 12, 0, 0, false)
+        feed(rig, 480, 0.4, 0.0)
+        cycle(rig)
+        cycle(rig)
+        assert holds(level(rig.session, PEAK) > 1.0)
+        feed(rig, 480, 0.0, 0.0)
+        for _ in 0..20 { cycle(rig) }
+        assert holds(level(rig.session, PEAK) < 1.0)
+        assert take_clipped(rig.session) && !take_clipped(rig.session)
+        assert holds(take_window(rig.session) == 0.4)
+    }
+}
+
+test "flattening a shelf fades the live stereo histories over 480 frames even with other bands active" {
+    provide { std.Unsafe, Memory, Lab } {
+        for mid in [0i32, 4] {
+            let rig = new_rig(stereo(), 1.0)
+            defer free_rig(rig)
+            settle(rig, 1.0)
+            plug_in(rig, 4096)
+            feed(rig, 4096, 0.2, -0.1)
+            publish_eq(rig.session, 48000, 12, mid, 0, false)
+            cycle(rig)
+            let left = peek_f32(rig.samples_out, 8190)
+            let right = peek_f32(rig.samples_out, 8191)
+            assert holds(left > 0.75 && right < -0.35)
+            publish_eq(rig.session, 48000, 0, mid, 0, false)
+            plug_in(rig, 128)
+            let previous = left
+            for block in 0..4u64 {
+                cycle(rig)
+                for i in 0..128u64 {
+                    let frame = block * 128 + i + 1
+                    let actual = peek_f32(rig.samples_out, i * 2)
+                    assert holds(std.f32.abs(actual - previous) < 0.005)
+                    previous = actual
+                    // The mid filter settles after the step at its input.
+                    if mid != 0 && frame < 240 { continue }
+                    let t = std.num.min(frame, 480).to_f32() / 480.0
+                    assert near(actual, left + (0.2 - left) * t)
+                    assert near(peek_f32(rig.samples_out, i * 2 + 1), right + (-0.1 - right) * t)
+                }
+            }
+        }
+    }
+}
+
+test "Voice Clarity fades to dry without cutting the fade short on a new edit" {
+    provide { std.Unsafe, Memory, Lab } {
+        let rig = new_rig(stereo(), 1.0)
+        defer free_rig(rig)
+        settle(rig, 1.0)
+        plug_in(rig, 4096)
+        feed(rig, 4096, 0.5, 0.0)
+        publish_eq(rig.session, 48000, 0, 0, 0, true)
+        cycle(rig)
+        publish_eq(rig.session, 48000, 0, 0, 0, false)
+        plug_in(rig, 240)
+        cycle(rig)
+        assert near(peek_f32(rig.samples_out, 478), 0.25)
+        publish_eq(rig.session, 48000, -12, 0, 0, false)
+        cycle(rig)
+        assert near(peek_f32(rig.samples_out, 0), 0.5 * 241.0 / 480.0)
+        assert near(peek_f32(rig.samples_out, 478), 0.5)
+        plug_in(rig, 4096)
+        cycle(rig)
+        assert holds(peek_f32(rig.samples_out, 8190) < 0.15)
     }
 }

@@ -13,14 +13,13 @@ priv struct Biquad {
 }
 
 @repr(C, nopad)
-@derive(Copy)
 priv struct Filters {
-    version: u64
-    rumble: Biquad
-    low: Biquad
-    mid: Biquad
-    high: Biquad
-    presence: Biquad
+    version: u64 = 0
+    rumble: Biquad = Biquad {}
+    low: Biquad = Biquad {}
+    mid: Biquad = Biquad {}
+    high: Biquad = Biquad {}
+    presence: Biquad = Biquad {}
 }
 
 priv fn normalized(b0: f64, b1: f64, b2: f64, a0: f64, a1: f64, a2: f64) -> Biquad {
@@ -88,32 +87,49 @@ priv fn read_stage(at: u64) -> Biquad needs { Memory } {
     }
 }
 
-// One bounded attempt per buffer. Even the payload is atomic so a rejected
-// snapshot cannot race a writer. Only the IOProc touches the second copy.
-priv fn filters(handle: u64) -> Filters needs { std.Unsafe, Memory } {
-    let cache = std.ffi.MutPtr.from_raw<Filters>(handle + EQ_CACHE)
-    let at = handle + EQ_SEQUENCE
-    let version = Memory.load64(at, SEQ_CST)
-    let last = cache.read()
-    if version == last.version || version % 2 != 0 { return last }
-    let fresh = Filters { version, rumble: read_stage(at + 8), low: read_stage(at + 48),
-        mid: read_stage(at + 88), high: read_stage(at + 128), presence: read_stage(at + 168) }
-    if Memory.load64(at, SEQ_CST) != version { return last }
-    // Returning to flat bypasses the per-sample loop. Forget its delays now.
-    if fresh.rumble.b0 == 0.0 && fresh.low.b0 == 0.0 && fresh.mid.b0 == 0.0 && fresh.high.b0 == 0.0 {
-        let _ = Memory.fill(handle + EQ_LEFT, 0, EQ_SEQUENCE - EQ_LEFT)
-    }
-    cache.write(fresh)
-    fresh
-}
-
 @repr(C, nopad)
 @derive(Copy)
 priv struct Delay { z1: f64 = 0.0, z2: f64 = 0.0 }
 
 @repr(C, nopad)
-@derive(Copy)
-priv struct History { rumble: Delay, low: Delay, mid: Delay, high: Delay, presence: Delay }
+priv struct History {
+    rumble: Delay = Delay {}, low: Delay = Delay {}, mid: Delay = Delay {},
+    high: Delay = Delay {}, presence: Delay = Delay {}
+}
+
+@repr(C, nopad)
+priv struct EqPath { filters: Filters = Filters {}, left: History = History {}, right: History = History {} }
+
+priv fn active_eq(f: Filters) -> bool {
+    f.rumble.b0 != 0.0 || f.low.b0 != 0.0 || f.mid.b0 != 0.0 || f.high.b0 != 0.0 || f.presence.b0 != 0.0
+}
+
+// Finish the current fade before accepting another snapshot. Fast edits
+// coalesce into the latest complete version without cutting a fade short.
+priv fn update_eq(handle: u64, mut current: EqPath, mut outgoing: EqPath, remaining: u32, frames: u32) -> u32 needs { Memory } {
+    let bytes = std.mem.size_of<EqPath>()
+    let _ = Memory.get_path(mut current, handle + EQ_CACHE, bytes)
+    if remaining != 0 {
+        let _ = Memory.get_path(mut outgoing, handle + EQ_OUTGOING, bytes)
+        return remaining
+    }
+    // One bounded attempt per buffer. Even a rejected snapshot is race-free.
+    let at = handle + EQ_SEQUENCE
+    let version = Memory.load64(at, SEQ_CST)
+    if version == current.filters.version || version % 2 != 0 { return 0 }
+    let fresh = Filters { version, rumble: read_stage(at + 8), low: read_stage(at + 48),
+        mid: read_stage(at + 88), high: read_stage(at + 128), presence: read_stage(at + 168) }
+    if Memory.load64(at, SEQ_CST) != version { return 0 }
+    // Both paths start with the live delays. Bypassed stages clear theirs
+    // independently, even when the entire incoming path is dry.
+    let _ = Memory.get_path(mut outgoing, handle + EQ_CACHE, bytes)
+    current.filters = fresh
+    if !active_eq(current.filters) {
+        current.left = History {}
+        current.right = History {}
+    }
+    frames
+}
 
 priv fn flush(x: f64) -> f64 { if std.f64.abs(x) < 1.0e-20 { 0.0 } else { x } }
 
@@ -140,6 +156,18 @@ priv fn equalize(f: Filters, mut d: History, sample: f32) -> f32 {
     x = process_stage(f.presence, mut d.presence, x)
     std.f64.clamp(x, -1.0e30, 1.0e30).to_f32()
 }
+
+priv fn playback(mut path: EqPath, active: bool, l: f32, r: f32, gain: f32, mono: bool) -> (f32, f32) {
+    let a = if active { equalize(path.filters, mut path.left, l) * gain } else { l * gain }
+    let b = if active { equalize(path.filters, mut path.right, r) * gain } else { r * gain }
+    if mono {
+        let avg = (a + b) * 0.5
+        return (avg, avg)
+    }
+    (a, b)
+}
+
+priv fn blend(old: f32, next: f32, weight: f32) -> f32 { old * weight + next * (1.0 - weight) }
 
 // Unity slope into a smooth knee, asymptotic to full scale.
 priv fn limit_eq(x: f32) -> f32 {

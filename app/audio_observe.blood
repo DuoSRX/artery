@@ -58,10 +58,10 @@ priv fn peak_changed(old: f32, next: f32) -> bool {
 
 // A disconnected or muted listening output may still have a live recording
 // send. Update that meter independently, including under Reduce motion.
-priv fn meter_source(mut m: Model, i: u64, heard: f32, raw: f32) {
+priv fn meter_source(mut m: Model, i: u64, heard: f32, raw: f32, clipped: bool) {
     let peak = unit(heard)
-    if m.sources[i].clipped != (heard >= 1.0) {
-        m.sources[i].clipped = heard >= 1.0
+    if m.sources[i].clipped != clipped {
+        m.sources[i].clipped = clipped
         m.sources[i].peak = peak
         m.dirty = true
     }
@@ -102,14 +102,16 @@ priv fn observe_meters(r: Audio, mut m: Model) needs { transport.Engine } {
     for i in 0..m.sources.len() {
         let heard: f32 = 0.0
         let raw: f32 = 0.0
+        let clipped = false
         for link in r.links {
             if link.target.id != m.sources[i].id { continue }
             let h = playing_handle(link)
             if h == 0 { continue }
+            if transport.take_clip(h) { clipped = true }
             heard = std.f32.max(heard, transport.peak(h))
             raw = std.f32.max(raw, transport.input_peak(h))
         }
-        meter_source(mut m, i, heard, unit(raw))
+        meter_source(mut m, i, heard, unit(raw), clipped || heard >= 1.0)
     }
 }
 

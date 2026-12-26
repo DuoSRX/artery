@@ -57,19 +57,22 @@ priv fn accepted(mut r: Audio, mut m: Model, answer: Answer) needs { transport.E
     transport.stop(result.handle)
 }
 
-priv fn apply_eq(mut link: Link, ch: mixer.Channel) needs { transport.Engine } {
+priv fn apply_eq(handle: u64, mut last: Tone, ch: mixer.Channel) needs { transport.Engine } {
     let tone = Tone { low: ch.eq_low, mid: ch.eq_mid, high: ch.eq_high, voice: ch.voice_clarity }
-    if link.last_eq == tone { return }
-    transport.set_eq(link.handle, tone.low, tone.mid, tone.high, tone.voice)
-    link.last_eq = tone
+    if last == tone { return }
+    transport.set_eq(handle, tone.low, tone.mid, tone.high, tone.voice)
+    last = tone
 }
 
 priv fn apply_gains(mut r: Audio, m: Model) needs { transport.Engine } {
     for link in mut r.links {
+        if link.old == 0 && (link.handle == 0 || link.meter) { continue }
+        let ch = mixer.channel(m.mix, link.target.id)
+        if link.handle != 0 && !link.meter { apply_eq(link.handle, mut link.last_eq, ch) }
         if link.old != 0 {
+            apply_eq(link.old, mut link.old_eq, ch)
             // A parked or attenuated route must never get louder on the way
             // out. Honor a mute on either device before the new callback runs.
-            let ch = mixer.channel(m.mix, link.target.id)
             let limit = std.f32.min(mixer.monitor_at(m.mix, ch, link.old_output), mixer.monitor_at(m.mix, ch, link.target.output))
             if limit < link.old_gain {
                 transport.set_gain(link.old, limit)
@@ -77,9 +80,6 @@ priv fn apply_gains(mut r: Audio, m: Model) needs { transport.Engine } {
             }
             continue
         }
-        if link.handle == 0 || link.meter { continue }
-        let ch = mixer.channel(m.mix, link.target.id)
-        apply_eq(mut link, ch)
         let level = mixer.monitor_at(m.mix, ch, link.target.output)
         if link.last_gain != level {
             transport.set_gain(link.handle, level)
