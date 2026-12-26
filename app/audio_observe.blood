@@ -70,7 +70,7 @@ priv fn meter_source(mut m: Model, i: u64, heard: f32, raw: f32) {
     if !listening && !input { return }
     if listening { m.sources[i].peak = peak }
     if input { m.sources[i].input_peak = raw }
-    if i >= m.first && i < m.first + slots(m) && listening { m.dirty = true }
+    if listening && visible_row(m, i).is_some() { m.dirty = true }
     if m.view_id == PATCH && input && mixer.recording(mixer.channel(m.mix, m.sources[i].id)) != 0.0 {
         m.dirty = true
     }

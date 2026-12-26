@@ -29,6 +29,7 @@ pub const HOTKEY_COUNT: u64 = 10
 
 /// `x` and `y` are points from the view's top left; a `HOVER` at (-1, -1) means the pointer left.
 /// `delta` is a scroll in points, positive up. `key` is a virtual key code, `mods` NSEvent flags.
+/// `character` carries a single UTF-16 code unit from the keyboard layout when available.
 @derive(Copy)
 @repr(C)
 pub struct Event {
@@ -37,6 +38,7 @@ pub struct Event {
     pub y: f32 = 0.0
     pub delta: f32 = 0.0
     pub key: u32 = 0
+    pub character: u32 = 0
     pub mods: u32 = 0
 }
 

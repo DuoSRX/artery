@@ -1,0 +1,94 @@
+namespace artery
+
+// Only the UI uses this order. Routing, meters, chat and recording always
+// address the original catalog. With no filters the catalog is already ordered.
+priv fn ordered_apps(m: Model) -> bool {
+    m.search != "" || !m.mix.prefs.pinned_apps.is_empty() || !m.mix.prefs.hidden_apps.is_empty()
+}
+
+priv fn app_count(m: Model) -> u64 { if ordered_apps(m) { m.visible.len() } else { m.sources.len() } }
+priv fn source_at(m: Model, pos: u64) -> u64 { if ordered_apps(m) { m.visible[pos] } else { pos } }
+
+priv fn app_position(m: Model, i: u64) -> u64 {
+    if !ordered_apps(m) { return i }
+    for pos in 0..m.visible.len() { if m.visible[pos] == i { return pos } }
+    m.visible.len()
+}
+
+priv fn visible_row(m: Model, i: u64) -> Option<u64> {
+    let end = std.num.min(app_count(m), m.first + slots(m))
+    for pos in m.first..end { if source_at(m, pos) == i { return .Some(pos - m.first) } }
+    .None
+}
+
+// Recompute on catalog and list changes, never during frame rendering.
+priv fn refresh_apps(mut m: Model) {
+    m.visible.clear()
+    m.hidden_count = 0
+    if !ordered_apps(m) { return }
+    let query = m.search.lower()
+    let pins = m.mix.prefs.pinned_apps
+    for n in 0..pins.len() {
+        let id = pins[pins.len() - n - 1]
+        if m.mix.prefs.hidden_apps.contains(id) { continue }
+        if index_of(m.sources, id) is .Some(i) && (query == "" || m.sources[i].name.lower().contains(query)) {
+            m.visible.push(i)
+        }
+    }
+    for i in 0..m.sources.len() {
+        let a = m.sources[i]
+        if m.mix.prefs.hidden_apps.contains(a.id) { m.hidden_count += 1; continue }
+        if pins.contains(a.id) || (query != "" && !a.name.lower().contains(query)) { continue }
+        m.visible.push(i)
+    }
+}
+
+priv fn focus(mut m: Model) {
+    let count = app_count(m)
+    let n = slots(m)
+    if count == 0 { m.selected = m.sources.len(); m.first = 0; return }
+    let pos = app_position(m, m.selected)
+    if pos >= count {
+        pos = std.num.min(m.first, count - 1)
+        m.selected = source_at(m, pos)
+    }
+    if m.first > pos { m.first = pos }
+    if pos >= m.first + n { m.first = pos + 1 - n }
+    m.first = std.num.min(m.first, count - std.num.min(n, count))
+}
+
+priv fn organize_app(mut m: Model, id: str, hide: bool) {
+    if hide && m.mix.prefs.hidden_apps.contains(id) { return }
+    if id == "" || id.len() > 512 { notify(mut m, "Can’t save this app identifier"); return }
+    if !hide && m.mix.prefs.pinned_apps.contains(id) {
+        m.mix.prefs.pinned_apps.retain { item => item != id }
+    } else {
+        let count = if hide { m.mix.prefs.hidden_apps.len() } else { m.mix.prefs.pinned_apps.len() }
+        if count >= mixer.MAX_APP_IDS { notify(mut m, "App list full · limit 256"); return }
+        if hide { m.mix.prefs.hidden_apps.push(id.clone()) }
+        else { m.mix.prefs.pinned_apps.push(id.clone()) }
+    }
+    refresh_apps(mut m)
+    focus(mut m)
+    m.changed = true
+    m.dirty = true
+}
+
+priv fn show_hidden(mut m: Model) {
+    m.mix.prefs.hidden_apps.retain { id => index_of(m.sources, id).is_none() }
+    m.search = ""
+    m.searching = false
+    m.first = 0
+    refresh_apps(mut m)
+    focus(mut m)
+    m.changed = true
+    m.dirty = true
+}
+
+priv fn set_search(mut m: Model, query: str) {
+    m.search = query.clone()
+    refresh_apps(mut m)
+    m.first = 0
+    m.selected = if app_count(m) == 0 { m.sources.len() } else { source_at(m, 0) }
+    m.dirty = true
+}

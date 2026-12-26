@@ -94,8 +94,9 @@ priv fn has_vial(m: Model, i: u64, ch: mixer.Channel) -> bool {
 }
 
 priv fn over_vial(m: Model, i: u64, x: f32, y: f32) -> bool {
-    if m.view_id != PANEL || i < m.first || i >= m.sources.len() { return false }
-    if !inside(x, y, 185.0, row_y(i - m.first) + 5.0, 62.0, 24.0) { return false }
+    if m.view_id != PANEL { return false }
+    let .Some(row) = visible_row(m, i) else { return false }
+    if !inside(x, y, 185.0, row_y(row) + 5.0, 62.0, 24.0) { return false }
     has_vial(m, i, mixer.channel(m.mix, m.sources[i].id))
 }
 
@@ -104,10 +105,17 @@ priv fn draw_pages(c: u64, x: f32, y: f32, back: bool, next: bool) needs { paint
     glyph(c, x + 24.0, y, 14.0, "chevron.down", if next { INK } else { 0x50d7c6c3 })
 }
 
-priv fn app_row(c: u64, m: Model, i: u64) needs { paint.Native } {
+priv fn app_pin(c: u64, m: Model, id: str, x: f32, y: f32) needs { paint.Native } {
+    if !m.mix.prefs.pinned_apps.contains(id) { return }
+    paint.circle(c, x, y, 7.0, 0xff251b1d)
+    glyph(c, x, y, 10.0, "pin.fill", 0xffffc08c)
+}
+
+priv fn app_row(c: u64, m: Model, pos: u64) needs { paint.Native } {
+    let i = source_at(m, pos)
     let a = m.sources[i]
     let ch = mixer.channel(m.mix, a.id)
-    let top = row_y(i - m.first)
+    let top = row_y(pos - m.first)
     let y = top + 17.0
     let fy = top + 45.0
     let active = !ch.muted && ch.listen && (m.mix.solo == "" || m.mix.solo == ch.id)
@@ -118,8 +126,9 @@ priv fn app_row(c: u64, m: Model, i: u64) needs { paint.Native } {
     } else if over(m, 13.0, top, 370.0, 64.0) {
         paint.rect(c, 13.0, top + 2.0, 370.0, 60.0, 10.0, 0x0affffff)
     }
-    if i > m.first { paint.line(c, 22.0, top, 374.0, top, 0.65, divider(m)) }
+    if pos > m.first { paint.line(c, 22.0, top, 374.0, top, 0.65, divider(m)) }
     source_icon(c, a, 22.0, top + 13.0, 38.0)
+    app_pin(c, m, a.id, 56.0, top + 48.0)
     if ch.bypassed {
         label(c, 73.0, y, 185.0, a.name, 14.0, 1, INK)
         label(c, 73.0, fy - 2.0, 188.0, "Bypassed · macOS playback", 12.0, 0, secondary(m))
@@ -156,6 +165,14 @@ priv fn app_row(c: u64, m: Model, i: u64) needs { paint.Native } {
 }
 
 priv fn empty_state(c: u64, m: Model, x: f32, y: f32) needs { paint.Native } {
+    if m.search != "" || m.hidden_count > 0 {
+        let filter = m.search != ""
+        glyph(c, x, y - 31.0, 33.0, if filter { "magnifyingglass" } else { "eye.slash" }, secondary(m))
+        center(c, x, y + 9.0, 320.0, if filter { "No matching apps" } else { "All apps hidden" }, 16.0, 1, INK)
+        let tip = if filter { "Clear the search to see more apps." } else { "Choose Show to bring them back." }
+        center(c, x, y + 34.0, 335.0, tip, 12.0, 0, secondary(m))
+        return
+    }
     glyph(c, x, y - 31.0, 39.0, "waveform", HOT)
     center(c, x, y + 9.0, 320.0, "Waiting for playback", 16.0, 1, INK)
     center(c, x, y + 34.0, 335.0, "Apps appear here when they play audio.", 12.0, 0, secondary(m))
@@ -168,17 +185,19 @@ priv fn panel(mut s: Surface, m: Model, seconds: f32) needs { paint.Native } {
     draw_master(c, m)
     draw_dial(c, m)
     paint.line(c, 22.0, 309.0, 374.0, 309.0, 0.8, divider(m))
-    let count = m.sources.len()
-    label(c, 22.0, 328.0, 190.0, "APPLICATIONS", 11.0, 3, secondary(m))
-    if trouble(m).is_some() {
-        label(c, 124.0, 328.0, 104.0, "Check audio", 11.0, 1, 0xffffb678)
+    app_header(c, m)
+    let count = app_count(m)
+    let n = slots(m)
+    if trouble(m).is_some() { glyph(c, 154.0, 328.0, 15.0, "exclamationmark.triangle.fill", 0xffffb678) }
+    if m.mix.solo != "" { right(c, 327.0, 328.0, 68.0, "Clear solo", 11.5, 1, 0xffffb778) }
+    else if count > n {
+        let page = if m.hidden_count > 0 { "${m.first + 1}–${m.first + n}/$count" } else { "${m.first + 1}–${m.first + n} of $count" }
+        right(c, 325.0, 328.0, if m.hidden_count > 0 { 66.0 } else { 120.0 }, page, 10.5, 3, faint(m))
     }
-    if m.mix.solo != "" { right(c, 327.0, 328.0, 122.0, "Clear solo", 11.5, 1, 0xffffb778) }
-    else if count > PAGE { right(c, 325.0, 328.0, 124.0, "${m.first + 1}–${m.first + PAGE} of $count", 10.5, 3, faint(m)) }
-    if count > PAGE { draw_pages(c, 347.0, 328.0, m.first > 0, m.first + PAGE < count) }
+    if count > n { draw_pages(c, 347.0, 328.0, m.first > 0, m.first + n < count) }
     if count == 0 { empty_state(c, m, 198.0, 469.0) }
-    let end = std.num.min(count, m.first + PAGE)
-    for i in m.first..end { app_row(c, m, i) }
+    let end = std.num.min(count, m.first + n)
+    for pos in m.first..end { app_row(c, m, pos) }
     paint.rect(c, 0.0, 610.0, 396.0, 48.0, 0.0, 0x0bffffff)
     paint.line(c, 0.0, 610.0, 396.0, 610.0, 0.7, divider(m))
     if over(m, 13.0, 615.0, 174.0, 37.0) { paint.rect(c, 13.0, 615.0, 174.0, 37.0, 8.0, 0x11ffffff) }
@@ -191,14 +210,45 @@ priv fn panel(mut s: Surface, m: Model, seconds: f32) needs { paint.Native } {
     paint.stroke(c, 0.0, 0.0, 396.0, 658.0, PANEL_RADIUS, 1.0, 0x37ffffff)
     paint.copy_pixels(c, mut s.frame)
     thumb(mut s, MASTER_LEFT, MASTER_RIGHT, 113.0, mixer.scene(m.mix).master, true, !m.mix.quiet)
-    for i in m.first..end {
+    for pos in m.first..end {
+        let i = source_at(m, pos)
         let ch = mixer.channel(m.mix, m.sources[i].id)
         if ch.bypassed { continue }
         let active = ch.listen && !ch.muted && (m.mix.solo == "" || m.mix.solo == ch.id)
-        thumb(mut s, APP_LEFT, APP_RIGHT, row_y(i - m.first) + 45.0, ch.level, false, active)
+        thumb(mut s, APP_LEFT, APP_RIGHT, row_y(pos - m.first) + 45.0, ch.level, false, active)
         if has_vial(m, i, ch) {
-            vial(mut s.vials, mut s.frame, s.base.w, 189.0, row_y(i - m.first) + 17.0, 54.0, 17.0,
+            vial(mut s.vials, mut s.frame, s.base.w, 189.0, row_y(pos - m.first) + 17.0, 54.0, 17.0,
                  if active { source_peak(m.sources[i]) } else { 0.0 }, seconds, effective_reduce_motion(m))
         }
+    }
+}
+
+priv fn app_header(c: u64, m: Model) needs { paint.Native } {
+    let y = header_y(m)
+    let x = search_x(m)
+    if !search_open(m) {
+        let title = if m.view_id == PATCH { "SOURCES" } else { "APPLICATIONS" }
+        label(c, 22.0, y, 86.0, title, 11.0, 3, secondary(m))
+    }
+    chip(c, m, x, y - 12.0, 140.0 - x, 24.0, on_search(m, m.x, m.y), m.searching)
+    glyph(c, x + 14.0, y, 14.0, "magnifyingglass", if m.searching { INK } else { secondary(m) })
+    if search_open(m) {
+        // Ten monospaced ASCII characters fit between the icons.
+        let start = m.search.len() - std.num.min(m.search.len(), 10)
+        let query = m.search[start..m.search.len()].clone()
+        if query == "" { label(c, 42.0, y, 75.0, "Search", 12.0, 0, secondary(m)) }
+        else { label(c, 42.0, y, 75.0, query, 12.0, 3, INK) }
+        if m.searching {
+            let caret = 42.0 + paint.measure(c, query, 12.0, 3, 73.0)
+            paint.line(c, caret, y - 7.0, caret, y + 7.0, 1.0, INK)
+        }
+        glyph(c, 128.0, y, 13.0, "xmark.circle.fill", secondary(m))
+    }
+    if m.hidden_count > 0 {
+        let left = show_x(m)
+        let hot = on_show_hidden(m, m.x, m.y)
+        if hot { paint.rect(c, left, y - 11.0, 94.0, 22.0, 7.0, 0x22ffffff) }
+        center(c, left + 47.0, y, 93.0, "${m.hidden_count} hidden · Show", if m.hidden_count > 99 { 10.0 } else { 11.0 },
+               1, if hot { INK } else { secondary(m) })
     }
 }

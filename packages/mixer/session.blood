@@ -50,6 +50,9 @@ pub struct Settings {
     pub on_demand: bool = false
     pub volume_step: u32 = 5
     pub reduce_motion: bool = false
+    pub onboarding_dismissed: bool = false
+    pub pinned_apps: Vec<str> = []
+    pub hidden_apps: Vec<str> = []
     pub pin_mixer: bool = false
     pub pin_patchbay: bool = false
     pub shortcuts: u32 = 0

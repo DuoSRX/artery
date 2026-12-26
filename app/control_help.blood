@@ -73,10 +73,10 @@ priv fn panel_hint(m: Model) -> Option<Hint> {
         return .Some(Hint { title: "Chat balance · ← / →", detail: "Turn left for chat or right for other apps.", extra: "Drag or scroll. Double-click to center." })
     }
     if inside(x, y, 268.0, 188.0, 112.0, 99.0) { return hint("Everything else", "Every mixed app except chat and exclusions.") }
-    if inside(x, y, 338.0, 311.0, 45.0, 32.0) && m.sources.len() > PAGE {
+    if inside(x, y, 338.0, 311.0, 45.0, 32.0) && app_count(m) > slots(m) {
         return hint("Browse apps", "Scroll over names or use these arrows.")
     }
-    if m.mix.solo != "" && inside(x, y, 225.0, 311.0, 112.0, 32.0) {
+    if m.mix.solo != "" && inside(x, y, 261.0, 311.0, 74.0, 32.0) {
         return hint("Clear solo", "Restore the mix across all listening outputs.")
     }
     if row_at(m, x, y) is .Some(i) {
@@ -84,7 +84,7 @@ priv fn panel_hint(m: Model) -> Option<Hint> {
             return hint("${m.sources[i].name} · Signal level", "Blood follows the peak after listening gain.")
         }
         if x < 65.0 { return channel_hint(m, i, 0) }
-        if y < row_y(i - m.first) + 31.0 { return channel_hint(m, i, if x < 208.0 { 0 } else { 1 }) }
+        if y < row_y(app_position(m, i) - m.first) + 31.0 { return channel_hint(m, i, if x < 208.0 { 0 } else { 1 }) }
         if x >= 351.0 { return channel_hint(m, i, 4) }
         if x > 320.0 { return channel_hint(m, i, 3) }
         if x <= 259.0 { return channel_hint(m, i, 2) }
@@ -99,7 +99,7 @@ priv fn patch_hint(m: Model) -> Option<Hint> {
     let y = m.y
     if inside(x, y, 489.0, 12.0, 120.0, 40.0) { return hint("Switch scene", "Recall levels, routes and recording sends.") }
     if inside(x, y, 610.0, 12.0, 85.0, 40.0) { return hint("Mixer · Tab", "Return to the compact menu bar view.") }
-    if m.sources.len() > RACK && inside(x, y, 152.0, 70.0, 65.0, 35.0) { return hint("Browse sources", "Show more apps without changing the mix.") }
+    if app_count(m) > RACK && inside(x, y, 152.0, 70.0, 65.0, 35.0) { return hint("Browse sources", "Show more apps without changing the mix.") }
     if m.outputs.len() >= RACK && inside(x, y, 508.0, 70.0, 65.0, 35.0) { return hint("Browse outputs", "Scroll the device list. Recording stays visible.") }
     if row_at(m, x, y) is .Some(i) { return channel_hint(m, i, 5) }
     if rack_level_at(m, x, y) is .Some(i) { return output_hint(m, i, x < 544.0) }
@@ -128,6 +128,8 @@ priv fn patch_hint(m: Model) -> Option<Hint> {
 priv fn control_hint(m: Model) -> Option<Hint> {
     let x = m.x
     let y = m.y
+    if on_search(m, x, y) { return hint("Search apps · /", "Type a name. Escape clears the search.") }
+    if on_show_hidden(m, x, y) { return hint("Show hidden apps", "Restore active apps without changing playback.") }
     if on_pin(m, x, y) {
         let name = if m.view_id == PATCH { "patchbay" } else { "mixer" }
         if pinned(m) { return hint("Unpin $name", "Return to normal window behavior.") }

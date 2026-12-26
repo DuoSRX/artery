@@ -132,13 +132,13 @@ priv fn press_panel(mut m: Model, x: f32, y: f32) {
         return
     }
     if y >= 309.0 && y < row_y(0) {
-        if x > 338.0 && m.sources.len() > PAGE { app_scroll(mut m, x > 359.0) }
-        else if x > 215.0 && m.mix.solo != "" { m.mix.solo = "" }
+        if x > 338.0 && app_count(m) > slots(m) { app_scroll(mut m, x > 359.0) }
+        else if x >= 261.0 && x < 335.0 && m.mix.solo != "" { m.mix.solo = "" }
         return
     }
     if row_at(m, x, y) is .Some(i) {
         m.selected = i
-        let top = row_y(i - m.first)
+        let top = row_y(app_position(m, i) - m.first)
         if current(m).bypassed {
             if inside(x, y, 266.0, top + 9.0, 113.0, 46.0) { toggle_source(mut m) }
             else { popup(mut m, .Details, 20.0, top + 29.0) }
@@ -167,7 +167,7 @@ priv fn press_patch(mut m: Model, x: f32, y: f32) {
         return
     }
     if y < 106.0 {
-        if x < 219.0 && m.sources.len() > RACK { app_scroll(mut m, x >= 182.0) }
+        if x >= 152.0 && x < 215.0 && app_count(m) > RACK { app_scroll(mut m, x >= 182.0) }
         if x > 490.0 && m.outputs.len() >= RACK { device_scroll(mut m, x > 541.0) }
         return
     }
@@ -201,6 +201,7 @@ priv fn press_patch(mut m: Model, x: f32, y: f32) {
 
 priv fn context_menu(mut m: Model, x: f32, y: f32) {
     if m.menu.kind != .None || m.view_id == 0 { return }
+    m.searching = false
     m.drag = .None
     m.x = x
     m.y = y
@@ -223,8 +224,23 @@ priv fn press(mut m: Model, x: f32, y: f32) {
     m.y = y
     m.drag = .None
     m.dirty = true
+    let card = onboarding(m) && !has_banner(m)
     m.banner_until = 0
     if m.menu.kind != .None { menu_press(mut m, x, y); return }
+    if on_search(m, x, y) {
+        if search_open(m) && x >= 117.0 { m.searching = false; set_search(mut m, "") }
+        else { m.searching = true }
+        return
+    }
+    m.searching = false
+    if on_show_hidden(m, x, y) { show_hidden(mut m); return }
+    if card {
+        let p = onboarding_card(m)
+        if inside(x, y, p.x + p.width - 80.0, p.y + p.height * 0.5 - 13.0, 70.0, 26.0) {
+            dismiss_onboarding(mut m)
+            return
+        }
+    }
     if issue_at(m, x, y) is .Some(i) {
         m.selected = i
         focus(mut m)
@@ -307,7 +323,7 @@ priv fn scroll_slider(mut m: Model, x: f32, y: f32, dir: i32) -> bool {
         nudge_master(mut m, dir)
         return true
     }
-    if row_at(m, x, y) is .Some(i) && inside(x, y, APP_LEFT - 9.0, row_y(i - m.first) + 32.0, APP_RIGHT - APP_LEFT + 18.0, 26.0) {
+    if row_at(m, x, y) is .Some(i) && inside(x, y, APP_LEFT - 9.0, row_y(app_position(m, i) - m.first) + 32.0, APP_RIGHT - APP_LEFT + 18.0, 26.0) {
         m.selected = i
         set_level(mut m, stepped(m, current(m).level, dir))
         return true
@@ -347,7 +363,17 @@ priv fn wheel(mut m: Model, x: f32, y: f32, delta: f32) {
     else { app_scroll(mut m, delta < 0.0) }
 }
 
+// Synthetic events and snapshots have only a virtual key. Live key events
+// carry the character from the user's keyboard layout as well.
 priv fn key_down(mut m: Model, key: u32, mods: u32) {
+    let name = mixer.key_name(key)
+    let typed = if key == 49 { " " } else if key == 44 && (mods & 0x20000) != 0 { "?" }
+        else if key >= 82 && key <= 92 && name.starts_with("Pad ") { name[4..name.len()].clone() }
+        else if (mods & 0x20000) == 0 { name.lower() } else { name }
+    key_input(mut m, key, mods, if typed.len() == 1 { typed.byte(0).to_u32() } else { 0 })
+}
+
+priv fn key_input(mut m: Model, key: u32, mods: u32, typed: u32) {
     let command = (mods & 0x1e0000) == 0x100000
     let enter = key == 36 || key == 76
     let plus = key == 24 || key == 69
@@ -356,6 +382,24 @@ priv fn key_down(mut m: Model, key: u32, mods: u32) {
     if m.menu.kind == .Keys && m.menu.listening is .Some(action) {
         capture_binding(mut m, action, key, mods)
         return
+    }
+    if m.menu.kind == .None && (mods & 0x1c0000) == 0 {
+        if key == 53 && search_open(m) { m.searching = false; set_search(mut m, ""); return }
+        // Dedicated keypad level controls can leave an empty search.
+        if m.search == "" && (key == 69 || key == 78) { m.searching = false }
+        if m.searching {
+            if enter { m.searching = false }
+            else if key == 51 || key == 117 {
+                if m.search != "" { set_search(mut m, m.search[0..m.search.len() - 1].clone()) }
+            } else if m.search.len() < 64 && ((typed >= 'A' && typed <= 'Z') || (typed >= 'a' && typed <= 'z')
+                    || (typed >= '0' && typed <= '9') || typed == ' ') {
+                let bytes: [u8; 1] = [typed.to_u8()]
+                let next = "${m.search}${std.text.from_utf8_lossy(bytes)}"
+                set_search(mut m, next)
+            }
+            return
+        }
+        if typed == '/' && m.drag == .None { m.searching = true; return }
     }
     if command && key == 12 { m.quit = true; return } // Cmd-Q
     if command && key == 11 && m.enabled { toggle_enabled(mut m); return } // Cmd-B
@@ -428,8 +472,13 @@ priv fn key_down(mut m: Model, key: u32, mods: u32) {
     if key == 48 { switch_view(mut m, if m.view_id == PANEL { PATCH } else { PANEL }); return }
     if m.selected >= m.sources.len() { return }
     if key == 34 { popup(mut m, .Details, 110.0, 220.0); return }
-    if key == 125 && m.selected + 1 < m.sources.len() { m.selected += 1; focus(mut m) }
-    if key == 126 && m.selected > 0 { m.selected -= 1; focus(mut m) }
+    if key == 125 || key == 126 {
+        let pos = app_position(m, m.selected)
+        if key == 125 && pos + 1 < app_count(m) { m.selected = source_at(m, pos + 1) }
+        if key == 126 && pos > 0 { m.selected = source_at(m, pos - 1) }
+        focus(mut m)
+        return
+    }
     if current(m).bypassed {
         if enter { popup(mut m, .Details, 110.0, 220.0) }
         return

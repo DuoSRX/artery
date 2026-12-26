@@ -55,7 +55,7 @@ priv fn add_sources(mut m: Model, apps: [catalog.App], playing: bool) {
                     notify(mut m, "App restarted · review recording again")
                 }
             }
-            if changed || restarted || m.sources[i].playing != a.playing {
+            if changed || restarted || m.sources[i].playing != a.playing || m.sources[i].name != a.name {
                 m.sources[i].objects = a.processes.clone()
                 m.sources[i].pid = a.pid
                 m.sources[i].name = a.name.clone()
@@ -95,12 +95,18 @@ priv fn ingest_apps(mut m: Model, apps: [catalog.App]) {
         m.dirty = true
         m.selected = index_of(m.sources, id) ?? 0
         m.drag = .None
+        if m.menu.kind == .Chat || m.menu.kind == .Record { dismiss(mut m) }
+        neutral_if_missing(mut m)
+    }
+    refresh_apps(mut m)
+    focus(mut m)
+    // A rename can remove the selected app from a search without removing
+    // it from the catalog. Never retarget an open editor to the next result.
+    if m.sources.len() != n || (id != "" && (m.selected >= m.sources.len() || m.sources[m.selected].id != id)) {
         match m.menu.kind {
-            .Channel | .Details | .Tone | .Send | .Chat | .Trouble | .Record => dismiss(mut m),
+            .Channel | .Details | .Tone | .Send | .Trouble => dismiss(mut m),
             _ => {},
         }
-        neutral_if_missing(mut m)
-        focus(mut m)
     }
 }
 

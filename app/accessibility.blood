@@ -5,7 +5,7 @@ priv const A11Y_CLICK: u32 = 0
 priv const A11Y_DIAL: u32 = 1
 priv const A11Y_MASTER: u32 = 2
 priv const A11Y_CONTEXT: u32 = 3
-priv const A11Y_APP_BASE: u32 = 100
+priv const A11Y_APP_BASE: u32 = 1000
 priv const A11Y_OUT_BASE: u32 = 300
 priv const A11Y_SEND: u32 = 500
 priv const A11Y_TONE: u32 = 510
@@ -193,7 +193,47 @@ priv fn accessible_elements(m: Model) -> Vec<desk.Accessible> {
         x: record_x(m), y: record_y(m) - 15.0, w: record_width(m), h: 30.0
     })
 
+    if onboarding(m) && !has_banner(m) {
+        let p = onboarding_card(m)
+        out.push(desk.Accessible {
+            role: desk.ROLE_TEXT, label: "Click Bypassed to enable routing. Pick your chat app. Turn the dial.",
+            x: p.x, y: p.y, w: p.width - 83.0, h: p.height
+        })
+        out.push(desk.Accessible {
+            role: desk.ROLE_BUTTON, label: "Dismiss getting started",
+            x: p.x + p.width - 80.0, y: p.y + p.height * 0.5 - 13.0, w: 70.0, h: 26.0
+        })
+    }
+    let hy = header_y(m)
+    out.push(desk.Accessible {
+        role: desk.ROLE_BUTTON, label: if m.searching { "Searching apps" } else { "Search apps" },
+        value: m.search.clone(), x: search_x(m), y: hy - 12.0, w: if search_open(m) { 102.0 } else { 29.0 }, h: 24.0
+    })
+    if search_open(m) {
+        out.push(desk.Accessible { role: desk.ROLE_BUTTON, label: "Clear search", x: 117.0, y: hy - 12.0, w: 23.0, h: 24.0 })
+    }
+    if m.hidden_count > 0 {
+        out.push(desk.Accessible {
+            role: desk.ROLE_BUTTON, label: "Show ${m.hidden_count} hidden apps", x: show_x(m), y: hy - 12.0, w: 94.0, h: 24.0
+        })
+    }
+    if app_count(m) > slots(m) {
+        let ax: f32 = if board { 170.0 } else { 347.0 }
+        if m.first > 0 {
+            out.push(desk.Accessible { role: desk.ROLE_BUTTON, label: "Previous apps", x: ax - 9.0, y: hy - 11.0, w: 18.0, h: 22.0 })
+        }
+        if m.first + slots(m) < app_count(m) {
+            out.push(desk.Accessible { role: desk.ROLE_BUTTON, label: "Next apps", x: ax + 15.0, y: hy - 11.0, w: 18.0, h: 22.0 })
+        }
+    }
+
     if !board {
+        if trouble(m).is_some() {
+            out.push(desk.Accessible { role: desk.ROLE_BUTTON, label: "Check audio", x: 142.0, y: 315.0, w: 24.0, h: 26.0 })
+        }
+        if m.mix.solo != "" {
+            out.push(desk.Accessible { role: desk.ROLE_BUTTON, label: "Clear solo", x: 261.0, y: 315.0, w: 70.0, h: 26.0 })
+        }
         let dev = device_index(m.outputs, sc.output)
         let dev_name = if dev is .Some(i) { m.outputs[i].name.clone() } else if sc.output == "" { "No output" } else { "Unavailable" }
         out.push(desk.Accessible { role: desk.ROLE_POPUP, label: "Main output", value: dev_name, x: 19.0, y: 66.0, w: 177.0, h: 29.0 })
@@ -224,24 +264,31 @@ priv fn accessible_elements(m: Model) -> Vec<desk.Accessible> {
             value: if sc.lift { "Lift" } else { "Headset" },
             x: 278.0, y: 208.0, w: 102.0, h: 44.0
         })
-        for row in 0..PAGE {
-            let idx = m.first + row
-            if idx >= m.sources.len() { break }
+        for row in 0..slots(m) {
+            if m.first + row >= app_count(m) { break }
+            let idx = source_at(m, m.first + row)
             let src = m.sources[idx]
             let ch = mixer.channel(m.mix, src.id)
+            let pinned = m.mix.prefs.pinned_apps.contains(src.id)
             let y = row_y(row)
             out.push(desk.Accessible {
                 role: desk.ROLE_POPUP, label: "${src.name} details",
-                value: if mixer.tone_active(ch) { "Tone active" } else { "" },
+                value: if pinned && mixer.tone_active(ch) { "Pinned, tone active" }
+                    else if pinned { "Pinned" } else if mixer.tone_active(ch) { "Tone active" } else { "" },
                 x: 22.0, y: y + 4.0, w: 110.0, h: 24.0
             })
-            if !ch.bypassed {
+            if ch.bypassed {
                 out.push(desk.Accessible {
-                    role: desk.ROLE_POPUP, label: "${src.name} outputs", value: resolved_name(m, ch),
-                    x: 226.0, y: y + 4.0, w: 152.0, h: 24.0
+                    role: desk.ROLE_BUTTON, label: "Resume mixing ${src.name}",
+                    x: 271.0, y: y + 17.0, w: 103.0, h: 30.0
                 })
+                continue
             }
-            let state = if ch.bypassed { "Bypassed" } else if ch.muted { "Muted" } else { gain_label(m, ch) }
+            out.push(desk.Accessible {
+                role: desk.ROLE_POPUP, label: "${src.name} outputs", value: resolved_name(m, ch),
+                x: 248.0, y: y + 4.0, w: 130.0, h: 24.0
+            })
+            let state = if ch.muted { "Muted" } else { gain_label(m, ch) }
             out.push(desk.Accessible {
                 role: desk.ROLE_SLIDER, label: "${src.name} volume", value: state,
                 x: APP_LEFT, y: y + 32.0, w: APP_RIGHT - APP_LEFT, h: 26.0,
@@ -250,25 +297,27 @@ priv fn accessible_elements(m: Model) -> Vec<desk.Accessible> {
             out.push(desk.Accessible {
                 role: desk.ROLE_CHECKBOX, label: "Mute ${src.name}",
                 value: if ch.muted { "Muted" } else { "Unmuted" },
-                x: 298.0, y: y + 30.0, w: 30.0, h: 28.0
+                x: 351.0, y: y + 30.0, w: 28.0, h: 28.0
             })
             out.push(desk.Accessible {
                 role: desk.ROLE_CHECKBOX, label: "Solo ${src.name}",
                 value: if m.mix.solo == src.id { "Soloed" } else { "Off" },
-                x: 332.0, y: y + 30.0, w: 30.0, h: 28.0
+                x: 322.0, y: y + 30.0, w: 28.0, h: 28.0
             })
         }
         out.push(desk.Accessible { role: desk.ROLE_BUTTON, label: "Open patchbay", x: 16.0, y: 619.0, w: 168.0, h: 30.0 })
     } else {
         out.push(desk.Accessible { role: desk.ROLE_BUTTON, label: "Mixer", x: 613.0, y: 17.0, w: 80.0, h: 30.0 })
         for row in 0..RACK {
-            let idx = m.first + row
-            if idx >= m.sources.len() { break }
+            if m.first + row >= app_count(m) { break }
+            let idx = source_at(m, m.first + row)
             let src = m.sources[idx]
             let ch = mixer.channel(m.mix, src.id)
+            let pinned = m.mix.prefs.pinned_apps.contains(src.id)
             let y = rack_y(row)
             out.push(desk.Accessible {
                 role: desk.ROLE_POPUP, label: "${src.name} details",
+                value: if pinned { "Pinned" } else { "" },
                 x: 25.0, y: y - 27.0, w: 171.0, h: 26.0, action: A11Y_CONTEXT
             })
             out.push(desk.Accessible {
@@ -310,9 +359,9 @@ priv fn handle_a11y(mut m: Model, kind: u32, action: u32, x: f32, y: f32) {
     if kind == desk.A11Y_PRESS {
         if action == A11Y_CONTEXT { context_menu(mut m, x, y); return }
         if action == A11Y_DIAL { adjust_dial(mut m, 0); return }
-        if action >= A11Y_APP_BASE && action < A11Y_OUT_BASE {
+        if action >= A11Y_APP_BASE {
             let idx = (action - A11Y_APP_BASE).to_u64()
-            if idx < m.sources.len() { m.selected = idx; focus(mut m); m.dirty = true }
+            if visible_row(m, idx).is_some() { m.selected = idx; focus(mut m); m.dirty = true }
             return
         }
         press(mut m, x, y)
@@ -326,9 +375,9 @@ priv fn handle_a11y(mut m: Model, kind: u32, action: u32, x: f32, y: f32) {
         nudge_master(mut m, dir)
     } else if action == A11Y_SEND {
         nudge_send(mut m, dir)
-    } else if action >= A11Y_APP_BASE && action < A11Y_OUT_BASE {
+    } else if action >= A11Y_APP_BASE {
         let idx = (action - A11Y_APP_BASE).to_u64()
-        if idx < m.sources.len() {
+        if visible_row(m, idx).is_some() {
             m.selected = idx
             focus(mut m)
             set_level(mut m, stepped(m, current(m).level, dir))

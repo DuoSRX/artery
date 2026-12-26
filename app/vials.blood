@@ -22,12 +22,12 @@ priv fn create_vials() -> Vials {
 // Reset motion when a different app or output moves under a meter or fader
 // after a scroll or a catalog change. Equal lists need no allocations on a steady frame.
 priv fn sync_vials(mut v: Vials, m: Model) -> bool {
-    let start = std.num.min(m.first, m.sources.len())
-    let end = std.num.min(start + slots(m), m.sources.len())
+    let start = std.num.min(m.first, app_count(m))
+    let end = std.num.min(start + slots(m), app_count(m))
     let src_changed = v.sources.len() != end - start
     if !src_changed {
         for i in start..end {
-            if v.sources[i - start] != m.sources[i].id { src_changed = true; break }
+            if v.sources[i - start] != m.sources[source_at(m, i)].id { src_changed = true; break }
         }
     }
     let out_changed = v.outputs.len() != m.outputs.len() || v.out_first != m.out_first
@@ -43,7 +43,7 @@ priv fn sync_vials(mut v: Vials, m: Model) -> bool {
     if src_changed {
         v.flows.clear()
         v.sources.clear()
-        for i in start..end { v.sources.push(m.sources[i].id.clone()) }
+        for i in start..end { v.sources.push(m.sources[source_at(m, i)].id.clone()) }
     }
     if out_changed {
         v.outputs.clear()

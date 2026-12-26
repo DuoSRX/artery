@@ -11,7 +11,7 @@ priv const BUS_RIGHT: f32 = 560.0
 priv const FROM_X: f32 = 207.0
 priv const TO_X: f32 = 509.0
 priv const OPTION_H: f32 = 30.0
-priv const MAX_OPTIONS: u64 = 8
+priv const MAX_OPTIONS: u64 = 9
 
 priv fn row_y(row: u64) -> f32 { 344.0 + row.to_f32() * 64.0 }
 priv fn rack_y(row: u64) -> f32 { 139.0 + row.to_f32() * 74.0 }
@@ -66,8 +66,8 @@ priv fn on_pin(m: Model, x: f32, y: f32) -> bool {
 
 priv fn row_at(m: Model, x: f32, y: f32) -> Option<u64> {
     for row in 0..slots(m) {
-        let i = m.first + row
-        if i >= m.sources.len() { break }
+        if m.first + row >= app_count(m) { break }
+        let i = source_at(m, m.first + row)
         if m.view_id == PATCH {
             if inside(x, y, 21.0, rack_y(row) - 31.0, 201.0, 62.0) { return .Some(i) }
         } else if inside(x, y, 12.0, row_y(row), 372.0, 64.0) { return .Some(i) }
@@ -96,7 +96,7 @@ priv fn option_count(m: Model, kind: Menu) -> u64 {
         .OutputActions => 3,
         .Channel => m.outputs.len() + 2,
         .Chat => m.sources.len() + (if index_of(m.sources, "com.hnc.Discord").is_some() { 0 } else { 1 }),
-        .Details => if current(m).bypassed { 1 } else { 7 },
+        .Details => if current(m).bypassed { 1 } else { 9 },
         .Options | .Playback | .Keys | .Guide => 0,
         .Outputs | .Trouble | .Reset | .Access | .Record | .Send | .Tone | .None => 0,
     }
@@ -109,6 +109,7 @@ priv fn popup(mut m: Model, kind: Menu, left: f32, top: f32) {
     let h = 12.0 + std.num.min(option_count(m, kind), MAX_OPTIONS).to_f32() * OPTION_H
     let x = std.f32.clamp(left, 10.0, width(m).to_f32() - w - 10.0)
     let y = std.f32.clamp(top, 10.0, height(m).to_f32() - h - 10.0)
+    m.searching = false
     m.menu = Popup { kind, x, y, width: w, height: h }
     if settings_page(kind) || kind == .Guide {
         m.key_problem = ""
@@ -165,10 +166,12 @@ priv fn routed(m: Model, index: u64, ch: mixer.Channel) -> bool {
 }
 
 priv fn app_scroll(mut m: Model, forward: bool) {
-    if forward && m.first + slots(m) < m.sources.len() { m.first += 1 }
+    let count = app_count(m)
+    if count == 0 { return }
+    if forward && m.first + slots(m) < count { m.first += 1 }
     if !forward && m.first > 0 { m.first -= 1 }
-    if m.first > m.selected { m.selected = m.first }
-    if m.first + slots(m) <= m.selected { m.selected = m.first + slots(m) - 1 }
+    let last = std.num.min(count, m.first + slots(m)) - 1
+    m.selected = source_at(m, std.num.clamp(app_position(m, m.selected), m.first, last))
     m.dirty = true
 }
 
@@ -176,4 +179,22 @@ priv fn device_scroll(mut m: Model, forward: bool) {
     if forward && m.out_first + RACK - 1 < m.outputs.len() { m.out_first += 1 }
     if !forward && m.out_first > 0 { m.out_first -= 1 }
     m.dirty = true
+}
+
+priv fn header_y(m: Model) -> f32 { if m.view_id == PATCH { 88.0 } else { 328.0 } }
+priv fn show_x(m: Model) -> f32 { if m.view_id == PATCH { 217.0 } else { 166.0 } }
+priv fn search_open(m: Model) -> bool { m.searching || m.search != "" }
+priv fn search_x(m: Model) -> f32 { if search_open(m) { 15.0 } else { 111.0 } }
+
+priv fn on_search(m: Model, x: f32, y: f32) -> bool {
+    inside(x, y, search_x(m), header_y(m) - 13.0, 140.0 - search_x(m), 26.0)
+}
+
+priv fn on_show_hidden(m: Model, x: f32, y: f32) -> bool {
+    m.hidden_count > 0 && inside(x, y, show_x(m), header_y(m) - 13.0, 94.0, 26.0)
+}
+
+priv fn onboarding_card(m: Model) -> Popup {
+    if m.view_id == PATCH { Popup { x: 20.0, y: 473.0, width: 676.0, height: 36.0 } }
+    else { Popup { x: 14.0, y: 539.0, width: 368.0, height: 65.0 } }
 }

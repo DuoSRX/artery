@@ -158,8 +158,9 @@ priv fn draw_sheet(c: u64, m: Model) needs { paint.Native } {
 priv fn overlay(mut s: Surface, m: Model) needs { paint.Native } {
     let c = s.canvas
     let help = hint_at(m)
-    if m.menu.kind == .None && !has_banner(m) && help.is_none() { return }
+    if m.menu.kind == .None && !has_banner(m) && help.is_none() && !onboarding(m) { return }
     paint.replace_pixels(c, s.frame)
+    if onboarding(m) && m.menu.kind == .None && !has_banner(m) { draw_onboarding(c, m) }
     if m.menu.kind != .None {
         if m.menu.kind == .Guide { draw_guide(c, m) }
         else if settings_page(m.menu.kind) { draw_settings(c, m) }
@@ -209,4 +210,23 @@ priv fn draw(mut s: Surface, m: Model, seconds: f32) needs { paint.Native } {
     else { panel(mut s, m, seconds) }
     if s.vials.clock == before && seconds != before { s.vials.clock = -1.0 }
     overlay(mut s, m)
+}
+
+priv fn draw_onboarding(c: u64, m: Model) needs { paint.Native } {
+    let p = onboarding_card(m)
+    let cy = p.y + p.height * 0.5
+    let dx = p.x + p.width - 80.0
+    popover_base(c, m, p)
+    if m.view_id == PATCH {
+        label(c, p.x + 14.0, cy, 570.0, "1. Click Bypassed → Enable routing     2. Pick your chat app     3. Turn the dial", 12.0, 1, INK)
+    } else {
+        for i in 0..3 {
+            let y = cy + (i.to_f32() - 1.0) * 18.0
+            let step = if i == 0 { "Click Bypassed → Enable routing" } else if i == 1 { "Pick your chat app" } else { "Turn the dial" }
+            center(c, p.x + 19.0, y, 16.0, "${i + 1}", 11.5, 3, 0xffff9986)
+            label(c, p.x + 34.0, y, 245.0, step, 12.0, if i == 0 { 1 } else { 0 }, INK)
+        }
+    }
+    chip(c, m, dx, cy - 13.0, 70.0, 26.0, over(m, dx, cy - 13.0, 70.0, 26.0), false)
+    center(c, dx + 35.0, cy, 65.0, "Dismiss", 12.0, 1, INK)
 }

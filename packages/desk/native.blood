@@ -37,6 +37,7 @@ pub extern service Native {
     priv fn ask(obj: u64, sel: u64) -> bool = "objc_msgSend"
     priv fn flag(obj: u64, sel: u64, on: bool) = "objc_msgSend"
     priv fn code(obj: u64, sel: u64) -> u16 = "objc_msgSend"
+    priv fn character(obj: u64, sel: u64, index: u64) -> u16 = "objc_msgSend"
     priv fn num(obj: u64, sel: u64) -> f64 = "objc_msgSend"
     priv fn from_num(obj: u64, sel: u64, v: f64) -> u64 = "objc_msgSend"
     priv fn from_text(obj: u64, sel: u64, s: std.ffi.CStr) -> u64 = "objc_msgSend"
@@ -125,7 +126,6 @@ priv const KEYS: u64 = 33 // one Carbon reference per action, immediately before
 priv const SLOTS: u64 = KEYS + HOTKEY_COUNT
 
 priv const RING: u64 = 64
-priv const EVENT_BYTES: u64 = 24
 
 priv fn get(host: u64, slot: u64) -> u64 needs { Native } {
     let out: [u64; 1] = [0]
@@ -138,21 +138,21 @@ priv fn set(host: u64, slot: u64, value: u64) needs { Native } {
     let _ = Native.store(host + slot * 8, source, 8)
 }
 
-priv fn host_alloc() -> u64 needs { Native } { Native.alloc(SLOTS * 8 + RING * EVENT_BYTES, 1) }
+priv fn host_alloc() -> u64 needs { Native } { Native.alloc(SLOTS * 8 + RING * std.mem.size_of<Event>(), 1) }
 
 // Event queue ---------------------------------------------------------------------------------
 
-priv fn ring_at(host: u64, index: u64) -> u64 { host + SLOTS * 8 + (index % RING) * EVENT_BYTES }
+priv fn ring_at(host: u64, index: u64) -> u64 { host + SLOTS * 8 + (index % RING) * std.mem.size_of<Event>() }
 
 priv fn ring_get(host: u64, index: u64) -> Event needs { Native } {
     let out: [Event; 1] = [Event {}]
-    let _ = Native.load_event(mut out, ring_at(host, index), EVENT_BYTES)
+    let _ = Native.load_event(mut out, ring_at(host, index), std.mem.size_of<Event>())
     out[0]
 }
 
 priv fn ring_set(host: u64, index: u64, e: Event) needs { Native } {
     let source: [Event; 1] = [e]
-    let _ = Native.store_event(ring_at(host, index), source, EVENT_BYTES)
+    let _ = Native.store_event(ring_at(host, index), source, std.mem.size_of<Event>())
 }
 
 /// Queues `e`. Consecutive hovers and drags keep only the newest, and scrolls add up, so a slow

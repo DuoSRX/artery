@@ -7,6 +7,20 @@ priv fn snapshot(kind: str, path: str) -> bool needs { paint.Native, catalog.Nat
     if kind == "dmg" { return dmg_background(path) }
     if kind == "motion" { return preview_frames(path) }
     let m = demo()
+    if kind == "onboarding" || kind == "patch-onboarding" {
+        m.preview = false
+        m.mix.prefs.onboarding_dismissed = false
+        for a in mut m.sources { a.peak = 0.0; a.input_peak = 0.0 }
+        if kind == "patch-onboarding" { switch_view(mut m, PATCH) }
+    }
+    if kind == "details" { context_menu(mut m, 103.0, row_y(3) + 15.0) }
+    if kind == "search" || kind == "patch-search" {
+        organize_app(mut m, "game", true)
+        organize_app(mut m, "video", false)
+        if kind == "patch-search" { switch_view(mut m, PATCH) }
+        set_search(mut m, "i")
+        m.searching = true
+    }
     if kind == "hud" || kind == "app-hud" {
         let canvas = paint.create(324, 74, 2.0)
         if canvas == 0 { return false }
@@ -23,6 +37,7 @@ priv fn snapshot(kind: str, path: str) -> bool needs { paint.Native, catalog.Nat
     }
     if kind == "inventory" {
         m = Model { mix: mixer.defaults() }
+        m.mix.prefs.onboarding_dismissed = true
         refresh_catalog(mut m)
     }
     if kind == "enabled" || kind == "bypassed" || kind == "access" {

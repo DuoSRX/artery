@@ -83,7 +83,9 @@ priv fn on_input(this: u64, _cmd: u64, event: u64) {
         }
         let e = Event { kind, mods: (call(event, c"modifierFlags") & 0xffff_ffff).to_u32() }
         if kind == KEY {
-            push(host, Event { key: Native.code(event, sel(c"keyCode")).to_u32(), ..e })
+            let chars = call(event, c"charactersIgnoringModifiers")
+            let character = if call(chars, c"length") == 1 { Native.character(chars, sel(c"characterAtIndex:"), 0).to_u32() } else { 0 }
+            push(host, Event { key: Native.code(event, sel(c"keyCode")).to_u32(), character, ..e })
             return
         }
         if call(event, c"type") == 9 {

@@ -8,12 +8,13 @@ priv fn wire_strength(m: Model, ch: mixer.Channel, idx: u64) -> f32 {
 
 priv fn wire_list(m: Model) -> Vec<liquid.Cable> {
     let cables: Vec<liquid.Cable> = []
-    let last = std.num.min(m.first + RACK, m.sources.len())
+    let last = std.num.min(m.first + RACK, app_count(m))
     let ports = std.num.min(RACK - 1, m.outputs.len())
-    for i in m.first..last {
+    for pos in m.first..last {
+        let i = source_at(m, pos)
         let a = m.sources[i]
         let ch = mixer.channel(m.mix, a.id)
-        let y = rack_y(i - m.first)
+        let y = rack_y(pos - m.first)
         let loudest = listen_gain(m, ch)
         for port in 0..(ports + 1) {
             let idx = if port == ports { m.outputs.len() } else { m.out_first + port }
@@ -71,13 +72,15 @@ priv fn pulse_line(c: u64) needs { paint.Native } {
     for i in 0..9 { paint.line(c, x[i], y[i], x[i + 1], y[i + 1], 1.1, 0xffeb3933) }
 }
 
-priv fn rack_source(c: u64, m: Model, i: u64) needs { paint.Native } {
+priv fn rack_source(c: u64, m: Model, pos: u64) needs { paint.Native } {
+    let i = source_at(m, pos)
     let a = m.sources[i]
     let ch = mixer.channel(m.mix, a.id)
-    let y = rack_y(i - m.first)
+    let y = rack_y(pos - m.first)
     let connected = ch.record || (ch.listen && destination(m, ch).is_some())
     node(c, m, 24.0, y, false, m.selected == i, over(m, 22.0, y - 31.0, 195.0, 62.0))
     source_icon(c, a, 36.0, y - 18.0, 20.0)
+    app_pin(c, m, a.id, 36.0, y - 18.0)
     if ch.bypassed {
         label(c, 63.0, y - 7.5, 132.0, a.name, 13.5, 1, secondary(m))
         label(c, 37.0, y + 13.0, 152.0, "Bypassed", 11.5, 0, secondary(m))
@@ -136,23 +139,23 @@ priv fn board(mut s: Surface, m: Model, seconds: f32) needs { paint.Native } {
     paint.replace_pixels(c, s.frame)
     heading(c, m)
     paint.line(c, 0.0, 64.0, 716.0, 64.0, 0.75, divider(m))
-    label(c, 24.0, 88.0, 150.0, "SOURCES", 11.0, 3, secondary(m))
+    app_header(c, m)
     chip(c, m, 593.0, 74.0, 99.0, 27.0, m.menu.kind == .None && on_outputs(m, m.x, m.y), false)
     glyph(c, 609.0, 88.0, 14.0, "slider.horizontal.3", secondary(m))
     right(c, 678.0, 88.0, 59.0, "OUTPUTS", 11.0, 3, secondary(m))
     pulse_line(c)
-    if m.sources.len() > RACK { draw_pages(c, 170.0, 88.0, m.first > 0, m.first + RACK < m.sources.len()) }
+    if app_count(m) > RACK { draw_pages(c, 170.0, 88.0, m.first > 0, m.first + RACK < app_count(m)) }
     if m.outputs.len() >= RACK { draw_pages(c, 528.0, 88.0, m.out_first > 0, m.out_first + RACK - 1 < m.outputs.len()) }
-    let end = std.num.min(m.first + RACK, m.sources.len())
-    for i in m.first..end { rack_source(c, m, i) }
+    let end = std.num.min(m.first + RACK, app_count(m))
+    for pos in m.first..end { rack_source(c, m, pos) }
     let count = std.num.min(m.outputs.len(), RACK - 1)
     for j in 0..count { rack_output(c, m, j, m.out_first + j) }
     rack_output(c, m, count, m.outputs.len())
-    if m.sources.len() == 0 { empty_state(c, m, 252.0, 277.0) }
+    if app_count(m) == 0 { empty_state(c, m, 252.0, 277.0) }
     let guide = if m.recording { "Recording selected sources  ·  Listening controls only change what you hear" }
         else if m.drag == .Cable { "Release on an output to toggle the connection" }
         else { "Drag a source to an output, or select both to toggle a route" }
-    center(c, 358.0, 491.5, 680.0, guide, 12.0, 0, secondary(m))
+    if !onboarding(m) { center(c, 358.0, 491.5, 680.0, guide, 12.0, 0, secondary(m)) }
     paint.line(c, 0.0, 514.0, 716.0, 514.0, 0.75, divider(m))
     let ch = current(m)
     let active = ch.listen && !ch.muted && (m.mix.solo == "" || m.mix.solo == ch.id)
@@ -175,10 +178,11 @@ priv fn board(mut s: Surface, m: Model, seconds: f32) needs { paint.Native } {
         thumb(mut s, OUT_LEFT, OUT_RIGHT, out_y(m, j) + 14.0, o.level, false, !o.muted)
     }
     let calm = effective_reduce_motion(m)
-    for i in m.first..end {
+    for pos in m.first..end {
+        let i = source_at(m, pos)
         let source = mixer.channel(m.mix, m.sources[i].id)
         if source.bypassed || direct(m, source) { continue }
-        vial(mut s.vials, mut s.frame, s.base.w, 36.0, rack_y(i - m.first) + 13.5, 152.0, 17.0,
+        vial(mut s.vials, mut s.frame, s.base.w, 36.0, rack_y(pos - m.first) + 13.5, 152.0, 17.0,
              if source.muted { 0.0 } else { source_peak(m.sources[i]) }, seconds, calm)
     }
     vial(mut s.vials, mut s.frame, s.base.w, 526.0, out_y(m, count) + 13.5, 157.0, 17.0, recorded_peak(m), seconds, calm)

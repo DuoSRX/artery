@@ -266,3 +266,21 @@ test "v1 channel routes migrate, deduplicate in order and keep the downgrade UID
     saved.prefs.scenes[0].channels[0].outputs = ["phones", "phones"]
     assert !valid(saved.prefs)
 }
+
+test "version one app visibility lists round trip with bounded unique identifiers" {
+    let m = defaults()
+    m.prefs.pinned_apps = ["com.chat"]
+    m.prefs.hidden_apps = ["com.music"]
+    m.prefs.onboarding_dismissed = true
+    let .Some(saved) = decode(std.json.encode(m.prefs)) else { assert false; return }
+    assert saved.prefs.version == 1 && saved.prefs.onboarding_dismissed
+    assert saved.prefs.pinned_apps[0] == "com.chat" && saved.prefs.hidden_apps[0] == "com.music"
+    m.prefs.pinned_apps.push("com.chat")
+    assert !valid(m.prefs)
+    m.prefs.pinned_apps.clear()
+    m.prefs.hidden_apps = [""]
+    assert !valid(m.prefs)
+    m.prefs.hidden_apps.clear()
+    for i in 0..257 { m.prefs.hidden_apps.push("app-$i") }
+    assert !valid(m.prefs)
+}

@@ -55,10 +55,10 @@ priv fn issue_help(a: Source) -> Hint {
 }
 
 priv fn issue_at(m: Model, x: f32, y: f32) -> Option<u64> {
-    if m.view_id == PANEL && inside(x, y, 113.0, 313.0, 97.0, 30.0) { return trouble(m) }
+    if m.view_id == PANEL && inside(x, y, 142.0, 313.0, 24.0, 30.0) { return trouble(m) }
     let .Some(i) = row_at(m, x, y) else { return .None }
     if !source_error(m, i) { return .None }
-    let row = i - m.first
+    let row = app_position(m, i) - m.first
     let hit = if m.view_id == PANEL { inside(x, y, 139.0, row_y(row) + 3.0, 76.0, 28.0) }
         else { inside(x, y, 122.0, rack_y(row) - 22.0, 75.0, 28.0) }
     if hit { .Some(i) } else { .None }

@@ -65,8 +65,12 @@ priv struct Model {
     visual: desk.VisualPrefs = desk.VisualPrefs {}
     sources: Vec<Source> = []
     outputs: Vec<Output> = []
-    selected: u64 = 0
-    first: u64 = 0
+    selected: u64 = 0        // source index, even when the visible order changes
+    first: u64 = 0           // position in the visible app list
+    visible: Vec<u64> = []
+    hidden_count: u64 = 0
+    search: str = ""
+    searching: bool = false
     out_first: u64 = 0
     view_id: u32 = PANEL
     menu: Popup = Popup {}
@@ -116,7 +120,18 @@ priv fn effective_reduce_motion(m: Model) -> bool { m.visual.reduce_motion || m.
 
 priv fn width(m: Model) -> u32 { if m.view_id == PATCH { PATCH_W } else { PANEL_W } }
 priv fn height(m: Model) -> u32 { if m.view_id == PATCH { PATCH_H } else { PANEL_H } }
-priv fn slots(m: Model) -> u64 { if m.view_id == PATCH { RACK } else { PAGE } }
+priv fn onboarding(m: Model) -> bool { !m.preview && !m.enabled && !m.mix.prefs.onboarding_dismissed }
+
+priv fn slots(m: Model) -> u64 {
+    if m.view_id == PATCH { RACK } else if onboarding(m) { PAGE - 1 } else { PAGE }
+}
+
+priv fn dismiss_onboarding(mut m: Model) {
+    m.mix.prefs.onboarding_dismissed = true
+    m.changed = true
+    m.dirty = true
+    focus(mut m)
+}
 
 priv fn pinned(m: Model) -> bool {
     if m.view_id == PATCH { m.mix.prefs.pin_patchbay } else { m.mix.prefs.pin_mixer }
@@ -138,15 +153,6 @@ priv fn notify(mut m: Model, value: str) {
 
 priv fn has_banner(m: Model) -> bool { m.now < m.banner_until && m.banner != "" }
 
-priv fn focus(mut m: Model) {
-    let n = slots(m)
-    if m.selected >= m.sources.len() { m.selected = 0 }
-    if m.first > m.selected { m.first = m.selected }
-    if m.selected >= m.first + n { m.first = m.selected + 1 - n }
-    if m.sources.len() < n { m.first = 0 }
-    else { m.first = std.num.min(m.first, m.sources.len() - n) }
-}
-
 priv fn dismiss(mut m: Model) {
     if m.menu.kind == .Record {
         m.record_plan.clear()
@@ -162,6 +168,7 @@ priv fn switch_view(mut m: Model, next: u32) {
     cancel_hint(mut m)
     dismiss(mut m)
     m.view_id = next
+    m.searching = false
     m.x = -1.0
     m.y = -1.0
     m.dirty = true
@@ -250,7 +257,8 @@ priv fn chat_index(m: Model) -> Option<u64> {
 }
 
 priv fn trouble(m: Model) -> Option<u64> {
-    for i in 0..m.sources.len() {
+    for pos in 0..app_count(m) {
+        let i = source_at(m, pos)
         if source_error(m, i) { return .Some(i) }
     }
     .None
@@ -315,6 +323,7 @@ priv fn toggle_enabled(mut m: Model) {
         dismiss(mut m)
     }
     m.enabled = !m.enabled
+    if m.enabled && !m.mix.prefs.onboarding_dismissed { dismiss_onboarding(mut m) }
     m.mix.duck = balance.neutral_duck()
     m.mix.position = 0
     m.mix.solo = ""
@@ -327,6 +336,8 @@ priv fn toggle_enabled(mut m: Model) {
 
 priv fn demo() -> Model {
     let m = Model { mix: mixer.defaults(), preview: true }
+    // Demo fixtures also render the live switch for screenshots.
+    m.mix.prefs.onboarding_dismissed = true
     m.outputs = [
         Output { uid: "pods", name: "AirPods Pro", rate: 48000, primary: true },
         Output { uid: "builtin", name: "MacBook Pro", rate: 48000 },

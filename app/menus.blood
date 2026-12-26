@@ -50,7 +50,10 @@ priv fn choice(m: Model, kind: Menu, i: u64) -> Choice {
             3 => Choice { label: "Recording level…", symbol: "slider.horizontal.3" },
             4 => Choice { label: "Bypass this app", symbol: "arrow.right.circle" },
             5 => Choice { label: "EQ / Tone…", checked: mixer.tone_active(ch), symbol: "waveform" },
-            _ => Choice { label: "Reset this app", symbol: "arrow.uturn.backward" },
+            6 => Choice { label: "Reset this app", symbol: "arrow.uturn.backward" },
+            7 => if m.mix.prefs.pinned_apps.contains(ch.id) { Choice { label: "Unpin", symbol: "pin.slash" } }
+                else { Choice { label: "Pin to top", symbol: "pin" } },
+            _ => Choice { label: "Hide from mixer", symbol: "eye.slash" },
         },
         _ => Choice { label: "" },
     }
@@ -165,6 +168,7 @@ priv fn choose_detail(mut m: Model, i: u64) {
         },
         3 => { popup(mut m, .Send, 0.0, 0.0); return },
         5 => { popup(mut m, .Tone, 0.0, 0.0); return },
+        7 | 8 => { organize_app(mut m, ch.id, i == 8); return },
         _ => {
             if m.recording { notify(mut m, "Stop recording to reset an app"); return }
             ch = mixer.Channel { id: ch.id.clone() }

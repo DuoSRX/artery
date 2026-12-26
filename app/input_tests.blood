@@ -855,3 +855,60 @@ test "context clicks never drag and output actions expire on device changes" {
     ingest_devices(mut m, [])
     assert m.menu.kind == .None
 }
+
+test "first-run guidance dismisses without enabling and stays dismissed after bypass" {
+    let m = Model { mix: mixer.defaults() }
+    assert onboarding(m) && accessible_elements(m).any({ el => el.label == "Dismiss getting started" })
+    let p = onboarding_card(m)
+    click(mut m, p.x + p.width - 45.0, p.y + p.height * 0.5)
+    assert !onboarding(m) && m.changed && !m.enabled && slots(m) == PAGE
+    let live = Model { mix: mixer.defaults() }
+    toggle_enabled(mut live)
+    toggle_enabled(mut live)
+    assert !onboarding(live) && live.changed && live.mix.prefs.onboarding_dismissed
+}
+
+test "pin and hide reorder both views while keeping chat, outputs and recording intact" {
+    let m = demo()
+    context_menu(mut m, 160.0, row_y(1) + 15.0)
+    assert accessible_elements(m).len() == 9
+    choose(mut m, 7)
+    assert m.selected == 1 && row_at(m, 80.0, row_y(0) + 10.0) == .Some(1)
+    assert choice(m, .Details, 7).label == "Unpin"
+    click(mut m, 366.0, row_y(0) + 42.0)
+    assert current(m).muted && current(m).id == "com.hnc.Discord"
+    mute(mut m)
+    switch_view(mut m, PATCH)
+    assert row_at(m, FROM_X, rack_y(0)) == .Some(1)
+    let before = std.json.encode(mixer.scene(m.mix))
+    context_menu(mut m, FROM_X, rack_y(0))
+    choose(mut m, 8)
+    assert app_count(m) == 4 && m.sources.len() == 5 && m.hidden_count == 1 && can_balance(m)
+    assert !accessible_elements(m).any({ el => el.label == "Discord details" })
+    assert std.json.encode(mixer.scene(m.mix)) == before && recorded_peak(m) == 0.84
+    ask_record(mut m)
+    assert m.record_choices.contains("com.hnc.Discord")
+    dismiss(mut m)
+    click(mut m, show_x(m) + 40.0, header_y(m))
+    assert app_count(m) == 5 && m.hidden_count == 0 && source_at(m, 0) == 1
+}
+
+test "search consumes letters and digits, follows the keyboard layout and handles no results" {
+    let m = demo()
+    app_scroll(mut m, true)
+    key_down(mut m, 44, 0)
+    key_down(mut m, 1, 0x20000)
+    key_down(mut m, 35, 0)
+    handle(mut m, desk.Event { kind: desk.KEY, key: 46, character: 111 })
+    assert m.search == "Spo" && app_count(m) == 1 && m.selected == 2 && m.first == 0
+    assert !current(m).muted && m.mix.solo == "" && m.menu.kind == .None
+    key_down(mut m, 49, 0)
+    key_down(mut m, 29, 0)
+    assert m.search == "Spo 0" && current(m).id == "" && row_at(m, 80.0, row_y(0)).is_none()
+    key_down(mut m, 51, 0)
+    key_down(mut m, 51, 0)
+    key_down(mut m, 36, 0)
+    assert !m.searching && current(m).id == "music" && m.menu.kind == .None
+    key_down(mut m, 53, 0)
+    assert m.search == "" && app_count(m) == 5 && m.view_id == PANEL
+}

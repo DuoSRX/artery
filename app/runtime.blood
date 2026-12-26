@@ -36,7 +36,10 @@ priv fn handle(mut m: Model, event: desk.Event) {
         4 => release(mut m, event.x, event.y),
         5 => hover(mut m, event.x, event.y),
         6 => wheel(mut m, event.x, event.y, event.delta),
-        7 => key_down(mut m, event.key, event.mods),
+        7 => {
+            if event.character == 0 { key_down(mut m, event.key, event.mods) }
+            else { key_input(mut m, event.key, event.mods, event.character) }
+        },
         8 => switch_view(mut m, 0),
         9 => { m.quit = true },
         10 => adjust_dial(mut m, -5),
