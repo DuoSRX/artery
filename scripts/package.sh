@@ -68,11 +68,32 @@ if [ "$NOTARIZE" = "1" ]; then
 fi
 
 # Build the compressed DMG from the exact verified (and stapled) app bundle.
-ln -s /Applications "$tmp/image/Applications"
-if diskutil image create from --help >/dev/null 2>&1; then
-    diskutil image create from --format UDZO --volumeName Artery "$tmp/image" "$tmp/$BASE.dmg"
+DMG_SETTINGS="${DMG_SETTINGS:-scripts/dmg-settings.py}"
+if [ -f "$DMG_SETTINGS" ] && (command -v dmgbuild >/dev/null 2>&1 || command -v uvx >/dev/null 2>&1); then
+    "$bin/Artery" --render dmg "$tmp/background@2x.png"
+    sips -z 400 660 "$tmp/background@2x.png" --out "$tmp/background.png" >/dev/null
+    tiffutil -cathidpicheck "$tmp/background.png" "$tmp/background@2x.png" -out "$tmp/background.tiff" >/dev/null
+    if command -v dmgbuild >/dev/null 2>&1; then
+        dmgbuild -s "$DMG_SETTINGS" \
+            -D "app=$app" \
+            -D "icon=$app/Contents/Resources/Artery.icns" \
+            -D "background=$tmp/background.tiff" \
+            "Artery" "$tmp/$BASE.dmg"
+    else
+        uvx --from dmgbuild dmgbuild -s "$DMG_SETTINGS" \
+            -D "app=$app" \
+            -D "icon=$app/Contents/Resources/Artery.icns" \
+            -D "background=$tmp/background.tiff" \
+            "Artery" "$tmp/$BASE.dmg"
+    fi
 else
-    hdiutil create -quiet -srcfolder "$tmp/image" -volname Artery -format UDZO "$tmp/$BASE.dmg"
+    echo "Warning: dmgbuild not found; building plain DMG (install with 'pip install dmgbuild')." >&2
+    ln -s /Applications "$tmp/image/Applications"
+    if diskutil image create from --help >/dev/null 2>&1; then
+        diskutil image create from --format UDZO --volumeName Artery "$tmp/image" "$tmp/$BASE.dmg"
+    else
+        hdiutil create -quiet -srcfolder "$tmp/image" -volname Artery -format UDZO "$tmp/$BASE.dmg"
+    fi
 fi
 
 if [ "$SIGN_IDENTITY" = "-" ]; then

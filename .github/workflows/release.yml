@@ -39,6 +39,12 @@ jobs:
       - name: Run release tests
         run: make test
 
+      - name: Install dmgbuild
+        run: |
+          python3 -m venv "$RUNNER_TEMP/dmg-venv"
+          "$RUNNER_TEMP/dmg-venv/bin/pip" install --quiet dmgbuild
+          echo "$RUNNER_TEMP/dmg-venv/bin" >> "$GITHUB_PATH"
+
       - name: Determine release version and signing mode
         id: meta
         env:
