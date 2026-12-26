@@ -45,6 +45,11 @@ Right-click an app and choose **EQ / Tone…**. Adjust **Low**, **Mid** and **Hi
 
 All of the app’s listening outputs use the same tone settings. **Recordings stay pre-EQ**, so you can make a call clearer in your headphones without changing the WAV.
 
+<p align="center">
+  <img src="tone.webp" alt="Discord’s Tone sheet with Voice Clarity on, Low at −3 dB, Mid at +4 dB and High at 0 dB" width="325"><br>
+  <sub>Voice Clarity and a custom three-band EQ for Discord.</sub>
+</p>
+
 In the tone sheet, use ↑ and ↓ to select a band, ← and → to adjust in 1 dB steps, Space to toggle Voice Clarity, R to reset, and Return to close.
 
 ## Chat ducking
@@ -70,8 +75,8 @@ Play one app on up to 16 physical outputs at once. For example, to hear a game o
 Adding a second device to an app following the main output pins both devices. Select **Follow main output** to clear those pins. Removing the last listening cable leaves the **Recording** send intact. Stop a take before editing routes. Devices have independent clocks and latency, so speakers may sound slightly out of sync.
 
 <p align="center">
-  <img src="overview.webp" alt="The mixer dial and patchbay with the selected game’s headphone and recording paths highlighted" width="960"><br>
-  <sub>Mixer and patchbay showing the selected game routed to Headphones and Recording.</sub>
+  <img src="multi.webp" alt="Patchbay with three highlighted cables from Game to AirPods Pro, MacBook Pro and Recording" width="716"><br>
+  <sub>Game plays on AirPods Pro and MacBook Pro speakers and sends one copy to Recording.</sub>
 </p>
 
 - **Follow system default** tracks macOS’s default output. Click the device name above the master fader to change the main route.
@@ -121,6 +126,11 @@ Click the gear or press **⌘,** in either view.
 - **General** lets you keep each window on top, reduce motion, show tooltips, launch at login, open the recordings folder, reset the current scene and check GitHub Releases for updates.
 - **Audio** sets the volume step (1%, 2%, 5% or 10%), [on-demand processing](#when-artery-listens) and [chat ducking](#chat-ducking). Use **Refresh audio devices** to rescan and retry failed routes.
 - **Shortcuts** lets you configure [global shortcuts](#global-shortcuts).
+
+<p align="center">
+  <img src="options.webp" alt="Settings on the General tab with window pins, Reduce motion, tooltips, Launch at login and scene controls" width="325"><br>
+  <sub>Open Settings → General from the mixer or the patchbay.</sub>
+</p>
 
 Artery follows **System Settings → Accessibility → Display**. **Reduce Motion** pauses decorative animation and slows meter updates. You can also enable it for Artery alone in General. **Reduce Transparency** makes panels and menus more opaque. **Increase Contrast** brightens secondary text and strengthens borders. VoiceOver can navigate controls in both views and their sheets.
 

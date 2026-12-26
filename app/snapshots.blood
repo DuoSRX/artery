@@ -1,12 +1,19 @@
 namespace artery
 
+// Keep the video app's name fully visible in the compact patchbay nodes.
+priv fn snapshot_mix() -> Model {
+    let m = demo()
+    if index_of(m.sources, "video") is .Some(i) { m.sources[i].name = "QuickTime" }
+    m
+}
+
 // Used for deterministic visual regression checks. Preview data never invokes
 // the audio transport or reads or writes personal mixer settings.
 priv fn snapshot(kind: str, path: str) -> bool needs { paint.Native, catalog.Native } {
     if kind == "cover" { return project_cover(path) }
     if kind == "dmg" { return dmg_background(path) }
     if kind == "motion" { return preview_frames(path) }
-    let m = demo()
+    let m = snapshot_mix()
     if kind == "onboarding" || kind == "patch-onboarding" {
         m.preview = false
         m.mix.prefs.onboarding_dismissed = false
@@ -213,7 +220,7 @@ priv fn preview_view(mut s: Surface, mut m: Model, view_id: u32, time: f32, path
 }
 
 priv fn preview_frames(folder: str) -> bool needs { paint.Native } {
-    let m = demo()
+    let m = snapshot_mix()
     let small = create_surface(false)
     defer paint.destroy(small.canvas)
     let large = create_surface(true)

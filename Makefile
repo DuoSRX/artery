@@ -6,6 +6,7 @@ APP_BUILD ?=
 APP := dist/Artery.app
 BIN := $(APP)/Contents/MacOS
 SOURCES := $(shell find app packages -name '*.blood') workspace.blood package.lock
+GUIDE_SHOTS := options tone multi outputs keys key-guide record access warning duck duck-settings
 
 .PHONY: FORCE all build package run demo test check cover media clean verify-source verify-tap verify-sustained verify-offline devices check-catalog shots showcase smoke
 all: build
@@ -84,7 +85,7 @@ shots: .build/Artery
 	.build/Artery --render panel .build/shots/mixer.png
 	.build/Artery --render tilt .build/shots/balance.png
 	.build/Artery --render patch .build/shots/patchbay.png
-	@set -e; for name in outputs keys key-guide record access warning duck duck-settings; do \
+	@set -e; for name in $(GUIDE_SHOTS); do \
 		.build/Artery --render $$name .build/shots/$$name.png; \
 	done
 
@@ -100,14 +101,14 @@ showcase: .build/Artery
 	@echo "Wrote dist/Artery-demo.mp4"
 
 .build/preview.webp: showcase
-	ffmpeg -nostdin -v error -y -i dist/Artery-demo.mp4 -an -vf 'fps=15,scale=1184:706:flags=lanczos' \
-		-c:v libwebp_anim -quality 86 -loop 0 $@
+	ffmpeg -nostdin -v error -y -i dist/Artery-demo.mp4 -an -vf 'fps=10,scale=1184:706:flags=lanczos' \
+		-c:v libwebp_anim -compression_level 6 -quality 51 -loop 0 $@
 
 media: cover shots .build/preview.webp
 	cp .build/preview.webp docs/preview.webp
 	ffmpeg -nostdin -v error -y -ss 1.25 -i dist/Artery-demo.mp4 -frames:v 1 -vf 'scale=1184:706:flags=lanczos' \
 		-c:v libwebp -quality 92 docs/overview.webp
-	@set -e; for name in outputs keys key-guide record access warning duck duck-settings; do \
+	@set -e; for name in $(GUIDE_SHOTS); do \
 		ffmpeg -nostdin -v error -y -i .build/shots/$$name.png -frames:v 1 -c:v libwebp -quality 92 docs/$$name.webp; \
 	done
 
