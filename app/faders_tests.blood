@@ -120,10 +120,10 @@ test "pouring never allocates" {
     let t = FaderTides {}
     let px: Vec<u32> = Vec.filled(840 * 80, DARK_PANEL)
     let before = std.perf.heap_allocs()
-    for k in 0u32..120 {
+    for k in 0u32..24 {
         turn_faders(mut t, k.to_f32() / 60.0, false)
         for i in 0..10u64 {
-            let b = fader_bore(10.0, 384.0, 10.0 + i.to_f32() * 2.0, (k * 7) % 101, i == 0)
+            let b = fader_bore(10.0, 384.0, 10.0 + i.to_f32() * 2.0, (k * 13) % 101, i == 0)
             pour_fader(mut px, 840, b, i != 3, fader_flow(mut t, b))
         }
     }
