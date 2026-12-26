@@ -1,5 +1,7 @@
 namespace artery
 
+priv const DRAG_FRAMES: u64 = 79_200 // 1.65 seconds at 48 kHz, longer than the ring.
+
 // Produce 48 frames per millisecond. A reader that waits for a long window
 // drag will overrun this many frames, just like the real callback ring.
 @derive(Copy)
@@ -9,7 +11,7 @@ priv struct TestRing {
     missed: bool = false
 }
 
-priv layer ClockedTrack(state: std.sync.Channel<TestRing>): transport.Engine needs { std.sys.Clock } {
+priv layer ClockedTrack(state: std.sync.Channel<TestRing>, drained: std.sync.Channel<bool>): transport.Engine needs { std.sys.Clock } {
     fn start(processes: [u32], device_uid: str, gain: f32, meter_only: bool) -> transport.Opened {
         transport.Opened { handle: 0, status: -50, stage: 6 }
     }
@@ -30,6 +32,9 @@ priv layer ClockedTrack(state: std.sync.Channel<TestRing>): transport.Engine nee
             interleaved[2 * i] = value
             interleaved[2 * i + 1] = -value
         }
+        if ring.frames < DRAG_FRAMES && ring.frames + n >= DRAG_FRAMES {
+            let _ = drained.try_send(true)
+        }
         ring.frames += n
         let _ = state.try_send(ring)
         n
@@ -47,12 +52,14 @@ priv layer ClockedTrack(state: std.sync.Channel<TestRing>): transport.Engine nee
 
 test "a title-bar wait longer than the capture ring preserves every recording sample" {
     let state = std.sync.Channel.new<TestRing>(1)
+    let drained = std.sync.Channel.new<bool>(1)
     let slot = std.sync.Channel.new<Tape>(1)
     let wake = std.sync.Channel.unbounded<bool>()
     defer std.sync.Channel.release(move state)
+    defer std.sync.Channel.release(move drained)
     defer std.sync.Channel.release(move slot)
     defer std.sync.Channel.release(move wake)
-    provide { std.sys.Host, ClockedTrack(state), archive.Native, std.tasks.PoolTasks } {
+    provide { std.sys.Host, ClockedTrack(state, drained), archive.Native, std.tasks.PoolTasks } {
         let temp = std.r#test.TempDir.with_prefix("artery-drag")?
         defer std.r#test.TempDir.close(move temp)?
         let m = playing()
@@ -70,11 +77,12 @@ test "a title-bar wait longer than the capture ring preserves every recording sa
         scope {
             let reader = fork { tape_worker(wake, slot) }
             lend_tape(move start, false, mut m, r, wake, slot)
-            std.sys.Clock.sleep(std.time.millis(1650))
+            // Leave the tape with the worker until it has read more than a full ring.
+            assert drained.recv_timeout(4_000_000_000) is .Ok(true)
             // Simulate rapid event delivery as soon as the drag ends.
             for _ in 0..256 {
                 let t = take_back(m, slot)
-                assert t.frames > 65536 && !t.interrupted
+                assert t.frames >= DRAG_FRAMES && !t.interrupted
                 lend_tape(move t, true, mut m, r, wake, slot)
             }
             let t = take_back(m, slot)
@@ -90,7 +98,7 @@ test "a title-bar wait longer than the capture ring preserves every recording sa
         let files = std.sys.Fs.list(temp.path())?
         assert files.len() == 1 && !info.missed
         let bytes = std.sys.Fs.read(std.path.join(temp.path(), files[0].name))?
-        assert bytes.len() == 94 + info.frames * 8 && info.frames >= 79200
+        assert bytes.len() == 94 + info.frames * 8 && info.frames >= DRAG_FRAMES
         for i in 0..info.frames {
             let sample = (i % 1024).to_f32() / 1024.0
             let left = std.f32.from_bits(wav_word(bytes, 94 + i * 8))

@@ -2,9 +2,13 @@
 
 [Back to Artery](../README.md) · [User guide](guide.md) · [Workspace](#workspace) · [Signal flow](#from-the-dial-to-the-speakers) · [Recording](#recording) · [Validation](#validation)
 
-Artery is written in Blood 0.0.19 and binds macOS frameworks (`CoreAudio`, `AudioToolbox`, `CoreGraphics`, `CoreText`, `AppKit`, `Carbon`, `libSystem`) directly through Blood’s FFI — no virtual audio driver, Objective-C wrapper library, or third-party runtime.
+Artery is written in Blood 0.0.23 and binds macOS frameworks (`CoreAudio`, `AudioToolbox`, `CoreGraphics`, `CoreText`, `AppKit`, `Carbon`, `libSystem`) directly through Blood’s FFI — no virtual audio driver, Objective-C wrapper library, or third-party runtime.
 
 ## Workspace
+
+Both the app and the [virtual output experiment](../experiments/virtual-output/) pin Blood 0.0.23. Run [`./scripts/install-blood.sh`](../scripts/install-blood.sh) to install the pinned release. CI and release jobs cache only the toolchain.
+
+Blood stores workspace data under `~/.cache/blood/v1/ws/` by default. If Blood warns about an old `.blood/` directory, move it aside in the affected workspace. Leave `BLOOD_DB` unset for automatic workspace separation, or point it to a distinct directory outside the checkout for each workspace. `make clean` leaves the compiler cache intact.
 
 | Member | Responsibility |
 | --- | --- |
@@ -98,7 +102,7 @@ Run `make verify-offline` for the complete offline regression suite (lint, debug
 | `make showcase` / `make media` | Encode `dist/Artery-demo.mp4` and refresh all `docs/*.webp` visuals (requires FFmpeg) |
 | `make clean` | Remove `.build/` and packaged `dist/` artifacts |
 
-- **Offline test coverage:** Unit tests use synthetic buffers, fake services, and temporary files. Callback tests exercise `render` directly at 44.1, 48, and 96 kHz across 64–512 frame blocks (verifying 10 ms stereo ramps and unchanged pre-fader sends). A worker test stalls the control loop for 1.65 s and verifies every frame of the resulting stereo WAV.
+- **Offline test coverage:** Unit tests use synthetic buffers, fake services, and temporary files. Callback tests exercise `render` directly at 44.1, 48, and 96 kHz across 64–512 frame blocks (verifying 10 ms stereo ramps and unchanged pre-fader sends). A worker test stalls the control loop until the worker reads at least 79,200 frames (1.65 s at 48 kHz), then verifies every frame of the resulting stereo WAV.
 - **Local signing, notarization & packaging:** Local builds default to ad-hoc signing (`SIGN_IDENTITY=-`). Passing a Developer ID identity enables hardened runtime (`--options runtime --timestamp`); [`scripts/package.sh`](../scripts/package.sh) also supports notarizing and stapling both `Artery.app` (inside the ZIP) and `Artery-macOS-arm64.dmg`:
   ```sh
   make SIGN_IDENTITY="Developer ID Application: Your Name (TEAMID)" \

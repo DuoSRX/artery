@@ -32,9 +32,10 @@ brew install --cask duosrx/tap/artery
 
 Or download `Artery-macOS-arm64.dmg` from [GitHub Releases](https://github.com/DuoSRX/artery/releases) and drag **Artery** to **Applications**.
 
-**Or build from source:** Apple silicon · macOS 15 or later · Xcode Command Line Tools · [Blood](https://blood-lang.org/) 0.0.19 (`Makefile` looks for `blood` on `PATH`, in `~/.blood/bin`, or via `BLOOD=/path/to/blood`).
+**Or build from source:** Apple silicon · macOS 15 or later · Xcode Command Line Tools · [Blood](https://blood-lang.org/) 0.0.23 (`Makefile` looks for `blood` on `PATH`, in `~/.blood/bin`, or via `BLOOD=/path/to/blood`).
 
 ```sh
+./scripts/install-blood.sh  # Install the pinned compiler and set it as the default in ~/.blood
 make demo    # Interactive preview with sample apps (touches no audio, settings, or shortcuts)
 make run     # Build and launch the live menu bar app
 make build   # Build and ad-hoc sign dist/Artery.app

@@ -3,9 +3,9 @@ namespace paint
 // Every platform call the package makes. Callers name this one service in `needs`
 // and provide it once at the program root.
 //
-// Blood 0.0.19 passes a C struct parameter of four doubles by address, but Apple's arm64
-// ABI wants CGRect and CGPoint in d0..d7. Separate f64 parameters land in those same
-// registers, so geometry is flattened here. Struct returns are correct as they are.
+// Blood passes borrowed @repr(C) structs by address. Apple's arm64 ABI passes
+// CGRect and CGPoint by value in d0..d7. Flattening them into f64 parameters
+// uses those same registers. Struct returns are already by value.
 // CGAffineTransform has six doubles, which C passes by address, hence `@ptr`.
 pub extern service Native {
     priv fn alloc(count: u64, width: u64) -> u64 = "calloc"

@@ -39,8 +39,8 @@ priv fn poke<T: std.Copy>(address: u64, move value: T) needs { std.Unsafe } { st
 priv fn peek<T: std.Copy>(address: u64) -> T needs { std.Unsafe } { std.ffi.MutPtr.from_raw<T>(address).read() }
 priv fn peek_f32(base: u64, index: u64) -> f32 needs { std.Unsafe } { peek<f32>(base + index * 4) }
 
-// Blood 0.0.19 emits invalid code for some `assert`s that compare f32 values directly. Passing the
-// result through a function avoids it.
+// Blood 0.0.23 still emits duplicate LLVM locals for some direct f32 assertions.
+// Pass the comparison through a function so the assertion sees a bool.
 priv fn holds(condition: bool) -> bool { condition }
 priv fn near(a: f32, b: f32) -> bool { std.f32.abs(a - b) < 0.0001 }
 

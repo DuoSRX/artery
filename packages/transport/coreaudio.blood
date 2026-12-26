@@ -92,8 +92,8 @@ priv shareable extern service CoreAudio {
 
 /// Every object is made with `new`, or `alloc` and an initializer, and so starts out owned.
 /// Explicit `objc_getClass` + `sel_registerName` + `objc_msgSend` signatures match `desk`,
-/// `paint`, and `catalog`, and avoid Blood 0.0.19's `@objc` selector-table mismatch under
-/// Xcode 16's release linker on macOS 15.
+/// `paint`, and `catalog`. This bypasses the `@objc` selector-table mismatch observed
+/// with Blood 0.0.19 and Xcode 16's release linker on macOS 15.
 priv shareable extern service Foundation {
     priv fn class(name: std.ffi.CStr) -> Borrowed = "objc_getClass"
     priv fn sel(name: std.ffi.CStr) -> u64 = "sel_registerName"

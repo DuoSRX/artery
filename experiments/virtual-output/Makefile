@@ -29,4 +29,4 @@ play-test: bundle
 	"$(OUT)/companion" --play-test "$(BUNDLE)"
 
 clean:
-	rm -rf .build .blood
+	rm -rf .build

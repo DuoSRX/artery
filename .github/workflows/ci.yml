@@ -20,8 +20,8 @@ jobs:
       - name: Cache Blood toolchain
         uses: actions/cache@v4
         with:
-          path: ~/.blood/toolchains/v0.0.19
-          key: blood-macos-arm64-v0.0.19
+          path: ~/.blood/toolchains/v0.0.23
+          key: blood-macos-arm64-v0.0.23
 
       - name: Install Blood
         run: |

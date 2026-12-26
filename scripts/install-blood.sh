@@ -2,8 +2,8 @@
 # Install the pinned Blood toolchain for macOS arm64 into ~/.blood with SHA-256 verification.
 set -eu
 
-BLOOD_VERSION="${BLOOD_VERSION:-0.0.19}"
-BLOOD_SHA256="${BLOOD_SHA256:-7cbb55dae59d7224e2d1fb1c6a204a4d360105c258f7a8a0e463637ced922128}"
+BLOOD_VERSION="${BLOOD_VERSION:-0.0.23}"
+BLOOD_SHA256="${BLOOD_SHA256:-f211878a859e2c230a952092a10b07979783afc18d68ab321f4ea927c3e34355}"
 ROOT="$HOME/.blood"
 DEST="$ROOT/toolchains/v$BLOOD_VERSION"
 URL="https://github.com/anomalyco/blood/releases/download/v$BLOOD_VERSION/blood-$BLOOD_VERSION-macos-arm64.tar.gz"
