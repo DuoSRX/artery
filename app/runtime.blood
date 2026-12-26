@@ -23,8 +23,8 @@ priv fn handle(mut m: Model, event: desk.Event) {
         if m.menu.listening.is_some() { return }
         if !m.enabled && !m.preview && kind != desk.TOGGLE_MIXER { return }
         if event.kind == desk.STATUS_SCROLL {
-            if event.delta == 0.0 || !scroll_ready(m) { return }
-            m.last_scroll = m.now
+            let dial = kind == desk.BALANCE_LEFT || kind == desk.BALANCE_RIGHT
+            if !begin_scroll(mut m, event.delta, dial) { return }
         }
         if kind != desk.TOGGLE_MIXER && m.view_id == 0 && m.mix.prefs.shortcut_overlay { m.hud_kind = kind }
     }
@@ -42,9 +42,11 @@ priv fn handle(mut m: Model, event: desk.Event) {
         },
         8 => switch_view(mut m, 0),
         9 => { m.quit = true },
-        10 => adjust_dial(mut m, -5),
+        10 | 12 => {
+            let step: i32 = if kind == desk.BALANCE_LEFT { -5 } else { 5 }
+            if event.kind == desk.STATUS_SCROLL { scroll_dial(mut m, step) } else { adjust_dial(mut m, step) }
+        },
         11 => adjust_dial(mut m, 0),
-        12 => adjust_dial(mut m, 5),
         13 => switch_view(mut m, if m.view_id == PANEL { 0 } else { PANEL }),
         14 => nudge_master(mut m, -1),
         15 => nudge_master(mut m, 1),

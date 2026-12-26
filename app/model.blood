@@ -169,6 +169,11 @@ priv fn switch_view(mut m: Model, next: u32) {
     dismiss(mut m)
     m.view_id = next
     m.searching = false
+    if next == 0 && m.search != "" {
+        // Keep the selected app for shortcuts when clearing a transient filter.
+        m.search = ""
+        refresh_apps(mut m)
+    }
     m.x = -1.0
     m.y = -1.0
     m.dirty = true
@@ -260,6 +265,15 @@ priv fn trouble(m: Model) -> Option<u64> {
     for pos in 0..app_count(m) {
         let i = source_at(m, pos)
         if source_error(m, i) { return .Some(i) }
+    }
+    .None
+}
+
+// A filtered-out search result is distinct from a deliberately hidden app.
+priv fn hidden_trouble(m: Model) -> Option<u64> {
+    if m.hidden_count == 0 { return .None }
+    for i in 0..m.sources.len() {
+        if source_error(m, i) && m.mix.prefs.hidden_apps.contains(m.sources[i].id) { return .Some(i) }
     }
     .None
 }

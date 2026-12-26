@@ -1,8 +1,15 @@
 namespace artery
 
+priv fn solid_hud(m: Model) -> bool { m.visual.reduce_transparency || m.visual.increase_contrast }
+
 priv fn draw_hud(c: u64, m: Model, kind: u32) needs { paint.Native } {
-    paint.gradient(c, 0.0, 0.0, 324.0, 74.0, 0.0, 0xff331d20, 0xff181213)
-    paint.stroke(c, 0.0, 0.0, 324.0, 74.0, 16.0, 0.85, 0x54ffffff)
+    let contrast = m.visual.increase_contrast
+    let accent: u32 = if contrast { 0xffff9982 } else { HOT }
+    let track: u32 = if contrast { 0xff826f70 } else if solid_hud(m) { 0xff594549 } else { 0xff080607 }
+    if solid_hud(m) { paint.rect(c, 0.0, 0.0, 324.0, 74.0, 0.0, 0xff181213) }
+    else { paint.gradient(c, 0.0, 0.0, 324.0, 74.0, 0.0, 0xff331d20, 0xff181213) }
+    let edge: u32 = if contrast { INK } else if solid_hud(m) { 0xffa99d9b } else { 0x54ffffff }
+    paint.stroke(c, 0.0, 0.0, 324.0, 74.0, 16.0, if contrast { 2.0 } else { 0.85 }, edge)
     let sc = mixer.scene(m.mix)
     if kind >= desk.MASTER_DOWN {
         let app = kind >= desk.APP_DOWN
@@ -16,23 +23,29 @@ priv fn draw_hud(c: u64, m: Model, kind: u32) needs { paint.Native } {
             else if app && ch.bypassed { "Bypassed" }
             else if muted { "Muted" } else { "${level}%" }
         label(c, 21.0, 23.0, 162.0, title, 13.0, 1, INK)
-        right(c, 302.0, 23.0, 115.0, value, 12.0, 1, if muted { HOT } else { secondary(m) })
-        if disabled { paint.line(c, 22.0, 49.0, 302.0, 49.0, 6.0, 0xff080607) }
-        else { tube(c, 22.0, 302.0, 49.0, level, false, !muted) }
+        right(c, 302.0, 23.0, 115.0, value, 12.0, 1, if muted { accent } else { secondary(m) })
+        if disabled || solid_hud(m) {
+            paint.line(c, 22.0, 49.0, 302.0, 49.0, 6.0, track)
+            if !disabled {
+                let at = 22.0 + 2.8 * level.to_f32()
+                paint.line(c, 22.0, 49.0, at, 49.0, 6.0, if muted { faint(m) } else { accent })
+                paint.circle(c, at, 49.0, 6.0, INK)
+            }
+        } else { tube(c, 22.0, 302.0, 49.0, level, false, !muted) }
         return
     }
     let pos = m.mix.position
     let value = if (!m.enabled && !m.preview) { "Mixer bypassed" }
         else if !can_balance(m) { "Chat unavailable" }
         else if pos == 0 { "Center" } else if pos < 0 { "← ${0 - pos}" } else { "$pos →" }
-    label(c, 19.0, 23.0, 96.0, sc.chat_name, 12.0, 1, if pos < 0 { HOT } else { INK })
-    right(c, 305.0, 23.0, 111.0, "Everything else", 12.0, 1, if pos > 0 { HOT } else { INK })
+    label(c, 19.0, 23.0, 96.0, sc.chat_name, 12.0, 1, if pos < 0 { accent } else { INK })
+    right(c, 305.0, 23.0, 111.0, "Everything else", 12.0, 1, if pos > 0 { accent } else { INK })
     center(c, 161.0, 23.0, 88.0, value, if value.len() > 9 { 9.5 } else { 12.0 }, 1, secondary(m))
-    paint.line(c, 22.0, 49.0, 302.0, 49.0, 6.0, 0xff080607)
-    paint.line(c, 162.0, 41.0, 162.0, 57.0, 1.2, 0xffc6a6a1)
+    paint.line(c, 22.0, 49.0, 302.0, 49.0, 6.0, track)
+    paint.line(c, 162.0, 41.0, 162.0, 57.0, if contrast { 2.0 } else { 1.2 }, if contrast { INK } else { 0xffc6a6a1 })
     let at = 162.0 + 1.4 * pos.to_f32()
-    paint.line(c, 162.0, 49.0, at, 49.0, 4.0, HOT)
-    paint.circle(c, at, 49.0, 7.5, 0xffff392f)
+    paint.line(c, 162.0, 49.0, at, 49.0, 4.0, accent)
+    paint.circle(c, at, 49.0, 7.5, if contrast { accent } else { 0xffff392f })
     paint.circle(c, at - 1.0, 47.0, 3.0, 0xffffd8c3)
 }
 
@@ -40,7 +53,7 @@ priv fn hud_pixels(c: u64, m: Model, kind: u32) -> Vec<u32> needs { paint.Native
     draw_hud(c, m, kind)
     let pixels = Vec.filled<u32>(648 * 148, 0)
     paint.copy_pixels(c, mut pixels)
-    if kind >= desk.MASTER_DOWN && (m.enabled || m.preview) {
+    if !solid_hud(m) && kind >= desk.MASTER_DOWN && (m.enabled || m.preview) {
         let app = kind >= desk.APP_DOWN
         let ch = current(m)
         if !app || (!ch.bypassed && ch.id != "") {
@@ -55,4 +68,25 @@ priv fn hud_pixels(c: u64, m: Model, kind: u32) -> Vec<u32> needs { paint.Native
 priv fn hud(host: u64, canvas: u64, m: Model, kind: u32) needs { desk.Native, paint.Native } {
     if canvas == 0 { return }
     desk.overlay(host, hud_pixels(canvas, m, kind), 648, 148)
+}
+
+test "balance and volume overlays draw a solid background and stronger contrast on request" {
+    provide { paint.Native } {
+        let canvas = paint.create(324, 74, 2.0)
+        assert canvas != 0
+        defer paint.destroy(canvas)
+        let m = demo()
+        for kind in [desk.BALANCE_LEFT, desk.MASTER_DOWN, desk.APP_UP] {
+            m.visual = desk.VisualPrefs {}
+            let normal = hud_pixels(canvas, m, kind)
+            m.visual.reduce_transparency = true
+            let solid = hud_pixels(canvas, m, kind)
+            m.visual.increase_contrast = true
+            let contrast = hud_pixels(canvas, m, kind)
+            let top: u64 = 648 * 10 + 324
+            let bottom: u64 = 648 * 137 + 324
+            assert normal[top] != normal[bottom] && solid[top] == solid[bottom] && solid[top] >> 24 == 255
+            assert contrast[324] != solid[324]
+        }
+    }
 }

@@ -383,6 +383,7 @@ priv fn dispatch(host: u64, app: u64, event: u64) needs { Native } {
     if kind == 22 {
         let window = call(event, c"window")
         if window != 0 && window == call(get(host, BUTTON), c"window") {
+            if call(event, c"momentumPhase") != 0 { return }
             let mods = (call(event, c"modifierFlags") & 0xffff_ffff).to_u32()
             let delta = scroll_delta(event, (mods & 0x20000) != 0)
             if delta != 0.0 { push(host, Event { kind: STATUS_SCROLL, delta, mods }) }

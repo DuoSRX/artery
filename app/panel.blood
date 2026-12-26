@@ -248,8 +248,14 @@ priv fn app_header(c: u64, m: Model) needs { paint.Native } {
     if m.hidden_count > 0 {
         let left = show_x(m)
         let hot = on_show_hidden(m, m.x, m.y)
-        if hot { paint.rect(c, left, y - 11.0, 94.0, 22.0, 7.0, 0x22ffffff) }
-        center(c, left + 47.0, y, 93.0, "${m.hidden_count} hidden · Show", if m.hidden_count > 99 { 10.0 } else { 11.0 },
-               1, if hot { INK } else { secondary(m) })
+        let warning = hidden_trouble(m).is_some()
+        let inset: f32 = if warning { 14.0 } else { 0.0 }
+        if warning {
+            paint.rect(c, left, y - 11.0, 94.0, 22.0, 7.0, if hot { 0xff663c21 } else { 0xff482b1b })
+            glyph(c, left + 9.0, y, 10.5, "exclamationmark.triangle.fill", 0xffffbf78)
+        } else if hot { paint.rect(c, left, y - 11.0, 94.0, 22.0, 7.0, 0x22ffffff) }
+        let size: f32 = if warning && m.hidden_count > 99 { 9.0 } else if warning || m.hidden_count > 99 { 10.0 } else { 11.0 }
+        center(c, left + 47.0 + inset * 0.5, y, 93.0 - inset, "${m.hidden_count} hidden · Show", size,
+               1, if hot { INK } else if warning { 0xffffbf78 } else { secondary(m) })
     }
 }

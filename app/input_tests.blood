@@ -367,6 +367,12 @@ test "device changes cancel an output drag and page navigation reaches devices b
     show_outputs(mut m)
     for _ in 0..8 { menu_step(mut m, true) }
     assert m.menu.first == 3
+    let elements = accessible_elements(m)
+    for row in 0..OUTPUT_ROWS {
+        let idx = m.menu.first + row
+        assert elements[row].action == A11Y_OUT_BASE + idx.to_u32()
+        assert elements[row].y + elements[row].h * 0.5 == output_y(m, idx)
+    }
     press(mut m, m.menu.x + 148.0, output_y(m, 7))
     assert m.drag == .OutputFader && mixer.output_level(m.mix, "extra4").level == 50
     ingest_devices(mut m, [])
@@ -847,7 +853,12 @@ test "context clicks never drag and output actions expire on device changes" {
     switch_view(mut m, PATCH)
     handle(mut m, desk.Event { kind: desk.RIGHT_DOWN, x: FROM_X, y: rack_y(1) })
     assert m.selected == 1 && m.menu.kind == .Details && m.drag == .None
-    dismiss(mut m)
+    context_menu(mut m, FROM_X, rack_y(2))
+    assert m.selected == 2 && m.menu.kind == .Details
+    context_menu(mut m, 600.0, out_y(m, 0))
+    assert m.menu.kind == .OutputActions && m.menu.output == 0
+    context_menu(mut m, 360.0, 180.0)
+    assert m.menu.kind == .None
     context_menu(mut m, 600.0, out_y(m, 1))
     assert m.menu.kind == .OutputActions && accessible_elements(m).len() == 3
     choose(mut m, 0)
@@ -912,4 +923,75 @@ test "search consumes letters and digits, follows the keyboard layout and handle
     assert !m.searching && current(m).id == "music" && m.menu.kind == .None
     key_down(mut m, 53, 0)
     assert m.search == "" && app_count(m) == 5 && m.view_id == PANEL
+}
+
+test "status and panel scroll share the center detent without blocking master or keyboard edits" {
+    let m = demo()
+    m.now = 1000
+    m.mix.position = -3
+    switch_view(mut m, 0)
+    let up = desk.Event { kind: desk.STATUS_SCROLL, delta: 1.0 }
+    handle(mut m, up)
+    assert m.mix.position == 0 && m.hud_kind == desk.BALANCE_RIGHT
+    for _ in 0..4 {
+        m.now += 90
+        handle(mut m, up)
+        assert m.mix.position == 0 && m.hud_kind == desk.NONE
+    }
+    m.now += 60
+    handle(mut m, desk.Event { kind: desk.STATUS_SCROLL, delta: -1.0, mods: 0x20000 })
+    assert mixer.scene(m.mix).master == 71
+    switch_view(mut m, PANEL)
+    m.now += 60
+    wheel(mut m, DIAL_X, DIAL_Y, 1.0)
+    assert m.mix.position == 0
+    m.now += 200
+    wheel(mut m, DIAL_X, DIAL_Y, 1.0)
+    assert m.mix.position == 5
+    m.now += 60
+    wheel(mut m, DIAL_X, DIAL_Y, -1.0)
+    m.now += 60
+    handle(mut m, up)
+    assert m.mix.position == 0
+    handle(mut m, desk.Event { kind: desk.BALANCE_LEFT })
+    assert m.mix.position == -5
+}
+
+test "closing clears transient search while retaining pins, hidden apps and the shortcut target" {
+    let m = demo()
+    organize_app(mut m, "video", false)
+    organize_app(mut m, "game", true)
+    set_search(mut m, "Spo")
+    switch_view(mut m, PATCH)
+    assert app_count(m) == 1 && current(m).id == "music"
+    m.searching = true
+    handle(mut m, desk.Event { kind: desk.DISMISSED })
+    assert m.view_id == 0 && !search_open(m) && current(m).id == "music"
+    handle(mut m, desk.Event { kind: desk.STATUS })
+    assert m.view_id == PANEL && app_count(m) == 4 && m.hidden_count == 1 && source_at(m, 0) == 4
+    set_search(mut m, "nothing here")
+    handle(mut m, desk.Event { kind: desk.TOGGLE_MIXER })
+    handle(mut m, desk.Event { kind: desk.TOGGLE_MIXER })
+    assert m.view_id == PANEL && !search_open(m) && app_count(m) == 4 && current(m).id == "video"
+}
+
+test "the hidden app control reports trouble in either view and clears on recovery" {
+    let m = demo()
+    organize_app(mut m, "game", true)
+    set_search(mut m, "Spotify")
+    m.sources[1].health = .Failed
+    assert hidden_trouble(m).is_none()
+    m.sources[0].health = .Missing
+    for view in [PANEL, PATCH] {
+        switch_view(mut m, view)
+        assert trouble(m).is_none() && hidden_trouble(m) == .Some(0)
+        assert hint_title(mut m, show_x(m) + 42.0, header_y(m)).contains("Game")
+        assert accessible_elements(m).any({ el => el.label.contains("hidden") && el.value.contains("No output") })
+    }
+    m.sources[0].health = .Live
+    assert hidden_trouble(m).is_none()
+    m.sources[0].error = "Output missing · 1 of 2 connected"
+    assert hidden_trouble(m) == .Some(0)
+    click(mut m, show_x(m) + 42.0, header_y(m))
+    assert hidden_trouble(m).is_none() && trouble(m) == .Some(0)
 }

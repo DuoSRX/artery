@@ -200,7 +200,9 @@ priv fn press_patch(mut m: Model, x: f32, y: f32) {
 }
 
 priv fn context_menu(mut m: Model, x: f32, y: f32) {
-    if m.menu.kind != .None || m.view_id == 0 { return }
+    if m.view_id == 0 { return }
+    if m.menu.kind == .Details || m.menu.kind == .OutputActions { dismiss(mut m) }
+    else if m.menu.kind != .None { return }
     m.searching = false
     m.drag = .None
     m.x = x
@@ -331,8 +333,22 @@ priv fn scroll_slider(mut m: Model, x: f32, y: f32, dir: i32) -> bool {
     false
 }
 
-priv fn scroll_ready(m: Model) -> bool {
-    m.drag == .None && (m.last_scroll == 0 || m.now < m.last_scroll || m.now - m.last_scroll >= 55)
+// Both wheel targets hold center until the gesture has been quiet for 180 ms.
+priv fn begin_scroll(mut m: Model, delta: f32, dial: bool) -> bool {
+    if delta == 0.0 || m.drag != .None { return false }
+    if dial && m.mix.position == 0 && m.now < m.detent_until {
+        m.detent_until = m.now + 180
+        return false
+    }
+    if m.last_scroll != 0 && m.now >= m.last_scroll && m.now - m.last_scroll < 55 { return false }
+    m.last_scroll = m.now
+    true
+}
+
+priv fn scroll_dial(mut m: Model, step: i32) {
+    let old = m.mix.position
+    adjust_dial(mut m, step)
+    if old != 0 && m.mix.position == 0 { m.detent_until = m.now + 180 }
 }
 
 // Reuse the shortcut actions so status-item nudges get the same guards,
@@ -343,22 +359,13 @@ priv fn status_action(event: desk.Event) -> u32 {
 }
 
 priv fn wheel(mut m: Model, x: f32, y: f32, delta: f32) {
-    if delta == 0.0 || m.drag != .None { return }
-    let on_dial = m.view_id == PANEL && inside(x, y, 131.0, 166.0, 134.0, 142.0)
-    if on_dial && m.now < m.detent_until && m.menu.kind == .None {
-        m.detent_until = m.now + 180
-        return
-    }
-    if !scroll_ready(m) { return }
-    m.last_scroll = m.now
+    let on_dial = m.view_id == PANEL && m.menu.kind == .None && inside(x, y, 131.0, 166.0, 134.0, 142.0)
+    if !begin_scroll(mut m, delta, on_dial) { return }
     let dir: i32 = if delta > 0.0 { 1 } else { -1 }
     if scroll_slider(mut m, x, y, dir) { return }
     if m.menu.kind != .None { menu_step(mut m, delta < 0.0); return }
-    if on_dial {
-        let old = m.mix.position
-        adjust_dial(mut m, dir * 5)
-        if old != 0 && m.mix.position == 0 { m.detent_until = m.now + 180 }
-    } else if m.view_id == PANEL && y < 309.0 { return }
+    if on_dial { scroll_dial(mut m, dir * 5) }
+    else if m.view_id == PANEL && y < 309.0 { return }
     else if m.view_id == PATCH && x > 480.0 { device_scroll(mut m, delta < 0.0) }
     else { app_scroll(mut m, delta < 0.0) }
 }

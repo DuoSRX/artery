@@ -90,13 +90,13 @@ priv fn accessible_modal(m: Model) -> Vec<desk.Accessible> {
         return out
     }
     if p.kind == .Outputs {
-        let count = std.num.min(m.outputs.len(), 5)
+        let count = std.num.min(m.outputs.len(), OUTPUT_ROWS)
         for row in 0..count {
             let idx = p.first + row
             if idx >= m.outputs.len() { break }
             let dev = m.outputs[idx]
             let ov = mixer.output_level(m.mix, dev.uid)
-            let cy = p.y + 80.0 + row.to_f32() * 52.0
+            let cy = output_y(m, idx)
             out.push(desk.Accessible {
                 role: desk.ROLE_SLIDER, label: "${dev.name} volume",
                 value: if ov.muted { "Muted" } else { "${ov.level}%" },
@@ -214,7 +214,9 @@ priv fn accessible_elements(m: Model) -> Vec<desk.Accessible> {
     }
     if m.hidden_count > 0 {
         out.push(desk.Accessible {
-            role: desk.ROLE_BUTTON, label: "Show ${m.hidden_count} hidden apps", x: show_x(m), y: hy - 12.0, w: 94.0, h: 24.0
+            role: desk.ROLE_BUTTON, label: "Show ${m.hidden_count} hidden apps",
+            value: if hidden_trouble(m) is .Some(i) { "${m.sources[i].name} · ${issue_name(m.sources[i])}" } else { "" },
+            x: show_x(m), y: hy - 12.0, w: 94.0, h: 24.0
         })
     }
     if app_count(m) > slots(m) {

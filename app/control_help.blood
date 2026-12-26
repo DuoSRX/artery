@@ -129,7 +129,13 @@ priv fn control_hint(m: Model) -> Option<Hint> {
     let x = m.x
     let y = m.y
     if on_search(m, x, y) { return hint("Search apps · /", "Type a name. Escape clears the search.") }
-    if on_show_hidden(m, x, y) { return hint("Show hidden apps", "Restore active apps without changing playback.") }
+    if on_show_hidden(m, x, y) {
+        if hidden_trouble(m) is .Some(i) {
+            let a = m.sources[i]
+            return .Some(Hint { title: "${a.name} · ${issue_name(a)}", detail: "Show hidden apps to check this route.", warning: true })
+        }
+        return hint("Show hidden apps", "Restore active apps without changing playback.")
+    }
     if on_pin(m, x, y) {
         let name = if m.view_id == PATCH { "patchbay" } else { "mixer" }
         if pinned(m) { return hint("Unpin $name", "Return to normal window behavior.") }
