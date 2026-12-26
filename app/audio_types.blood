@@ -43,7 +43,7 @@ priv struct Link {
     pending: bool = false
 }
 
-priv struct Retry { id: str, output: str, tries: u32, retry_at: u64, error: str }
+priv struct Retry { id: str, pid: i32, objects: Vec<u32>, output: str, tries: u32, retry_at: u64, error: str }
 priv struct Held { id: str, destination: str, handle: u64, output: str, gain: f32, eq: Tone, beat: Heartbeat }
 priv struct Proof { id: str, pid: i32 }
 

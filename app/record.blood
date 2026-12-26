@@ -135,9 +135,18 @@ priv fn sum_feeds(mut t: Tape, count: u64) -> f32 {
 priv fn drain_tape(mut t: Tape, now: u64) -> bool needs { archive.Native, transport.Engine } {
     if t.file == 0 || t.interrupted { return false }
     for _ in 0..8 {
+        // A layout change silences the callback and increments faults. Read
+        // the flag after the counter so the worker can yield to sync_feeds
+        // without consuming any more audio or extending the stall deadline.
+        let faulted = false
+        for f in t.feeds {
+            if transport.dropped(f.handle) != f.dropped { return false }
+            if transport.faults(f.handle) != f.faults { faulted = true }
+            if transport.Engine.reconfiguring(f.handle) { return now <= t.last_progress + 1300 }
+        }
+        if faulted { return false }
         let shared = BLOCK_SAMPLES
         for f in mut t.feeds {
-            if transport.dropped(f.handle) != f.dropped || transport.faults(f.handle) != f.faults { return false }
             let offset = f.used
             let received = transport.read(f.handle, mut f.samples[offset..])
             f.used += received * 2

@@ -7,6 +7,7 @@ priv layer TestAudio: transport.Engine {
         transport.Opened { handle: if meter_only { 10 } else { 11 }, status: 0, stage: 0 }
     }
     fn stop(handle: u64) {}
+    fn reconfiguring(handle: u64) -> bool { handle == 17 }
     fn rebind(handle: u64, processes: [u32]) -> bool { handle == 14 && processes.len() > 0 }
     fn set_gain(handle: u64, gain: f32) {}
     fn peak(handle: u64) -> f32 { if handle == 11 { 0.25 } else { 0.0 } }
@@ -14,7 +15,7 @@ priv layer TestAudio: transport.Engine {
     fn take_clip(handle: u64) -> bool { handle == 16 }
     fn take_peak(handle: u64) -> f32 { if handle == 11 { 0.5 } else { 0.0 } }
     fn calls(handle: u64) -> u64 { 40 }
-    fn faults(handle: u64) -> u64 { if handle == 12 { 40 } else if handle == 15 { 6 } else { 0 } }
+    fn faults(handle: u64) -> u64 { if handle == 12 || handle == 17 { 40 } else if handle == 15 { 6 } else { 0 } }
     fn sample_rate(handle: u64) -> u32 { if handle == 13 { 44100 } else { 48000 } }
     fn read(handle: u64, mut interleaved: [f32]) -> u64 {
         let n = std.num.min(interleaved.len(), 256)
@@ -329,11 +330,14 @@ test "a settable process list preserves the session and recording identity" {
         let old = r.links[0].ticket
         r.links[0].handle = 14
         r.links[0].meter = false
+        r.links[0].tries = 2
+        r.links[0].retry_at = m.now + 4000
         m.sources[0].objects = [912, 916, 919]
         m.recording = true
         reconcile(mut r, mut m)
         assert r.links[0].ticket == old && r.links[0].handle == 14
         assert r.links[0].target.objects.len() == 3 && next_job(mut r, m).is_none()
+        assert r.links[0].tries == 0 && r.links[0].retry_at == 0
     }
 }
 
@@ -992,9 +996,82 @@ test "two outputs share one recording feed and preserve playback when the first 
         reconcile(mut r, mut m)
         assert r.links.len() == 1 && r.links[0].ticket == sibling && r.links[0].handle == 14 && r.links[0].old == 0
         assert m.sources[0].health == .Live && issue_name(m.sources[0]) == "Partial"
+        assert m.sources[0].error == "Output missing · 1 of 2 connected"
+        let y = row_y(0) + 17.0
+        assert issue_at(m, 165.0, y) == .Some(0)
+        assert over_vial(m, 0, 195.0, y) && issue_at(m, 195.0, y).is_none()
         run_tape(mut tape, mut m, r, temp.path())
         assert m.recording && tape.feeds.len() == 1 && tape.feeds[0].handle == 14
         close_tape(mut tape, mut m, true)
         shutdown(mut r)
+    }
+}
+
+test "an exhausted route retries immediately for a new PID or helper list" {
+    provide { TestAudio } {
+        for restart in [true, false] {
+            let r = Audio {}
+            let m = playing()
+            reconcile(mut r, mut m)
+            r.links[0].tries = 4
+            r.links[0].retry_at = m.now + 8000
+            r.links[0].error = "Failed"
+            assert next_job(mut r, m).is_none()
+            if restart { m.sources[0].pid += 1 } else { m.sources[0].objects.push(919) }
+            reconcile(mut r, mut m)
+            assert r.links[0].tries == 0 && r.links[0].retry_at == 0 && r.links[0].error == ""
+            assert next_job(mut r, m).is_some()
+        }
+    }
+}
+
+test "a missing output never masks an audio permission warning" {
+    provide { TestAudio } {
+        let m = playing()
+        let r = Audio {}
+        connect(mut m, 1)
+        m.outputs.retain { o => o.uid != "builtin" }
+        reconcile(mut r, mut m)
+        r.links[0].waiting = true
+        reflect(mut m, r)
+        assert m.sources[0].health == .Opening && m.sources[0].error == "No signal · check system audio permission"
+        assert !has_vial(m, 0, current(m))
+    }
+}
+
+test "the tape worker yields on a layout fault until the control loop can pick a same-rate sibling" {
+    provide { std.sys.Host, TestAudio, archive.Native } {
+        let temp = std.r#test.TempDir.with_prefix("artery-reconfigure")?
+        defer std.r#test.TempDir.close(move temp)?
+        for sibling in [14u64, 13] {
+            let m = playing()
+            let r = Audio {}
+            let tape = Tape {}
+            connect(mut m, 1)
+            reconcile(mut r, mut m)
+            r.links[0].handle = 11
+            r.links[0].meter = false
+            r.links[1].handle = sibling
+            r.links[1].meter = false
+            reflect(mut m, r)
+            ask_record(mut m)
+            confirm_recording(mut m)
+            run_tape(mut tape, mut m, r, temp.path())
+            assert m.recording && tape.feeds[0].handle == 11 && tape.rate == 48000
+            // Simulate a new fault on the chosen callback before invalidation.
+            tape.feeds[0].handle = 12
+            assert !drain_tape(mut tape, m.now)
+            tape.feeds[0].handle = 17
+            r.links[0].handle = 17
+            assert drain_tape(mut tape, m.now + 1300) && tape.frames == 0
+            assert !drain_tape(mut tape, m.now + 1301)
+            assert invalidate_devices(mut r, mut m)
+            run_tape(mut tape, mut m, r, temp.path())
+            if sibling == 14 {
+                assert m.recording && tape.feeds[0].handle == 14 && tape.frames == 128
+                close_tape(mut tape, mut m, true)
+            } else { assert !m.recording && tape.file == 0 }
+            shutdown(mut r)
+        }
     }
 }

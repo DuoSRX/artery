@@ -59,15 +59,20 @@ priv fn issue_at(m: Model, x: f32, y: f32) -> Option<u64> {
     let .Some(i) = row_at(m, x, y) else { return .None }
     if !source_error(m, i) { return .None }
     let row = app_position(m, i) - m.first
-    let hit = if m.view_id == PANEL { inside(x, y, 139.0, row_y(row) + 3.0, 76.0, 28.0) }
+    let hit = if m.view_id == PANEL { inside(x, y, 139.0, row_y(row) + 3.0, issue_width(m, i) + 4.0, 28.0) }
         else { inside(x, y, 122.0, rack_y(row) - 22.0, 75.0, 28.0) }
     if hit { .Some(i) } else { .None }
 }
 
 priv fn issue_badge(c: u64, m: Model, i: u64, x: f32, y: f32) needs { paint.Native } {
     let active = m.menu.kind == .None && issue_at(m, m.x, m.y) is .Some(index) && index == i
-    paint.rect(c, x, y - 9.5, 70.0, 19.0, 6.0, if active { 0x56ffad51 } else { 0x26ffad51 })
+    let w = issue_width(m, i)
+    paint.rect(c, x, y - 9.5, w, 19.0, 6.0, if active { 0x56ffad51 } else { 0x26ffad51 })
     let ink: u32 = 0xffffbf78
+    if w < 70.0 {
+        center(c, x + w * 0.5, y, w - 4.0, issue_name(m.sources[i]), 10.5, 1, ink)
+        return
+    }
     glyph(c, x + 10.0, y, 10.5, "exclamationmark.triangle.fill", ink)
     center(c, x + 41.5, y, 53.0, issue_name(m.sources[i]), 10.5, 1, ink)
 }

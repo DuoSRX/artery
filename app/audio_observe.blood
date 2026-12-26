@@ -33,7 +33,7 @@ priv fn reflect(mut m: Model, r: Audio) {
         if count != 0 {
             state = if live > 0 { Health.Live } else if opening { Health.Opening } else { Health.Failed }
             let ch = mixer.channel(m.mix, id)
-            if ch.listen && count < ch.outputs.len() {
+            if message == "" && ch.listen && count < ch.outputs.len() {
                 message = "Output missing · ${count} of ${ch.outputs.len()} connected"
             } else if live > 0 && message != "" {
                 message = "${live} of ${count} playing · $message"

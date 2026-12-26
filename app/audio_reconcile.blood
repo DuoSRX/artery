@@ -123,6 +123,8 @@ priv fn reconcile(mut r: Audio, mut m: Model) needs { transport.Engine } {
                 if t.id == prev.id && t.pid == prev.pid && t.device == prev.device && t.output == prev.output && t.rate == prev.rate
                     && !std.slice.eq(t.objects, prev.objects) && transport.rebind(r.links[i].handle, t.objects) {
                     r.links[i].target.objects = t.objects.clone()
+                    r.links[i].tries = 0
+                    r.links[i].retry_at = 0
                     break
                 }
             }
@@ -133,8 +135,8 @@ priv fn reconcile(mut r: Audio, mut m: Model) needs { transport.Engine } {
         if keep { i += 1; continue }
         if m.enabled && r.links[i].tries > 0 {
             let link = r.links[i]
-            r.retries.push(Retry { id: link.target.id.clone(), output: link.target.output.clone(),
-                tries: link.tries, retry_at: link.retry_at, error: link.error.clone() })
+            r.retries.push(Retry { id: link.target.id.clone(), pid: link.target.pid, objects: link.target.objects.clone(),
+                output: link.target.output.clone(), tries: link.tries, retry_at: link.retry_at, error: link.error.clone() })
         }
         // Hand over: the working session keeps the original muted until its
         // replacement runs, so the app never plays at full volume in between.
@@ -180,6 +182,7 @@ priv fn reconcile(mut r: Audio, mut m: Model) needs { transport.Engine } {
         }
         for retry in r.retries {
             if retry.id != link.target.id || retry.output != link.target.output { continue }
+            if retry.pid != link.target.pid || !std.slice.eq(retry.objects, link.target.objects) { continue }
             link.tries = retry.tries
             link.retry_at = retry.retry_at
             link.error = retry.error.clone()
@@ -191,7 +194,8 @@ priv fn reconcile(mut r: Audio, mut m: Model) needs { transport.Engine } {
     // A profile switch can briefly remove even the default device. Preserve
     // its backoff across the gap. Active links own their own counters.
     r.retries.retain { retry =>
-        index_of(m.sources, retry.id).is_some() && device_index(m.outputs, retry.output).is_none() &&
+        index_of(m.sources, retry.id) is .Some(i) && retry.pid == m.sources[i].pid &&
+        std.slice.eq(retry.objects, m.sources[i].objects) && device_index(m.outputs, retry.output).is_none() &&
         awaiting_output(m, mixer.channel(m.mix, retry.id), retry.output)
     }
     m.retry = false

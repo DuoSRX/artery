@@ -138,6 +138,11 @@ priv fn source_error(m: Model, i: u64) -> bool {
     m.sources[i].error != "" || m.sources[i].health == .Failed || m.sources[i].health == .Missing
 }
 
+// Leave room for the live meter beside a partial-output warning.
+priv fn issue_width(m: Model, i: u64) -> f32 {
+    if m.view_id == PANEL && m.sources[i].health == .Live { 42.0 } else { 70.0 }
+}
+
 priv fn shown_gain(m: Model, ch: mixer.Channel) -> u32 {
     std.f32.round(mixer.effective(m.mix, ch) * 100.0).to_u32()
 }

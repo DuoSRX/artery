@@ -56,7 +56,8 @@ test "drag to connect and click to disconnect preserves the independent record s
     switch_view(mut m, PATCH)
     press(mut m, 93.0, rack_y(1))
     release(mut m, TO_X, out_y(m, 1))
-    assert m.selected == 1 && current(m).output == "builtin"
+    assert m.selected == 1 && current(m).output == "pods"
+    assert current(m).outputs[0] == "pods" && current(m).outputs[1] == "builtin"
     assert routed(m, 1, current(m)) && current(m).record
     assert routed(m, 0, current(m)) && current(m).outputs.len() == 2
     click(mut m, 650.0, out_y(m, 1))
@@ -139,7 +140,7 @@ test "keyboard access reaches devices, chat, mute and scene changes" {
     key_down(mut m, 125, 0)
     key_down(mut m, 125, 0)
     key_down(mut m, 36, 0)
-    assert current(m).output == "builtin"
+    assert current(m).output == "pods" && routed(m, 1, current(m))
     key_down(mut m, 46, 0)
     assert current(m).muted
     popup(mut m, .Details, 0.0, 0.0)

@@ -85,8 +85,8 @@ priv fn connect(mut m: Model, index: u64) {
             }
             // The first explicit cable pins the previously implicit route too.
             let main = if ch.outputs.is_empty() { destination(m, ch) } else { Option<u64>.None }
-            ch.outputs.push(uid)
             if main is .Some(i) { ch.outputs.push(m.outputs[i].uid.clone()) }
+            ch.outputs.push(uid)
             ch.listen = true
         }
         ch.output = ""
