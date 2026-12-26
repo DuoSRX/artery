@@ -4,6 +4,7 @@ namespace artery
 // the audio transport or reads or writes personal mixer settings.
 priv fn snapshot(kind: str, path: str) -> bool needs { paint.Native, catalog.Native } {
     if kind == "cover" { return project_cover(path) }
+    if kind == "dmg" { return dmg_background(path) }
     if kind == "motion" { return preview_frames(path) }
     let m = demo()
     if kind == "hud" || kind == "app-hud" {

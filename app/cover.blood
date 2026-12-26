@@ -96,3 +96,62 @@ priv fn project_cover(path: str) -> bool needs { paint.Native } {
     paint.replace_pixels(c, pixels)
     paint.save_png(c, path)
 }
+
+// Retina (2x) background for the macOS DMG installer window (660 x 400 pt).
+// Uses the same dark glass, sockets, and liquid cable as the patchbay.
+priv fn dmg_background(path: str) -> bool needs { paint.Native } {
+    let w: u32 = 660
+    let h: u32 = 400
+    let c = paint.create(w, h, 2.0)
+    if c == 0 { return false }
+    defer paint.destroy(c)
+    let pixels = Vec.filled<u32>(w.to_u64() * h.to_u64() * 4, 0)
+    for y in 0..(2 * h.to_u64()) {
+        let py = (y.to_f32() + 0.5) * 0.5
+        for x in 0..(2 * w.to_u64()) {
+            let px = (x.to_f32() + 0.5) * 0.5
+            let i = y * w.to_u64() * 2 + x
+            let key = bell((px - 330.0) / 360.0) * bell((py - 45.0) / 220.0)
+            let red = bell((px - 330.0) / 210.0) * bell((py - 200.0) / 115.0)
+            let base = rgba(15.0 + 22.0 * key + red * 38.0, 9.0 + 6.0 * key + red * 2.5, 12.0 + 7.0 * key + red * 3.5, 1.0)
+            let grid = if x % 36 < 3 && y % 36 < 3 { blend(base, 0x161c1010) } else { base }
+            pixels[i] = grid
+        }
+    }
+    paint.replace_pixels(c, pixels)
+
+    // Left pad (Artery.app at 175, 200) and right drop target (Applications at 485, 200).
+    paint.rect(c, 89.0, 127.0, 172.0, 186.0, 22.0, 0x55000000)
+    paint.gradient(c, 89.0, 124.0, 172.0, 186.0, 22.0, 0xd825181b, 0xe4140d10)
+    paint.stroke(c, 89.0, 124.0, 172.0, 186.0, 22.0, 1.0, 0x30ffe4dd)
+
+    paint.rect(c, 399.0, 127.0, 172.0, 186.0, 22.0, 0x55000000)
+    paint.gradient(c, 399.0, 124.0, 172.0, 186.0, 22.0, 0xd82a1719, 0xe4150d10)
+    paint.stroke(c, 399.0, 124.0, 172.0, 186.0, 22.0, 1.2, 0x54ff8570)
+
+    paint.copy_pixels(c, mut pixels)
+
+    // Liquid cable connecting the two pads across the center.
+    let vessels = liquid.create()
+    let cables: Vec<liquid.Cable> = [
+        liquid.Cable { ax: 261.0, ay: 200.0, bx: 399.0, by: 200.0, amount: 0.78, level: 0.62, seed: 5, selected: true }
+    ]
+    liquid.render(mut vessels, mut pixels, w * 2, h * 2, 2.0, cables, 1.85)
+    paint.replace_pixels(c, pixels)
+
+    socket(c, 261.0, 200.0, true, true)
+    socket(c, 399.0, 200.0, true, true)
+
+    // Center directional badge on the cable.
+    paint.circle(c, 330.0, 201.5, 19.0, 0x70000000)
+    paint.circle(c, 330.0, 200.0, 18.0, 0xf2180e11)
+    paint.stroke(c, 312.0, 182.0, 36.0, 36.0, 18.0, 1.1, 0x78ff8c78)
+    glyph(c, 330.5, 200.0, 16.5, "arrow.right", 0xffffece4)
+
+    // Header and quiet footer.
+    center(c, 330.0, 48.0, 420.0, "Artery", 34.0, 2, INK)
+    center(c, 330.0, 84.0, 460.0, "Drag Artery into Applications to install", 13.5, 0, 0xffd5bdb9)
+    center(c, 330.0, 358.0, 420.0, "macOS 15 or later  ·  Apple silicon", 11.5, 0, 0xa8c8b9b5)
+
+    paint.save_png(c, path)
+}
