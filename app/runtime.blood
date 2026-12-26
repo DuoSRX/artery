@@ -8,6 +8,7 @@ priv bundle Platform = {
 priv fn millis() -> u64 needs { std.sys.Clock } { std.sys.Clock.now() / 1000000 }
 
 priv fn handle(mut m: Model, event: desk.Event) {
+    m.hud_kind = desk.NONE
     if event.kind != desk.NONE && event.kind != desk.HOVER { cancel_hint(mut m) }
     if event.kind == desk.CANCEL_EDIT {
         m.menu.listening = .None
@@ -15,13 +16,22 @@ priv fn handle(mut m: Model, event: desk.Event) {
         m.dirty = true
         return
     }
-    if event.kind >= desk.BALANCE_LEFT && event.kind <= desk.APP_MUTE {
+    let kind = if event.kind == desk.STATUS_SCROLL { status_action(event) }
+        else if event.kind == desk.DOWN && (event.mods & 0x40000) != 0 { desk.RIGHT_DOWN }
+        else { event.kind }
+    if kind >= desk.BALANCE_LEFT && kind <= desk.APP_MUTE {
         if m.menu.listening.is_some() { return }
-        if !m.enabled && !m.preview && event.kind != desk.TOGGLE_MIXER { return }
+        if !m.enabled && !m.preview && kind != desk.TOGGLE_MIXER { return }
+        if event.kind == desk.STATUS_SCROLL {
+            if event.delta == 0.0 || !scroll_ready(m) { return }
+            m.last_scroll = m.now
+        }
+        if kind != desk.TOGGLE_MIXER && m.view_id == 0 && m.mix.prefs.shortcut_overlay { m.hud_kind = kind }
     }
-    match event.kind {
+    match kind {
         1 => { if m.view_id == 0 { switch_view(mut m, PANEL) } },
         2 => press(mut m, event.x, event.y),
+        25 => context_menu(mut m, event.x, event.y),
         3 => move_value(mut m, event.x, event.y),
         4 => release(mut m, event.x, event.y),
         5 => hover(mut m, event.x, event.y),
@@ -255,9 +265,8 @@ priv fn control_loop(host: u64, preview: bool, jobs: std.sync.Channel<Job>, resu
         let event = desk.poll(host, if scan.pending || m.update_state == .Checking { std.num.min(wait, 12) } else { wait })
         m.now = millis()
         handle(mut m, event)
-        if event.kind >= desk.BALANCE_LEFT && event.kind <= desk.APP_MUTE && event.kind != desk.TOGGLE_MIXER
-                && m.view_id == 0 && m.mix.prefs.shortcut_overlay {
-            hud(host, hud_canvas, m, event.kind)
+        if m.hud_kind != desk.NONE {
+            hud(host, hud_canvas, m, m.hud_kind)
             m.hud_until = m.now + 1050
         }
     }

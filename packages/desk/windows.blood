@@ -47,7 +47,7 @@ priv fn view_class() -> u64 needs { Native } {
     method(made, c"acceptsFirstMouse:", yes, c"B@:@")
     let input = Native.imp_input().raw()
     for name in [
-        c"mouseDown:", c"mouseUp:", c"mouseDragged:", c"mouseMoved:", c"mouseEntered:",
+        c"mouseDown:", c"rightMouseDown:", c"mouseUp:", c"mouseDragged:", c"mouseMoved:", c"mouseEntered:",
         c"mouseExited:", c"scrollWheel:", c"keyDown:",
     ] { method(made, name, input, c"v@:@") }
     method(made, c"performKeyEquivalent:", Native.imp_key_equiv().raw(), c"B@:@")
@@ -377,6 +377,15 @@ priv fn dispatch(host: u64, app: u64, event: u64) needs { Native } {
                 push(host, Event { kind: KEY, key: Native.code(event, sel(c"keyCode")).to_u32(),
                                   mods: (call(event, c"modifierFlags") & 0xffff_ffff).to_u32() })
             }
+            return
+        }
+    }
+    if kind == 22 {
+        let window = call(event, c"window")
+        if window != 0 && window == call(get(host, BUTTON), c"window") {
+            let mods = (call(event, c"modifierFlags") & 0xffff_ffff).to_u32()
+            let delta = scroll_delta(event, (mods & 0x20000) != 0)
+            if delta != 0.0 { push(host, Event { kind: STATUS_SCROLL, delta, mods }) }
             return
         }
     }

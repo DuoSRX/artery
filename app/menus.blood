@@ -16,6 +16,16 @@ priv fn choice(m: Model, kind: Menu, i: u64) -> Choice {
     if kind == .Details && ch.bypassed { return Choice { label: "Resume mixing this app", symbol: "waveform" } }
     match kind {
         .Scenes => Choice { label: m.mix.prefs.scenes[i].name.clone(), checked: i == m.mix.prefs.active },
+        .OutputActions => {
+            let uid = m.outputs[m.menu.output].uid
+            let muted = mixer.output_level(m.mix, uid).muted
+            match i {
+                0 => Choice { label: if muted { "Unmute output" } else { "Mute output" },
+                              symbol: if muted { "speaker.wave.2" } else { "speaker.slash" } },
+                1 => Choice { label: "Set as main output", checked: sc.output == uid, symbol: "hifispeaker" },
+                _ => Choice { label: "Reset output volume", symbol: "arrow.uturn.backward" },
+            }
+        },
         .Output | .Channel => {
             let follows = if kind == .Output { sc.output == "" } else { ch.outputs.is_empty() }
             let listen = kind == .Output || ch.listen
@@ -163,8 +173,17 @@ priv fn choose_detail(mut m: Model, i: u64) {
     commit(mut m, move ch, i == 2 || i == 6)
 }
 
+priv fn choose_main_output(mut m: Model, i: u64) {
+    if m.recording { notify(mut m, "Stop recording to change devices"); return }
+    let uid = if i == 0 { "" } else { m.outputs[i - 1].uid.clone() }
+    mixer.device(mut m.mix, uid)
+    m.rebuild = true
+    m.changed = true
+}
+
 priv fn choose(mut m: Model, i: u64) {
     let kind = m.menu.kind
+    let output = m.menu.output
     m.menu = Popup {}
     m.dirty = true
     if i >= option_count(m, kind) { return }
@@ -175,12 +194,16 @@ priv fn choose(mut m: Model, i: u64) {
             m.rebuild = true
             m.changed = true
         },
-        .Output => {
-            if m.recording { notify(mut m, "Stop recording to change devices"); return }
-            let uid = if i == 0 { "" } else { m.outputs[i - 1].uid.clone() }
-            mixer.device(mut m.mix, uid)
-            m.rebuild = true
-            m.changed = true
+        .Output => choose_main_output(mut m, i),
+        .OutputActions => {
+            if output >= m.outputs.len() { return }
+            if i == 0 { toggle_output(mut m, output) }
+            else if i == 1 { choose_main_output(mut m, output + 1) }
+            else {
+                let level = mixer.output_level(m.mix, m.outputs[output].uid)
+                level.level = 100
+                save_level(mut m, move level)
+            }
         },
         .Channel => {
             if m.recording { notify(mut m, "Stop recording to change devices"); return }

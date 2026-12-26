@@ -4,6 +4,7 @@ namespace artery
 priv const A11Y_CLICK: u32 = 0
 priv const A11Y_DIAL: u32 = 1
 priv const A11Y_MASTER: u32 = 2
+priv const A11Y_CONTEXT: u32 = 3
 priv const A11Y_APP_BASE: u32 = 100
 priv const A11Y_OUT_BASE: u32 = 300
 priv const A11Y_SEND: u32 = 500
@@ -267,6 +268,10 @@ priv fn accessible_elements(m: Model) -> Vec<desk.Accessible> {
             let ch = mixer.channel(m.mix, src.id)
             let y = rack_y(row)
             out.push(desk.Accessible {
+                role: desk.ROLE_POPUP, label: "${src.name} details",
+                x: 25.0, y: y - 27.0, w: 171.0, h: 26.0, action: A11Y_CONTEXT
+            })
+            out.push(desk.Accessible {
                 role: desk.ROLE_SLIDER, label: "${src.name} volume",
                 value: if ch.bypassed { "Bypassed" } else if ch.muted { "Muted" } else { "${ch.level}%" },
                 x: 21.0, y: y - 30.0, w: 196.0, h: 60.0,
@@ -280,6 +285,10 @@ priv fn accessible_elements(m: Model) -> Vec<desk.Accessible> {
             let dev = m.outputs[idx]
             let ov = mixer.output_level(m.mix, dev.uid)
             let y = out_y(m, row)
+            out.push(desk.Accessible {
+                role: desk.ROLE_POPUP, label: "${dev.name} actions",
+                x: 516.0, y: y - 27.0, w: 172.0, h: 26.0, action: A11Y_CONTEXT
+            })
             out.push(desk.Accessible {
                 role: desk.ROLE_SLIDER, label: "${dev.name} output",
                 value: if ov.muted { "Muted" } else { "${ov.level}%" },
@@ -299,6 +308,7 @@ priv fn handle_a11y(mut m: Model, kind: u32, action: u32, x: f32, y: f32) {
         return
     }
     if kind == desk.A11Y_PRESS {
+        if action == A11Y_CONTEXT { context_menu(mut m, x, y); return }
         if action == A11Y_DIAL { adjust_dial(mut m, 0); return }
         if action >= A11Y_APP_BASE && action < A11Y_OUT_BASE {
             let idx = (action - A11Y_APP_BASE).to_u64()

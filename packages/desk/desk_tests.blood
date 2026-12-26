@@ -16,6 +16,11 @@ test "moves merge, scrolls add up and clicks keep their order" {
         assert pop(host).x == 3.0
         let scroll = pop(host)
         assert scroll.delta == 2.0 && scroll.y == 9.0
+        push(host, Event { kind: STATUS_SCROLL, delta: 3.0 })
+        push(host, Event { kind: STATUS_SCROLL, delta: 1.0 })
+        push(host, Event { kind: STATUS_SCROLL, delta: -1.0, mods: 0x20000 })
+        assert pop(host).delta == 4.0
+        assert pop(host).mods == 0x20000
         assert pop(host).kind == NONE
         assert !queued(host)
     }

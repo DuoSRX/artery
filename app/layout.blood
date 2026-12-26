@@ -93,6 +93,7 @@ priv fn option_count(m: Model, kind: Menu) -> u64 {
     match kind {
         .Scenes => m.mix.prefs.scenes.len(),
         .Output => m.outputs.len() + 1,
+        .OutputActions => 3,
         .Channel => m.outputs.len() + 2,
         .Chat => m.sources.len() + (if index_of(m.sources, "com.hnc.Discord").is_some() { 0 } else { 1 }),
         .Details => if current(m).bypassed { 1 } else { 7 },

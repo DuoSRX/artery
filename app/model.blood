@@ -40,7 +40,7 @@ priv struct Output {
 }
 
 @derive(Copy, Eq)
-priv enum Menu { None, Scenes, Output, Outputs, Channel, Chat, Options, Playback, Access, Record, Send, Tone, Details, Reset, Keys, Trouble, Guide }
+priv enum Menu { None, Scenes, Output, Outputs, OutputActions, Channel, Chat, Options, Playback, Access, Record, Send, Tone, Details, Reset, Keys, Trouble, Guide }
 
 @derive(Copy, Eq)
 priv enum Drag { None, Master, OutputFader, Fader, Dial, Cable, Inspector, Send, Tone }
@@ -53,6 +53,7 @@ priv struct Popup {
     width: f32 = 224.0
     height: f32 = 0.0
     first: u64 = 0
+    output: u64 = 0
     cursor: u64 = 0
     listening: Option<u64> = .None
     key_focus: bool = false
@@ -84,6 +85,7 @@ priv struct Model {
     hint_visible: bool = false
     banner: str = ""
     banner_until: u64 = 0
+    hud_kind: u32 = 0
     hud_until: u64 = 0
     enabled: bool = false
     preview: bool = false

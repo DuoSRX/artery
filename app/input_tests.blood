@@ -818,3 +818,40 @@ test "tone controls engage on-demand audio at unity and reset independently of s
     choose_detail(mut m, 6)
     assert !mixer.tone_active(current(m))
 }
+
+test "status wheel debounces, respects bypass and uses the matching shortcut HUD" {
+    let m = demo()
+    switch_view(mut m, 0)
+    m.now = 200
+    handle(mut m, desk.Event { kind: desk.STATUS_SCROLL, delta: 1.0 })
+    assert m.mix.position == 5 && m.hud_kind == desk.BALANCE_RIGHT
+    handle(mut m, desk.Event { kind: desk.STATUS_SCROLL, delta: 1.0 })
+    assert m.mix.position == 5 && m.hud_kind == desk.NONE
+    for mods in [0x80000u32, 0x20000] {
+        m.now += 60
+        handle(mut m, desk.Event { kind: desk.STATUS_SCROLL, delta: -1.0, mods })
+        assert m.hud_kind == desk.MASTER_DOWN
+    }
+    assert mixer.scene(m.mix).master == 66
+    m.preview = false
+    m.now += 60
+    handle(mut m, desk.Event { kind: desk.STATUS_SCROLL, delta: 1.0 })
+    assert m.mix.position == 5 && m.hud_kind == desk.NONE
+}
+
+test "context clicks never drag and output actions expire on device changes" {
+    let m = demo()
+    handle(mut m, desk.Event { kind: desk.DOWN, x: 343.0, y: row_y(2) + 44.0, mods: 0x40000 })
+    assert m.selected == 2 && m.menu.kind == .Details && m.drag == .None
+    switch_view(mut m, PATCH)
+    handle(mut m, desk.Event { kind: desk.RIGHT_DOWN, x: FROM_X, y: rack_y(1) })
+    assert m.selected == 1 && m.menu.kind == .Details && m.drag == .None
+    dismiss(mut m)
+    context_menu(mut m, 600.0, out_y(m, 1))
+    assert m.menu.kind == .OutputActions && accessible_elements(m).len() == 3
+    choose(mut m, 0)
+    assert output_silent(m, 1) && !output_silent(m, 0)
+    context_menu(mut m, 600.0, out_y(m, 1))
+    ingest_devices(mut m, [])
+    assert m.menu.kind == .None
+}

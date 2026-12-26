@@ -162,8 +162,9 @@ priv fn push(host: u64, e: Event) needs { Native } {
     let head = get(host, HEAD)
     if tail > head {
         let last = ring_get(host, tail - 1)
-        if last.kind == e.kind && (e.kind == DRAG || e.kind == HOVER || e.kind == SCROLL) {
-            let delta = if e.kind == SCROLL { last.delta + e.delta } else { e.delta }
+        let scroll = e.kind == SCROLL || (e.kind == STATUS_SCROLL && e.mods == last.mods)
+        if last.kind == e.kind && (e.kind == DRAG || e.kind == HOVER || scroll) {
+            let delta = if scroll { last.delta + e.delta } else { e.delta }
             ring_set(host, tail - 1, Event { delta, ..e })
             return
         }
@@ -189,7 +190,7 @@ priv fn pop(host: u64) -> Event needs { Native } {
 priv fn drop_input(host: u64) needs { Native } {
     for i in get(host, HEAD)..get(host, TAIL) {
         let kind = ring_get(host, i).kind
-        if kind >= DOWN && kind <= KEY { ring_set(host, i, Event {}) }
+        if (kind >= DOWN && kind <= KEY) || kind == RIGHT_DOWN { ring_set(host, i, Event {}) }
     }
 }
 

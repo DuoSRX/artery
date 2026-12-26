@@ -30,7 +30,7 @@ priv fn ingest_devices(mut m: Model, devices: [catalog.Device]) {
     m.dirty = true
     if !changed { return }
     m.out_first = 0
-    if m.menu.kind == .Outputs || m.menu.kind == .Output || m.menu.kind == .Channel { m.menu = Popup {} }
+    if m.menu.kind == .Outputs || m.menu.kind == .OutputActions || m.menu.kind == .Output || m.menu.kind == .Channel { m.menu = Popup {} }
     if m.drag == .Cable || m.drag == .OutputFader { m.drag = .None }
 }
 

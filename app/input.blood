@@ -199,6 +199,22 @@ priv fn press_patch(mut m: Model, x: f32, y: f32) {
     }
 }
 
+priv fn context_menu(mut m: Model, x: f32, y: f32) {
+    if m.menu.kind != .None || m.view_id == 0 { return }
+    m.drag = .None
+    m.x = x
+    m.y = y
+    m.banner_until = 0
+    m.dirty = true
+    if row_at(m, x, y) is .Some(i) {
+        m.selected = i
+        popup(mut m, .Details, x, y)
+    } else if m.view_id == PATCH && out_at(m, x, y) is .Some(i) && i < m.outputs.len() {
+        popup(mut m, .OutputActions, x, y)
+        m.menu.output = i
+    }
+}
+
 priv fn press(mut m: Model, x: f32, y: f32) {
     cancel_hint(mut m)
     m.down_x = x
@@ -299,6 +315,17 @@ priv fn scroll_slider(mut m: Model, x: f32, y: f32, dir: i32) -> bool {
     false
 }
 
+priv fn scroll_ready(m: Model) -> bool {
+    m.drag == .None && (m.last_scroll == 0 || m.now < m.last_scroll || m.now - m.last_scroll >= 55)
+}
+
+// Reuse the shortcut actions so status-item nudges get the same guards,
+// volume step, on-demand routing and compact feedback.
+priv fn status_action(event: desk.Event) -> u32 {
+    if (event.mods & 0xa0000) != 0 { return if event.delta > 0.0 { desk.MASTER_UP } else { desk.MASTER_DOWN } }
+    if event.delta > 0.0 { desk.BALANCE_RIGHT } else { desk.BALANCE_LEFT }
+}
+
 priv fn wheel(mut m: Model, x: f32, y: f32, delta: f32) {
     if delta == 0.0 || m.drag != .None { return }
     let on_dial = m.view_id == PANEL && inside(x, y, 131.0, 166.0, 134.0, 142.0)
@@ -306,7 +333,7 @@ priv fn wheel(mut m: Model, x: f32, y: f32, delta: f32) {
         m.detent_until = m.now + 180
         return
     }
-    if m.last_scroll != 0 && m.now >= m.last_scroll && m.now - m.last_scroll < 55 { return }
+    if !scroll_ready(m) { return }
     m.last_scroll = m.now
     let dir: i32 = if delta > 0.0 { 1 } else { -1 }
     if scroll_slider(mut m, x, y, dir) { return }

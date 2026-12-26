@@ -23,6 +23,8 @@ pub const APP_DOWN: u32 = 17
 pub const APP_UP: u32 = 18
 pub const APP_MUTE: u32 = 19
 pub const CANCEL_EDIT: u32 = 20
+pub const STATUS_SCROLL: u32 = 24
+pub const RIGHT_DOWN: u32 = 25
 pub const HOTKEY_COUNT: u64 = 10
 
 /// `x` and `y` are points from the view's top left; a `HOVER` at (-1, -1) means the pointer left.

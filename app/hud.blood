@@ -10,8 +10,8 @@ priv fn draw_hud(c: u64, m: Model, kind: u32) needs { paint.Native } {
         let title = if !app { "Master" } else if ch.id == "" { "No app selected" } else { m.sources[m.selected].name.clone() }
         let muted = if app { ch.muted } else { m.mix.quiet }
         let level = if app { ch.level } else { sc.master }
-        let disabled = !m.enabled || (app && (ch.bypassed || ch.id == ""))
-        let value = if !m.enabled { "Mixer bypassed" }
+        let disabled = (!m.enabled && !m.preview) || (app && (ch.bypassed || ch.id == ""))
+        let value = if (!m.enabled && !m.preview) { "Mixer bypassed" }
             else if app && ch.id == "" { "" }
             else if app && ch.bypassed { "Bypassed" }
             else if muted { "Muted" } else { "${level}%" }
@@ -22,7 +22,7 @@ priv fn draw_hud(c: u64, m: Model, kind: u32) needs { paint.Native } {
         return
     }
     let pos = m.mix.position
-    let value = if !m.enabled { "Mixer bypassed" }
+    let value = if (!m.enabled && !m.preview) { "Mixer bypassed" }
         else if !can_balance(m) { "Chat unavailable" }
         else if pos == 0 { "Center" } else if pos < 0 { "← ${0 - pos}" } else { "$pos →" }
     label(c, 19.0, 23.0, 96.0, sc.chat_name, 12.0, 1, if pos < 0 { HOT } else { INK })
@@ -40,7 +40,7 @@ priv fn hud_pixels(c: u64, m: Model, kind: u32) -> Vec<u32> needs { paint.Native
     draw_hud(c, m, kind)
     let pixels = Vec.filled<u32>(648 * 148, 0)
     paint.copy_pixels(c, mut pixels)
-    if kind >= desk.MASTER_DOWN && m.enabled {
+    if kind >= desk.MASTER_DOWN && (m.enabled || m.preview) {
         let app = kind >= desk.APP_DOWN
         let ch = current(m)
         if !app || (!ch.bypassed && ch.id != "") {
