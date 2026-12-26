@@ -86,7 +86,7 @@ Connecting a cable to **Recording** preselects that app for the next take, and t
 
 ## Keyboard
 
-Press **?** in either view (or click **?** in Settings) for the in-app key reference. Open Settings from the gear button or press **⌘,** (`General` holds pins, tooltips, reduced motion, scene reset, and recordings folder; `Audio` sets the 1% / 2% / 5% / 10% fader step, ducking, and on-demand processing). Scroll over any fader to adjust it, or over lists to scroll.
+Press **?** in either view (or click **?** in Settings) for the in-app key reference. Open Settings from the gear button or press **⌘,** (`General` holds pins, tooltips, reduced motion, Launch at login, recordings folder, scene reset, and Check for updates; `Audio` sets the 1% / 2% / 5% / 10% fader step, ducking, and on-demand processing). Scroll over any fader to adjust it, or over lists to scroll.
 
 | Context | Key | Action |
 | --- | --- | --- |
