@@ -50,6 +50,7 @@ jobs:
         env:
           HAS_CERT: ${{ secrets.MACOS_CERTIFICATE_P12 != '' && secrets.MACOS_CERTIFICATE_PASSWORD != '' && secrets.MACOS_SIGN_IDENTITY != '' }}
           HAS_NOTARY: ${{ secrets.NOTARY_KEY_ID != '' && secrets.NOTARY_ISSUER_ID != '' && secrets.NOTARY_PRIVATE_KEY != '' }}
+          HAS_TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN != '' }}
           INPUT_VERSION: ${{ inputs.version }}
         run: |
           set -eu
@@ -65,6 +66,7 @@ jobs:
           fi
           echo "version=$version" >> "$GITHUB_OUTPUT"
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "has_tap_token=$HAS_TAP_TOKEN" >> "$GITHUB_OUTPUT"
 
           if [ "$HAS_CERT" = "true" ]; then
             echo "signed=true" >> "$GITHUB_OUTPUT"
@@ -207,7 +209,7 @@ jobs:
           fi
 
       - name: Update Homebrew Cask in DuoSRX/homebrew-tap
-        if: (startsWith(github.ref, 'refs/tags/v') || inputs.publish == true) && secrets.HOMEBREW_TAP_TOKEN != ''
+        if: (startsWith(github.ref, 'refs/tags/v') || inputs.publish == true) && steps.meta.outputs.has_tap_token == 'true'
         env:
           GH_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
           VERSION: ${{ steps.meta.outputs.version }}
