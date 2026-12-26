@@ -158,9 +158,9 @@ priv fn at_lift_ceiling(m: Model, ch: mixer.Channel) -> bool {
 priv fn routed(m: Model, index: u64, ch: mixer.Channel) -> bool {
     if ch.bypassed { return false }
     if index == m.outputs.len() { return ch.record }
-    if !ch.listen { return false }
-    if destination(m, ch) is .Some(i) { return i == index }
-    false
+    if !ch.listen || index >= m.outputs.len() { return false }
+    if !ch.outputs.is_empty() { return ch.outputs.contains(m.outputs[index].uid) }
+    device_index(m.outputs, mixer.scene(m.mix).output) is .Some(i) && i == index
 }
 
 priv fn app_scroll(mut m: Model, forward: bool) {

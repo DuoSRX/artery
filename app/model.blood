@@ -178,15 +178,39 @@ priv fn device_index(outputs: [Output], uid: str) -> Option<u64> {
     .None
 }
 
+// Resolve by UID in selection order. Offline devices stay pinned in the
+// channel, so reconnecting them does not change any surviving route.
+priv fn destinations(m: Model, ch: mixer.Channel) -> Vec<u64> {
+    let online: Vec<u64> = []
+    if !ch.listen { return online }
+    if ch.outputs.is_empty() {
+        if device_index(m.outputs, mixer.scene(m.mix).output) is .Some(i) { online.push(i) }
+    } else {
+        for uid in ch.outputs {
+            if device_index(m.outputs, uid) is .Some(i) { online.push(i) }
+        }
+    }
+    online
+}
+
 priv fn destination(m: Model, ch: mixer.Channel) -> Option<u64> {
-    if ch.output != "" { return device_index(m.outputs, ch.output) }
-    device_index(m.outputs, mixer.scene(m.mix).output)
+    let online = destinations(m, ch)
+    if online.is_empty() { .None } else { .Some(online[0]) }
 }
 
 priv fn listen_gain(m: Model, ch: mixer.Channel) -> f32 {
     if ch.bypassed { return 0.0 }
-    let .Some(i) = destination(m, ch) else { return 0.0 }
-    mixer.monitor_at(m.mix, ch, m.outputs[i].uid)
+    let peak: f32 = 0.0
+    for i in destinations(m, ch) {
+        peak = std.f32.max(peak, mixer.monitor_at(m.mix, ch, m.outputs[i].uid))
+    }
+    peak
+}
+
+priv fn outputs_silent(m: Model, ch: mixer.Channel) -> bool {
+    let online = destinations(m, ch)
+    for i in online { if !output_silent(m, i) { return false } }
+    !online.is_empty()
 }
 
 // With on-demand processing, a unity route can stay with macOS until
@@ -195,7 +219,7 @@ priv fn direct(m: Model, ch: mixer.Channel) -> bool {
     if !m.enabled || m.preview || !m.mix.prefs.on_demand || ch.bypassed || !ch.listen { return false }
     // Lift can bring an attenuated fader to unity for part of a gesture.
     // Keep that tap until the underlying fader itself is at 100%.
-    if mixer.tone_active(ch) || ch.level != 100 || ch.output != "" || mixer.scene(m.mix).output != "" || listen_gain(m, ch) != 1.0 { return false }
+    if mixer.tone_active(ch) || ch.level != 100 || !ch.outputs.is_empty() || mixer.scene(m.mix).output != "" || listen_gain(m, ch) != 1.0 { return false }
     if (m.menu.kind == .Record || m.recording || m.request_record) && m.record_plan.contains(ch.id) { return false }
     true
 }
@@ -203,8 +227,11 @@ priv fn direct(m: Model, ch: mixer.Channel) -> bool {
 priv fn resolved_name(m: Model, ch: mixer.Channel) -> str {
     if ch.bypassed { return "Bypassed" }
     if !ch.listen { return "Disconnected" }
-    if destination(m, ch) is .Some(i) { return m.outputs[i].name.clone() }
-    if ch.output == "" && mixer.scene(m.mix).output == "" { return "No output" }
+    if destination(m, ch) is .Some(i) {
+        if ch.outputs.len() > 1 { return "${m.outputs[i].name} + ${ch.outputs.len() - 1}" }
+        return m.outputs[i].name.clone()
+    }
+    if ch.outputs.is_empty() && mixer.scene(m.mix).output == "" { return "No output" }
     "Unavailable"
 }
 

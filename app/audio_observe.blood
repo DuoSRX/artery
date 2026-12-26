@@ -17,13 +17,27 @@ priv fn reflect(mut m: Model, r: Audio) {
     for i in 0..m.sources.len() {
         let state = Health.Idle
         let message = ""
-        if link_index(r, m.sources[i].id) is .Some(j) {
-            let item = r.links[j]
-            state = if item.old != 0 { Health.Opening }
-                else if item.error != "" { Health.Failed }
-                else if item.handle != 0 && !item.meter { Health.Live }
-                else { Health.Opening }
-            message = if item.waiting { "No signal · check system audio permission" } else { item.error.clone() }
+        let id = m.sources[i].id
+        let count: u64 = 0
+        let live: u64 = 0
+        let opening = false
+        for item in r.links {
+            if item.target.id != id { continue }
+            count += 1
+            if item.old != 0 { opening = true }
+            else if item.handle != 0 && !item.meter { live += 1 }
+            else if item.error == "" { opening = true }
+            if item.waiting { message = "No signal · check system audio permission" }
+            else if message == "" && item.error != "" { message = item.error.clone() }
+        }
+        if count != 0 {
+            state = if live > 0 { Health.Live } else if opening { Health.Opening } else { Health.Failed }
+            let ch = mixer.channel(m.mix, id)
+            if ch.listen && count < ch.outputs.len() {
+                message = "Output missing · ${count} of ${ch.outputs.len()} connected"
+            } else if live > 0 && message != "" {
+                message = "${live} of ${count} playing · $message"
+            }
         } else if should_manage(m, m.sources[i]) {
             state = .Missing
             message = "Output missing · macOS playback restored"
@@ -81,6 +95,23 @@ priv fn invalidate_devices(mut r: Audio, mut m: Model) -> bool needs { transport
     changed
 }
 
+// Meter once per source so a quiet (or muted) device never erases the
+// loudest playback peak. An outgoing link owns playback until handoff.
+priv fn observe_meters(r: Audio, mut m: Model) needs { transport.Engine } {
+    for i in 0..m.sources.len() {
+        let heard: f32 = 0.0
+        let raw: f32 = 0.0
+        for link in r.links {
+            if link.target.id != m.sources[i].id { continue }
+            let h = playing_handle(link)
+            if h == 0 { continue }
+            heard = std.f32.max(heard, transport.peak(h))
+            raw = std.f32.max(raw, transport.input_peak(h))
+        }
+        meter_source(mut m, i, heard, unit(raw))
+    }
+}
+
 priv fn observe(mut r: Audio, mut m: Model) needs { transport.Engine } {
     let check = m.now >= r.next_health
     if check { r.next_health = m.now + 260 }
@@ -118,7 +149,8 @@ priv fn observe(mut r: Audio, mut m: Model) needs { transport.Engine } {
         // The OS can report successful setup and only provide zeros when
         // capture is denied. Never suppress the original until a real signal
         // has made it through a non-muting tap for this running app.
-        if link.meter && transport.input_peak(h) > 0.0000001 {
+        if link.meter && (transport.input_peak(h) > 0.0000001 ||
+                r.proven.any({ p => p.id == link.target.id && p.pid == link.target.pid })) {
             transport.stop(h)
             link.handle = 0
             link.beat = Heartbeat {}
@@ -138,10 +170,10 @@ priv fn observe(mut r: Audio, mut m: Model) needs { transport.Engine } {
             changed = true
         }
         if !m.recording { transport.discard(h) }
-        if meters && index_of(m.sources, link.target.id) is .Some(i) {
-            meter_source(mut m, i, transport.peak(h), unit(transport.input_peak(h)))
-        }
     }
-    for proof in move heard { r.proven.push(proof) }
+    if meters { observe_meters(r, mut m) }
+    for proof in move heard {
+        if !r.proven.any({ p => p.id == proof.id && p.pid == proof.pid }) { r.proven.push(proof) }
+    }
     if changed { reflect(mut m, r) }
 }

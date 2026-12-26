@@ -17,15 +17,15 @@ priv fn choice(m: Model, kind: Menu, i: u64) -> Choice {
     match kind {
         .Scenes => Choice { label: m.mix.prefs.scenes[i].name.clone(), checked: i == m.mix.prefs.active },
         .Output | .Channel => {
-            let pin = if kind == .Output { sc.output.clone() } else { ch.output.clone() }
+            let follows = if kind == .Output { sc.output == "" } else { ch.outputs.is_empty() }
             let listen = kind == .Output || ch.listen
             if i == 0 {
                 let title = if kind == .Output { "Follow system default" } else { "Follow main output" }
-                return Choice { label: title, checked: pin == "" && listen }
+                return Choice { label: title, checked: follows && listen }
             }
             if i > m.outputs.len() { return Choice { label: "Disconnect listening", checked: !listen } }
             let o = m.outputs[i - 1]
-            Choice { label: o.name.clone(), checked: listen && o.uid == pin }
+            Choice { label: o.name.clone(), checked: if kind == .Output { o.uid == sc.output } else { routed(m, i - 1, ch) } }
         },
         .Chat => {
             let offset: u64 = if index_of(m.sources, "com.hnc.Discord").is_some() { 0 } else { 1 }
@@ -186,8 +186,10 @@ priv fn choose(mut m: Model, i: u64) {
             if m.recording { notify(mut m, "Stop recording to change devices"); return }
             let ch = current(m)
             if ch.id == "" { return }
-            ch.listen = i <= m.outputs.len()
-            if ch.listen { ch.output = if i == 0 { "" } else { m.outputs[i - 1].uid.clone() } }
+            if i > 0 && i <= m.outputs.len() { connect(mut m, i - 1); return }
+            ch.listen = i == 0
+            ch.outputs.clear()
+            ch.output = ""
             commit(mut m, move ch, true)
         },
         .Chat => {
@@ -198,6 +200,14 @@ priv fn choose(mut m: Model, i: u64) {
         .Details => choose_detail(mut m, i),
         _ => {},
     }
+}
+
+// Keep the list open for pointer and Space toggles. Return commits and closes.
+priv fn toggle_option(mut m: Model, i: u64) {
+    if m.menu.kind == .Channel && i > 0 && i <= m.outputs.len() && !m.recording {
+        m.menu.cursor = i
+        connect(mut m, i - 1)
+    } else { choose(mut m, i) }
 }
 
 priv fn menu_press(mut m: Model, x: f32, y: f32) {
@@ -246,7 +256,7 @@ priv fn menu_press(mut m: Model, x: f32, y: f32) {
         }
         let cancel = kind != .Send && inside(dx, dy, 20.0, m.menu.height - 58.0, 146.0, 38.0)
         if cancel || !inside(dx, dy, 0.0, 0.0, m.menu.width, m.menu.height) { dismiss(mut m) }
-    } else if menu_index(m, x, y) is .Some(i) { choose(mut m, i) }
+    } else if menu_index(m, x, y) is .Some(i) { toggle_option(mut m, i) }
     else { m.menu = Popup {} }
 }
 

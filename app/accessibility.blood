@@ -147,9 +147,9 @@ priv fn accessible_modal(m: Model) -> Vec<desk.Accessible> {
         if idx >= option_count(m, p.kind) { break }
         let item = choice(m, p.kind, idx)
         out.push(desk.Accessible {
-            role: if item.checked { desk.ROLE_CHECKBOX } else { desk.ROLE_BUTTON },
+            role: if item.checked || p.kind == .Channel { desk.ROLE_CHECKBOX } else { desk.ROLE_BUTTON },
             label: item.label,
-            value: if item.checked { "Selected" } else { "" },
+            value: if item.checked { "Selected" } else if p.kind == .Channel { "Off" } else { "" },
             x: p.x + 4.0, y: p.y + 6.0 + row.to_f32() * OPTION_H, w: p.width - 8.0, h: OPTION_H
         })
     }
@@ -234,6 +234,12 @@ priv fn accessible_elements(m: Model) -> Vec<desk.Accessible> {
                 value: if mixer.tone_active(ch) { "Tone active" } else { "" },
                 x: 22.0, y: y + 4.0, w: 110.0, h: 24.0
             })
+            if !ch.bypassed {
+                out.push(desk.Accessible {
+                    role: desk.ROLE_POPUP, label: "${src.name} outputs", value: resolved_name(m, ch),
+                    x: 226.0, y: y + 4.0, w: 152.0, h: 24.0
+                })
+            }
             let state = if ch.bypassed { "Bypassed" } else if ch.muted { "Muted" } else { gain_label(m, ch) }
             out.push(desk.Accessible {
                 role: desk.ROLE_SLIDER, label: "${src.name} volume", value: state,

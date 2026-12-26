@@ -13,7 +13,7 @@ priv fn channel_hint(m: Model, i: u64, action: u32) -> Option<Hint> {
         1 => {
             let target = resolved_name(m, ch)
             let title = if ch.listen { "${a.name} → $target" } else { "Reconnect ${a.name}" }
-            hint(title, "Choose a listening device or follow the main one.")
+            hint(title, "Toggle outputs or follow the main one.")
         },
         2 => hint("${a.name} · App volume", "Drag or scroll to adjust listening volume."),
         3 => {
@@ -34,7 +34,7 @@ priv fn channel_hint(m: Model, i: u64, action: u32) -> Option<Hint> {
             if a.health == .Opening { return hint("${a.name} · Connecting", "Waiting for an audio signal. Try playing sound.") }
             if direct(m, ch) { return hint("${a.name} · Direct", "Audio goes through macOS until you adjust it.") }
             if ch.exempt { return hint("${a.name} · Excluded from balance", "Open app options to include in chat balance again.") }
-            hint("${a.name} · App settings · I", "Choose chat, balance, recording send or bypass.")
+            hint("${a.name} · App settings · I", "Adjust tone, chat, balance, recording or bypass.")
         },
     }
 }

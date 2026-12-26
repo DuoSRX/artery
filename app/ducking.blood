@@ -15,10 +15,20 @@ priv fn step_duck(mut m: Model, level: f32, depth: u32) {
     if balance.follow_chat(mut m.mix.duck, m.now, level, depth) { m.dirty = true }
 }
 
+priv fn audible_chat(r: Audio, m: Model, i: u64) -> bool {
+    let a = m.sources[i]
+    let ch = mixer.channel(m.mix, a.id)
+    for link in r.links {
+        if link.target.id == a.id && link.target.pid == a.pid && !link.meter && link.handle != 0 && link.old == 0 &&
+                mixer.monitor_at(m.mix, ch, link.target.output) > 0.0 { return true }
+    }
+    false
+}
+
 // Meter drawing sleeps when both windows are closed. Sample the existing
 // input’s peak window separately. Never open another tap or read the WAV ring.
 priv fn update_duck(mut m: Model, mut r: Audio) needs { transport.Engine } {
-    if duck_source(m) is .Some(i) && link_index(r, m.sources[i].id) is .Some(j) {
+    if duck_source(m) is .Some(i) && audible_chat(r, m, i) && primary_link(r, m.sources[i].id) is .Some(j) {
         let link = r.links[j]
         if link.handle != 0 && !link.meter && link.old == 0 && link.target.pid == m.sources[i].pid {
             let level = transport.take_peak(link.handle)

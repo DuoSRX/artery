@@ -249,3 +249,20 @@ test "session mutators enforce settings bounds and reserved record shortcuts are
         assert load(folder).is_none()
     }
 }
+
+test "v1 channel routes migrate, deduplicate in order and keep the downgrade UID" {
+    let legacy = "{\"scenes\":[{\"name\":\"Gaming\",\"channels\":[{\"id\":\"chat\",\"output\":\"phones\"}]},{\"name\":\"Everyday\"},{\"name\":\"Focus\"},{\"name\":\"Studio\"}]}"
+    let .Some(s) = decode(legacy) else { assert false; return }
+    let ch = channel(s, "chat")
+    assert ch.outputs.len() == 1 && ch.outputs[0] == "phones" && !tone_active(ch)
+    ch.outputs = ["monitor", "phones", "monitor"]
+    ch.eq_mid = -4
+    set(mut s, move ch)
+    let .Some(saved) = decode(std.json.encode(s.prefs)) else { assert false; return }
+    let next = channel(saved, "chat")
+    assert next.output == "monitor" && next.outputs.len() == 2 && next.outputs[1] == "phones" && next.eq_mid == -4
+    saved.prefs.scenes[0].channels[0].outputs = ["", "phones"]
+    assert !valid(saved.prefs)
+    saved.prefs.scenes[0].channels[0].outputs = ["phones", "phones"]
+    assert !valid(saved.prefs)
+}

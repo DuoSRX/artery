@@ -3,7 +3,7 @@ namespace artery
 priv fn wire_strength(m: Model, ch: mixer.Channel, idx: u64) -> f32 {
     if !routed(m, idx, ch) { return 0.0 }
     if idx == m.outputs.len() { return mixer.recording(ch) }
-    listen_gain(m, ch)
+    mixer.monitor_at(m.mix, ch, m.outputs[idx].uid)
 }
 
 priv fn wire_list(m: Model) -> Vec<liquid.Cable> {
@@ -14,11 +14,13 @@ priv fn wire_list(m: Model) -> Vec<liquid.Cable> {
         let a = m.sources[i]
         let ch = mixer.channel(m.mix, a.id)
         let y = rack_y(i - m.first)
+        let loudest = listen_gain(m, ch)
         for port in 0..(ports + 1) {
             let idx = if port == ports { m.outputs.len() } else { m.out_first + port }
             if !routed(m, idx, ch) { continue }
             let gain = wire_strength(m, ch, idx)
-            let signal = if idx == m.outputs.len() { a.input_peak * gain } else { a.peak }
+            let signal = if idx == m.outputs.len() { a.input_peak * gain }
+                else if loudest > 0.0 { a.peak * (gain / loudest) } else { 0.0 }
             // Preserve a thin cable for a connected but muted route.
             cables.push(liquid.Cable {
                 ax: FROM_X, ay: y, bx: TO_X, by: out_y(m, port),

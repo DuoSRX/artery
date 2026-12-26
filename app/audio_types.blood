@@ -43,12 +43,13 @@ priv struct Link {
 }
 
 priv struct Retry { id: str, output: str, tries: u32, retry_at: u64, error: str }
-priv struct Held { id: str, handle: u64, output: str, gain: f32, beat: Heartbeat }
+priv struct Held { id: str, destination: str, handle: u64, output: str, gain: f32, beat: Heartbeat }
 priv struct Proof { id: str, pid: i32 }
 
 priv struct Audio {
     links: Vec<Link> = []
     proven: Vec<Proof> = []
+    retries: Vec<Retry> = []
     serial: u64 = 0
     busy: bool = false
     detector: u64 = 0

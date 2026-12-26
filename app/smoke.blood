@@ -37,7 +37,7 @@ priv fn smoke_views() -> bool needs { paint.Native, std.sys.Clock, std.sys.Stdio
         draw(mut large, m, t)
     }
     let mark3 = std.sys.Clock.now()
-    if current(m).output != "builtin" || current(m).level != 100 { return false }
+    if !routed(m, 1, current(m)) || !routed(m, 2, current(m)) || current(m).level != 100 { return false }
     handle(mut m, desk.Event { kind: desk.DOWN, x: 642.0, y: 30.0 })
     if m.view_id != PANEL { return false }
     for kind in [

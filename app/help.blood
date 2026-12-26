@@ -36,7 +36,8 @@ priv fn update_hint(mut m: Model) {
 }
 
 priv fn issue_name(a: Source) -> str {
-    if a.health == .Missing { "No output" }
+    if a.health == .Live && a.error != "" { "Partial" }
+    else if a.health == .Missing { "No output" }
     else if a.error.contains("permission") { "No signal" }
     else if a.error.contains("stalled") { "Stalled" }
     else { "Tap error" }

@@ -58,7 +58,10 @@ test "drag to connect and click to disconnect preserves the independent record s
     release(mut m, TO_X, out_y(m, 1))
     assert m.selected == 1 && current(m).output == "builtin"
     assert routed(m, 1, current(m)) && current(m).record
+    assert routed(m, 0, current(m)) && current(m).outputs.len() == 2
     click(mut m, 650.0, out_y(m, 1))
+    assert !routed(m, 1, current(m)) && routed(m, 0, current(m)) && current(m).record
+    click(mut m, 650.0, out_y(m, 0))
     assert !current(m).listen && current(m).record
     click(mut m, 650.0, out_y(m, 3))
     assert !current(m).record && !current(m).listen

@@ -5,6 +5,8 @@ namespace mixer
 @derive(std.Json)
 pub struct Channel {
     pub id: str
+    // Empty follows the main route. The legacy output mirrors the first UID.
+    pub outputs: Vec<str> = []
     pub level: u32 = 100
     pub muted: bool = false
     pub bypassed: bool = false
@@ -155,7 +157,35 @@ pub fn tone_active(ch: Channel) -> bool {
     ch.voice_clarity || ch.eq_low != 0 || ch.eq_mid != 0 || ch.eq_high != 0
 }
 
+pub const MAX_OUTPUTS: u64 = 16
+
+// Keep selection order stable for the primary feed and older v1 readers.
+priv fn normalize_outputs(mut ch: Channel) {
+    if ch.outputs.is_empty() && ch.output != "" { ch.outputs.push(ch.output.clone()) }
+    if ch.outputs.len() > 1 {
+        let unique: Vec<str> = []
+        for uid in ch.outputs {
+            if !unique.contains(uid) { unique.push(uid.clone()) }
+            if unique.len() > MAX_OUTPUTS { return }
+        }
+        ch.outputs = unique
+    }
+    ch.output = if ch.outputs.is_empty() { "" } else { ch.outputs[0].clone() }
+}
+
+priv fn valid_outputs(ch: Channel) -> bool {
+    if ch.outputs.len() > MAX_OUTPUTS { return false }
+    for i in 0..ch.outputs.len() {
+        let uid = ch.outputs[i]
+        if uid == "" || uid.len() > 1024 { return false }
+        for j in 0..i { if ch.outputs[j] == uid { return false } }
+    }
+    true
+}
+
 pub fn set(mut s: Session, move ch: Channel) {
+    normalize_outputs(mut ch)
+    if !valid_outputs(ch) { return }
     ch.eq_low = std.num.clamp(ch.eq_low, -12, 12)
     ch.eq_mid = std.num.clamp(ch.eq_mid, -12, 12)
     ch.eq_high = std.num.clamp(ch.eq_high, -12, 12)

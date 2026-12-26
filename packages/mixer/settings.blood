@@ -17,6 +17,7 @@ pub fn valid(p: Settings) -> bool {
         let seen: Set<str> = []
         for ch in item.channels {
             if ch.id == "" || ch.id.len() > 512 || ch.output.len() > 1024 { return false }
+            if !valid_outputs(ch) { return false }
             if ch.level > 100 || ch.send > 100 || seen.contains(ch.id) { return false }
             for db in [ch.eq_low, ch.eq_mid, ch.eq_high] {
                 if db < -12 || db > 12 { return false }
@@ -45,6 +46,7 @@ priv fn migrate(mut p: Settings) {
         }
     }
     for item in mut p.scenes {
+        for ch in mut item.channels { normalize_outputs(mut ch) }
         if item.chat_name.len() > 128 { item.chat_name = truncate_utf8(item.chat_name, 128) }
     }
 }
@@ -82,7 +84,11 @@ pub fn load(folder: str) -> Option<Session> needs { std.sys.Fs } {
 
 pub fn save(folder: str, s: Session) -> bool needs { std.sys.Fs } {
     if !valid(s.prefs) || folder == "" { return false }
-    let data = std.json.encode_pretty(s.prefs)
+    let prefs = s.prefs.clone()
+    for item in mut prefs.scenes {
+        for ch in mut item.channels { normalize_outputs(mut ch) }
+    }
+    let data = std.json.encode_pretty(prefs)
     if data.len() > 4_194_304 { return false }
     if (try std.sys.Fs.make_dir_all(folder)) is .Err(_) { return false }
     (try std.sys.Fs.write_atomic(std.path.join(folder, "mix.json"), data)) is .Ok(_)

@@ -793,7 +793,7 @@ test "a pause in Direct chat preserves balance, solo and the choice to record" {
         ask_record(mut m)
         assert m.menu.kind == .Record && m.record_plan.contains("com.hnc.Discord") && !plan_ready(m)
         reconcile(mut r, mut m)
-        let .Some(i) = link_index(r, "com.hnc.Discord") else { assert false; return }
+        let .Some(i) = primary_link(r, "com.hnc.Discord") else { assert false; return }
         r.links[i].handle = 10
         m.now += 4200
         observe(mut r, mut m)
@@ -917,5 +917,45 @@ test "a rate change preserves failed route backoff and the current output gestur
         assert r.links[0].tries == 1 && r.links[0].retry_at == when && next_job(mut r, m).is_none()
         m.now = when
         assert next_job(mut r, m).is_some()
+    }
+}
+
+test "two outputs share one recording feed and preserve playback when the first disappears" {
+    provide { std.sys.Host, TestAudio, archive.Native } {
+        let temp = std.r#test.TempDir.with_prefix("artery-two-outputs")?
+        defer std.r#test.TempDir.close(move temp)?
+        let m = playing()
+        let r = Audio {}
+        let tape = Tape {}
+        reconcile(mut r, mut m)
+        r.links[0].handle = 11
+        r.links[0].meter = false
+        let ticket = r.links[0].ticket
+        connect(mut m, 1)
+        reconcile(mut r, mut m)
+        assert r.links.len() == 2 && r.links[0].ticket == ticket && r.links[0].handle == 11
+        let .Some(second) = link_index_for(r, "game", "builtin") else { assert false; return }
+        assert r.links[second].old == 0
+        r.links[second].meter = false
+        r.links[second].handle = 14
+        let sibling = r.links[second].ticket
+        mixer.set_output(mut m.mix, mixer.OutputLevel { uid: "builtin", muted: true })
+        apply_gains(mut r, m)
+        assert wire_strength(m, current(m), 1) == 0.0 && wire_strength(m, current(m), 0) > 0.0
+        assert !outputs_silent(m, current(m)) && r.links[second].last_gain == 0.0
+        observe(mut r, mut m)
+        assert m.sources[0].peak == 0.25 && m.sources[0].input_peak == 0.5
+        ask_record(mut m)
+        confirm_recording(mut m)
+        run_tape(mut tape, mut m, r, temp.path())
+        assert m.recording && tape.feeds.len() == 1 && tape.feeds[0].handle == 11
+        m.outputs.retain { o => o.uid != "pods" }
+        reconcile(mut r, mut m)
+        assert r.links.len() == 1 && r.links[0].ticket == sibling && r.links[0].handle == 14 && r.links[0].old == 0
+        assert m.sources[0].health == .Live && issue_name(m.sources[0]) == "Partial"
+        run_tape(mut tape, mut m, r, temp.path())
+        assert m.recording && tape.feeds.len() == 1 && tape.feeds[0].handle == 14
+        close_tape(mut tape, mut m, true)
+        shutdown(mut r)
     }
 }

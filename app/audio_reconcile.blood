@@ -5,11 +5,31 @@ priv fn same_target(a: Target, b: Target) -> bool {
         && std.slice.eq(a.objects, b.objects)
 }
 
-priv fn link_index(r: Audio, id: str) -> Option<u64> {
+priv fn link_index_for(r: Audio, id: str, output: str) -> Option<u64> {
     for i in 0..r.links.len() {
-        if r.links[i].target.id == id { return .Some(i) }
+        if r.links[i].target.id == id && r.links[i].target.output == output { return .Some(i) }
     }
     .None
+}
+
+priv fn playing_handle(link: Link) -> u64 {
+    if link.old != 0 { link.old } else if !link.meter { link.handle } else { 0 }
+}
+
+// Prefer an established session over an opening replacement. Tickets keep
+// the choice stable when an unrelated link is removed with swap_remove.
+priv fn primary_link(r: Audio, id: str) -> Option<u64> {
+    let best = Option<u64>.None
+    let fallback = Option<u64>.None
+    for i in 0..r.links.len() {
+        let item = r.links[i]
+        if item.target.id != id { continue }
+        if item.handle != 0 && !item.meter && item.old == 0 {
+            if best is .Some(j) && r.links[j].ticket <= item.ticket { continue }
+            best = .Some(i)
+        } else if item.old != 0 || fallback.is_none() { fallback = .Some(i) }
+    }
+    if best.is_some() { best } else { fallback }
 }
 
 priv fn should_manage(m: Model, a: Source) -> bool {
@@ -19,18 +39,24 @@ priv fn should_manage(m: Model, a: Source) -> bool {
     if a.playing { return true }
     // Quiet speech never changes membership. While the app still has a HAL
     // client keep its current session ready briefly across a pause.
-    let changed = mixer.tone_active(ch) || ch.level != 100 || listen_gain(m, ch) != 1.0 || ch.output != "" || mixer.scene(m.mix).output != ""
+    let changed = mixer.tone_active(ch) || ch.level != 100 || listen_gain(m, ch) != 1.0 || !ch.outputs.is_empty() || mixer.scene(m.mix).output != ""
     let preparing = m.menu.kind == .Record && m.record_plan.contains(a.id)
     a.participated && (changed || preparing || a.id == mixer.scene(m.mix).chat || a.id == m.mix.solo || m.recording || m.now < a.played_at + 10000)
 }
 
-priv fn target_for(m: Model, a: Source) -> Option<Target> {
-    if !should_manage(m, a) { return .None }
+priv fn targets_for(m: Model, a: Source) -> Vec<Target> {
+    let targets: Vec<Target> = []
+    if !should_manage(m, a) { return targets }
     let ch = mixer.channel(m.mix, a.id)
-    let idx = if ch.listen { destination(m, ch) } else { device_index(m.outputs, "") }
-    let .Some(j) = idx else { return .None }
-    let o = m.outputs[j]
-    .Some(Target { id: a.id.clone(), pid: a.pid, objects: a.objects.clone(), output: o.uid.clone(), device: o.object, rate: o.rate })
+    let online = destinations(m, ch)
+    // A disconnected app needs just one silent tap for suppression and capture.
+    if !ch.listen && device_index(m.outputs, "") is .Some(j) { online.push(j) }
+    for i in online {
+        let o = m.outputs[i]
+        targets.push(Target { id: a.id.clone(), pid: a.pid, objects: a.objects.clone(),
+            output: o.uid.clone(), device: o.object, rate: o.rate })
+    }
+    targets
 }
 
 priv fn shutdown(mut r: Audio) needs { transport.Engine } {
@@ -62,12 +88,20 @@ priv fn discard_link(mut link: Link, message: str, now: u64) needs { transport.E
     back_off(mut link, now)
 }
 
+priv fn awaiting_output(m: Model, ch: mixer.Channel, uid: str) -> bool {
+    if ch.bypassed || !ch.listen { return false }
+    if !ch.outputs.is_empty() { return ch.outputs.contains(uid) }
+    let main = mixer.scene(m.mix).output
+    main == uid || (main == "" && device_index(m.outputs, "").is_none())
+}
+
 // Reconcile by application identity and the actual process group. Fader and
 // wheel edits call apply_gains instead, so dragging never rebuilds a tap.
 priv fn reconcile(mut r: Audio, mut m: Model) needs { transport.Engine } {
     let desired: Vec<Target> = []
     for a in m.sources {
-        if target_for(m, a) is .Some(t) { desired.push(t) }
+        let targets = targets_for(m, a)
+        for t in move targets { desired.push(t) }
     }
     if !m.enabled { r.proven.clear() }
     else {
@@ -76,7 +110,7 @@ priv fn reconcile(mut r: Audio, mut m: Model) needs { transport.Engine } {
         }
     }
     let held: Vec<Held> = []
-    let retries: Vec<Retry> = []
+    if m.retry || !m.enabled { r.retries.clear() }
     let i: u64 = 0
     while i < r.links.len() {
         if m.retry { r.links[i].tries = 0; r.links[i].retry_at = 0 }
@@ -96,9 +130,9 @@ priv fn reconcile(mut r: Audio, mut m: Model) needs { transport.Engine } {
             if same_target(target, r.links[i].target) && (!m.retry || (r.links[i].error == "" && !r.links[i].waiting)) { break true }
         } else { false }
         if keep { i += 1; continue }
-        if r.links[i].tries > 0 {
+        if m.enabled && r.links[i].tries > 0 {
             let link = r.links[i]
-            retries.push(Retry { id: link.target.id.clone(), output: link.target.output.clone(),
+            r.retries.push(Retry { id: link.target.id.clone(), output: link.target.output.clone(),
                 tries: link.tries, retry_at: link.retry_at, error: link.error.clone() })
         }
         // Hand over: the working session keeps the original muted until its
@@ -108,33 +142,40 @@ priv fn reconcile(mut r: Audio, mut m: Model) needs { transport.Engine } {
             if target.id == id && target.pid == r.links[i].target.pid { break true }
         } else { false }
         if m.retry && r.links[i].error != "" { retire_previous(mut r.links[i]) }
-        let working = if r.links[i].old != 0 { r.links[i].old } else if !r.links[i].meter { r.links[i].handle } else { 0u64 }
+        let working = playing_handle(r.links[i])
         if r.links[i].handle != working { transport.stop(r.links[i].handle) }
         if again && working != 0 {
             let output = if r.links[i].old != 0 { r.links[i].old_output.clone() } else { r.links[i].target.output.clone() }
             let gain = if r.links[i].old != 0 { r.links[i].old_gain } else { unit(r.links[i].last_gain) }
             let beat = if r.links[i].old != 0 { r.links[i].old_beat } else { r.links[i].beat }
-            held.push(Held { id, handle: working, output, gain, beat })
+            // A format change reserves this handle for its own replacement.
+            // A genuine move may hand it to one new route for this app.
+            let destination = if desired.any({ t => t.id == id && t.output == r.links[i].target.output }) {
+                r.links[i].target.output.clone()
+            } else { "" }
+            held.push(Held { id, destination, handle: working, output, gain, beat })
         } else { transport.stop(working) }
         if (try r.links.swap_remove(i)) is .Err(_) { break }
     }
     for t in move desired {
-        if link_index(r, t.id).is_some() { continue }
+        if link_index_for(r, t.id, t.output).is_some() { continue }
         r.serial += 1
-        let old: u64 = 0
-        let old_output = ""
-        let old_gain: f32 = 0.0
-        let old_beat = Heartbeat {}
-        for h in held {
-            if h.id != t.id { continue }
-            old = h.handle
-            old_output = h.output.clone()
-            old_gain = h.gain
-            old_beat = h.beat
-            break
+        let link = Link { target: t, ticket: r.serial }
+        for exact in [true, false] {
+            for h in mut held {
+                if h.handle == 0 || h.id != link.target.id { continue }
+                if exact && h.destination != link.target.output { continue }
+                if !exact && h.destination != "" { continue }
+                link.old = h.handle
+                link.old_output = h.output.clone()
+                link.old_gain = h.gain
+                link.old_beat = h.beat
+                h.handle = 0
+                break
+            }
+            if link.old != 0 { break }
         }
-        let link = Link { target: t, ticket: r.serial, old, old_output, old_gain, old_beat }
-        for retry in retries {
+        for retry in r.retries {
             if retry.id != link.target.id || retry.output != link.target.output { continue }
             link.tries = retry.tries
             link.retry_at = retry.retry_at
@@ -142,6 +183,13 @@ priv fn reconcile(mut r: Audio, mut m: Model) needs { transport.Engine } {
             break
         }
         r.links.push(link)
+    }
+    for h in held { if h.handle != 0 { transport.stop(h.handle) } }
+    // A profile switch can briefly remove even the default device. Preserve
+    // its backoff across the gap. Active links own their own counters.
+    r.retries.retain { retry =>
+        index_of(m.sources, retry.id).is_some() && device_index(m.outputs, retry.output).is_none() &&
+        awaiting_output(m, mixer.channel(m.mix, retry.id), retry.output)
     }
     m.retry = false
     m.rebuild = false

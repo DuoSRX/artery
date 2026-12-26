@@ -136,9 +136,12 @@ priv fn app_row(c: u64, m: Model, i: u64) needs { paint.Native } {
     else if passthrough { right(c, 207.0, y, 46.0, "Direct", 10.5, 1, SUB) }
     else if a.health == .Opening { glyph(c, 195.0, y, 14.0, "clock", SUB) }
     else if ch.exempt { glyph(c, 194.0, y, 13.0, "equal.circle", SUB) }
-    let silent = ch.listen && destination(m, ch) is .Some(j) && output_silent(m, j)
+    let silent = outputs_silent(m, ch)
     let target = resolved_name(m, ch)
     let room: f32 = if silent { 82.0 } else { 102.0 }
+    if ch.listen && ch.outputs.len() > 1 && paint.measure(c, target, 12.0, 0, 400.0) > room {
+        target = "${ch.outputs.len()} outputs"
+    }
     right(c, 354.0, y, room, target, 12.0, 0, if source_error(m, i) { 0xffffb897 } else { SUB })
     if silent { glyph(c, 344.0 - paint.measure(c, target, 12.0, 0, room), y, 13.0, "speaker.slash.fill", HOT) }
     chevron(c, 368.0, y, SUB)

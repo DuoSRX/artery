@@ -12,7 +12,7 @@
 The menu bar drop shows a slash when bypassed and turns red while recording. **⌘B** bypasses an enabled mixer, stops any active take, and releases its taps (re-enable from the mixer header). Closing a view leaves mixing and recording running; **⌘Q** quits.
 
 > [!WARNING]
-> When an app starts playing, Artery passes its audio untouched until a live tap signal is confirmed (so denied permissions never silence an app). Playback also returns to macOS if an output disappears or a tap fails. Use the source app’s mute or physical volume control when you need guaranteed silence.
+> When an app starts playing, Artery passes its audio untouched until a live tap signal is confirmed (so denied permissions never silence an app). If one output disappears, the other connected outputs keep playing. Playback returns to macOS when no working tap remains. Use the source app’s mute or physical volume control when you need guaranteed silence.
 
 ## Chat balance
 
@@ -44,11 +44,13 @@ Leave the dial centered for ducking to engage. Any audio from the chat app — i
 | <img src="duck-settings.webp" alt="Audio settings with chat ducking set to minus 12 decibels" width="325"> | <img src="duck.webp" alt="With the dial centered Discord stays at 80 percent and Game drops from 60 to 15 percent" width="325"> |
 | <sub>Configure per-scene ducking depth in **Settings → Audio**.</sub> | <sub>Centered dial ducking Game from 60% to 15% while Discord speaks.</sub> |
 
-Click the badge above the dial to cycle depths: **`Auto −12 dB`** (armed at the selected depth), **`Ducking −12 dB`** (actively lowering other apps), or **`Duck paused`** (detector inactive). Turning the dial, soloing an app, muting master, muting/zeroing the chat app’s listening output, or enabling **Process on demand** pauses ducking. Verify that your chat app is playing through a live, audible route.
+Click the badge above the dial to cycle depths: **`Auto −12 dB`** (armed at the selected depth), **`Ducking −12 dB`** (actively lowering other apps), or **`Duck paused`** (detector inactive). Turning the dial, soloing an app, muting master, silencing all of the chat app’s listening outputs, or enabling **Process on demand** pauses ducking. Verify that your chat app is playing through a live, audible route.
 
 ## Routing
 
-Click **Open patchbay** or press **Tab**. Select an app to highlight its paths. Drag a cable to a device — or click the source socket, then the destination — and repeat to disconnect. Each source can feed one listening device plus the independent **Recording** bus.
+Click **Open patchbay** or press **Tab**. Select an app to highlight its paths. Drag a cable to a device — or click the source socket, then the destination — and repeat to disconnect. Each app can play on up to 16 devices at once. Removing the last listening cable disconnects playback and leaves the independent **Recording** send intact.
+
+In the mixer, click the output name on an app row. Toggle devices by clicking them or using the arrow keys and Space. Checkmarks show the active connections. Press Escape or click outside to close. If the app follows the main output, adding another device pins both devices. Choose **Follow main output** to clear the pins. Devices have independent clocks and latency, so playback can be offset between speakers.
 
 <p align="center">
   <img src="overview.webp" alt="The mixer dial and patchbay with the selected game’s headphone and recording paths highlighted" width="960"><br>
@@ -56,10 +58,10 @@ Click **Open patchbay** or press **Tab**. Select an app to highlight its paths. 
 </p>
 
 - **Follow system default** tracks macOS’s default output. Click the device name above the master fader to change the main route.
-- **Follow main output** returns an app to the main route; picking a specific device pins that app to it by persistent UID.
+- **Follow main output** tracks the main route. Pins remember each device by its persistent UID, including while it is unplugged.
 - **Outputs** controls software volume and mute for every Artery route feeding each device (also available on each patchbay device card) without changing hardware volume. A 60% app at 80% master on 50% headphones plays at 24% with the dial centered.
 - **Keep on top** uses separate pin toggles in the mixer footer and patchbay toolbar. Pinning the mixer keeps it open across app switches; when the patchbay is open, clicking the menu bar drop brings it forward.
-- **Scenes** (**Gaming**, **Everyday**, **Focus**, **Studio**) each store their own chat app, balance mode, ducking depth, master level, per-app faders/mutes/exclusions/bypasses/routes/sends, and per-output levels/mutes. Switching scenes resets the temporary dial offset, solo, and master mute. Use **Settings → General → Reset this scene…** to restore the active scene to defaults.
+- **Scenes** (**Gaming**, **Everyday**, **Focus**, **Studio**) each store their own chat app, balance mode, ducking depth, master level, per-app faders/tone/mutes/exclusions/bypasses/routes/sends, and per-output levels/mutes. Switching scenes resets the temporary dial offset, solo, and master mute. Use **Settings → General → Reset this scene…** to restore the active scene to defaults.
 
 <p align="center">
   <img src="outputs.webp" alt="Output faders with the MacBook Pro muted and AirPods set to 81%" width="325"><br>
@@ -86,8 +88,8 @@ Connecting a cable to **Recording** preselects that app for the next take, and t
 | Bypass Artery | Returns playback to macOS | Stops and saves partial take |
 
 - **Format & path:** Stereo 32-bit float WAV (automatically upgrades to RF64 above 4 GB) saved to `~/Music/Artery/Artery YYYY-MM-DD HH.MM.SS.wav`, with `(2)` suffixes on timestamp collisions so earlier takes are never overwritten. Float samples can exceed 0 dBFS without hard clipping; leave headroom when playing back.
-- **Meters:** App vials always show post-fader listening peaks. The **Recording** vial shows the hottest individual send before a take, then switches to the summed stereo WAV peak during recording.
-- **Scope:** Captures selected app outputs only — never microphone inputs.
+- **Meters:** App vials show the highest post-fader peak across listening outputs. The **Recording** vial shows the hottest individual send before a take, then switches to the summed stereo WAV peak during recording.
+- **Scope:** Each selected app contributes once, even when it plays on several devices. Recordings exclude microphone inputs and playback EQ.
 - **Limits:** All selected sources must share a nominal sample rate. If a recorded app restarts, drops frames, hits a callback fault or short output buffer, stalls for 1.3 s, or encounters a disk error, Artery stops the take and finalizes the partial WAV. See [Recording internals](architecture.md#recording).
 
 ## Keyboard
@@ -148,6 +150,7 @@ Hover over an amber badge for details, or click it to open help and **Refresh**.
 | Label | What to check |
 | --- | --- |
 | **No signal** | Make sure the app is actively playing audio. If it stays silent, open **System Settings → Privacy & Security → System Audio Recording** and verify Artery is allowed, then click **Refresh**. After rebuilding an ad-hoc local build, macOS may still show Artery enabled while feeding silence to the new binary signature — toggle Artery off and back on (or run `tccutil reset AudioCapture com.duosrx.artery`), then relaunch. |
+| **Partial** | One route is unavailable. Other live outputs keep playing. Reconnect the missing device or review this app’s outputs. |
 | **No output** | Reconnect the pinned audio device or choose another destination. |
 | **Stalled** | The Core Audio callback stopped advancing. Check the output device and click **Refresh**. |
 | **Tap error** | Click the badge to see the failing step, then retry or bypass the app. |

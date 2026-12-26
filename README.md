@@ -53,8 +53,8 @@ The live app (`make run`) always launches **Bypassed**. Click the slashed drop i
 
 | Menu bar mixer | Patchbay |
 | --- | --- |
-| Pick a chat app and balance it against everything else with one dial (`Headset` or `Lift` mode). | Trace the selected app’s glowing cables to its listening output and recording send. |
-| Set per-app faders, mute, solo, exclude music from balance, or bypass an app back to macOS. | Drag cables to reroute an app or disconnect its listening path while keeping recording active. |
+| Pick a chat app and balance it against everything else with one dial (`Headset` or `Lift` mode). | Trace the selected app’s glowing cables to its listening outputs and recording send. |
+| Set per-app levels, EQ, Voice Clarity, mute and solo, or bypass an app back to macOS. | Drag cables to play one app on several devices while keeping its recording send independent. |
 | Adjust software gain and mute per output device in **Outputs** across four saved **Scenes**. | Control each output’s level and mute directly on its rack card. |
 | Review active sources, start a 32-bit float stereo WAV take, and stop from the timer. | Adjust recording send levels independently of listening faders, master, and output volumes. |
 

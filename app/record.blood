@@ -46,10 +46,12 @@ priv fn prepare_tape(mut tape: Tape, r: Audio, mut m: Model, folder: str)
     if m.preview || !m.enabled || m.recording || folder == "" { return }
     let rate: u32 = 0
     let feeds: Vec<Feed> = []
-    for link in r.links {
-        if link.handle == 0 || link.meter { continue }
+    for id in m.record_plan {
+        let .Some(j) = primary_link(r, id) else { continue }
+        let link = r.links[j]
+        if link.handle == 0 || link.meter || feeds.any({ feed => feed.id == id }) { continue }
         let ch = mixer.channel(m.mix, link.target.id)
-        if ch.bypassed || !ch.record || !m.record_plan.contains(ch.id) { continue }
+        if ch.bypassed || !ch.record { continue }
         let .Some(index) = index_of(m.sources, ch.id) else { continue }
         if !m.sources[index].online || m.sources[index].pid != link.target.pid || m.sources[index].health != .Live || link.old != 0 { continue }
         let src = transport.sample_rate(link.handle)
@@ -89,13 +91,21 @@ priv fn prepare_tape(mut tape: Tape, r: Audio, mut m: Model, folder: str)
 // needs only the accepted handles and levels, never the model or the UI.
 priv fn sync_feeds(mut t: Tape, s: mixer.Session, r: Audio) -> bool needs { transport.Engine } {
     for f in mut t.feeds {
-        let .Some(i) = link_index(r, f.id) else { return false }
-        let link = r.links[i]
-        if link.target.pid != f.pid { return false }
-        let h = if link.old != 0 { link.old } else if !link.meter { link.handle } else { 0u64 }
+        // Keep the recording clock even if an earlier output finishes opening
+        // or comes back online. Only fail over to a live, same-rate sibling.
+        let h: u64 = 0
+        for link in r.links {
+            if link.target.id != f.id || link.target.pid != f.pid { continue }
+            let candidate = playing_handle(link)
+            if candidate == 0 { continue }
+            if candidate == f.handle { h = candidate; break }
+            if h == 0 && transport.sample_rate(candidate) == t.rate { h = candidate }
+        }
         if h == 0 { return false }
         if f.handle != h {
-            if transport.sample_rate(h) != t.rate { return false }
+            // A sibling output may have buffered the same audio for seconds.
+            // Never replay its backlog when the selected device disappears.
+            transport.discard(h)
             f.handle = h
             f.dropped = transport.dropped(h)
             f.faults = transport.faults(h)

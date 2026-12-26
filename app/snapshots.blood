@@ -31,6 +31,11 @@ priv fn snapshot(kind: str, path: str) -> bool needs { paint.Native, catalog.Nat
     if kind == "app-bypass" { toggle_source(mut m); m.banner_until = 0 }
     if kind == "tilt" { m.mix.position = -50 }
     if kind == "levels" || kind == "patch" || kind == "patch-warning" { switch_view(mut m, PATCH) }
+    if kind == "multi" || kind == "multi-panel" || kind == "multi-menu" {
+        connect(mut m, 1)
+        if kind == "multi" { switch_view(mut m, PATCH) }
+        if kind == "multi-menu" { popup(mut m, .Channel, 132.0, row_y(0) + 29.0) }
+    }
     if kind == "warning" || kind == "patch-warning" {
         m.sources[1].health = .Opening
         m.sources[1].error = "No signal · check system audio permission"
@@ -120,7 +125,8 @@ priv fn preview_step(mut m: Model, i: u64) {
     if i == 154 || i == 232 { press(mut m, FROM_X, rack_y(2)) }
     if m.drag == .Cable {
         let first = i < 232
-        let dest = out_y(m, if first { 0 } else { 2 })
+        // Add a second cable, then toggle that same cable off.
+        let dest = out_y(m, 0)
         let f = ease(i - (if first { 154 } else { 232 }), 22)
         let to = FROM_X + (TO_X - FROM_X) * f
         move_value(mut m, to, rack_y(2) + (dest - rack_y(2)) * f)
