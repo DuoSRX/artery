@@ -39,6 +39,7 @@ priv fn choice(m: Model, kind: Menu, i: u64) -> Choice {
             2 => Choice { label: "Send to recording", checked: ch.record },
             3 => Choice { label: "Recording level…", symbol: "slider.horizontal.3" },
             4 => Choice { label: "Bypass this app", symbol: "arrow.right.circle" },
+            5 => Choice { label: "EQ / Tone…", checked: mixer.tone_active(ch), symbol: "waveform" },
             _ => Choice { label: "Reset this app", symbol: "arrow.uturn.backward" },
         },
         _ => Choice { label: "" },
@@ -126,6 +127,7 @@ priv fn toggle_source(mut m: Model) {
     let bypassed = ch.bypassed
     if bypassed {
         m.sources[m.selected].peak = 0.0
+        m.sources[m.selected].clipped = false
         m.sources[m.selected].input_peak = 0.0
         m.sources[m.selected].error = ""
         m.sources[m.selected].health = .Idle
@@ -152,12 +154,13 @@ priv fn choose_detail(mut m: Model, i: u64) {
             ch.record = !ch.record
         },
         3 => { popup(mut m, .Send, 0.0, 0.0); return },
+        5 => { popup(mut m, .Tone, 0.0, 0.0); return },
         _ => {
             if m.recording { notify(mut m, "Stop recording to reset an app"); return }
             ch = mixer.Channel { id: ch.id.clone() }
         },
     }
-    commit(mut m, move ch, i == 2 || i == 5)
+    commit(mut m, move ch, i == 2 || i == 6)
 }
 
 priv fn choose(mut m: Model, i: u64) {
@@ -200,6 +203,7 @@ priv fn choose(mut m: Model, i: u64) {
 priv fn menu_press(mut m: Model, x: f32, y: f32) {
     m.dirty = true
     let kind = m.menu.kind
+    if kind == .Tone { tone_press(mut m, x, y); return }
     if kind == .Guide { guide_press(mut m, x, y); return }
     if settings_page(kind) { settings_press(mut m, x, y); return }
     if kind == .Outputs { outputs_press(mut m, x, y); return }

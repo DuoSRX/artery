@@ -95,9 +95,9 @@ priv fn option_count(m: Model, kind: Menu) -> u64 {
         .Output => m.outputs.len() + 1,
         .Channel => m.outputs.len() + 2,
         .Chat => m.sources.len() + (if index_of(m.sources, "com.hnc.Discord").is_some() { 0 } else { 1 }),
-        .Details => if current(m).bypassed { 1 } else { 6 },
+        .Details => if current(m).bypassed { 1 } else { 7 },
         .Options | .Playback | .Keys | .Guide => 0,
-        .Outputs | .Trouble | .Reset | .Access | .Record | .Send | .None => 0,
+        .Outputs | .Trouble | .Reset | .Access | .Record | .Send | .Tone | .None => 0,
     }
 }
 
@@ -115,11 +115,11 @@ priv fn popup(mut m: Model, kind: Menu, left: f32, top: f32) {
         m.menu.height = PREF_H
         m.menu.x = (width(m).to_f32() - PREF_W) * 0.5
         m.menu.y = (height(m).to_f32() - PREF_H) * 0.5
-    } else if kind == .Outputs || kind == .Trouble || kind == .Reset || kind == .Access || kind == .Record || kind == .Send {
+    } else if kind == .Outputs || kind == .Trouble || kind == .Reset || kind == .Access || kind == .Record || kind == .Send || kind == .Tone {
         m.menu.width = 346.0
-        m.menu.height = 224.0
+        m.menu.height = if kind == .Tone { 372.0 } else { 224.0 }
         m.menu.x = (width(m).to_f32() - 346.0) * 0.5
-        m.menu.y = (height(m).to_f32() - 224.0) * 0.5
+        m.menu.y = (height(m).to_f32() - m.menu.height) * 0.5
     }
 }
 

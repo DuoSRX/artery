@@ -25,7 +25,13 @@ The center detent is neutral. Drag the dial, scroll over it (scroll momentum sto
 
 In **Headset**, a game at 60% plays at 30% halfway toward chat while Discord keeps its level. **Lift** caps each app at 100%, so leave headroom on its fader (a favored app already at 100% displays `100% cap`). Both modes apply before master and output volume.
 
-Click an app’s icon, name, or visible vial to open its menu: **Use as chat**, **Exclude from balance**, **Send to recording**, **Recording level…**, **Bypass this app**, and **Reset this app**. (Vials are hidden when an app is `Direct`, `Opening`, `Exempt`, `Bypassed`, or showing an amber error badge.) Excluding music keeps its level fixed as you turn the dial; bypassing an app hands it completely back to macOS outside Artery’s master, solo, outputs, and recording.
+Click an app’s icon, name, or visible vial to open its menu: **Use as chat**, **Exclude from balance**, **Send to recording**, **Recording level…**, **Bypass this app**, **EQ / Tone…**, and **Reset this app**. (Vials are hidden when an app is `Direct`, `Opening`, `Exempt`, `Bypassed`, or showing an amber error badge.) Excluding music keeps its level fixed as you turn the dial; bypassing an app hands it completely back to macOS outside Artery’s master, solo, outputs, and recording.
+
+### Tone
+
+**EQ / Tone…** adjusts Low, Mid, and High by up to 12 dB in either direction. **Voice Clarity** cuts rumble below 100 Hz and lifts vocal presence around 3 kHz. Both affect playback only. An amber dot on the app icon marks active tone settings. Use **Reset** to clear just the tone settings.
+
+In the tone sheet, use ↑ and ↓ to select a band, ← and → to adjust in 1 dB steps, Space to toggle Voice Clarity, R to reset, and Return to close.
 
 ### Chat ducking
 
@@ -126,7 +132,7 @@ Press **?** in either view (or click **?** in Settings) for the in-app key refer
 
 Every launch starts bypassed. Enabling Artery allows it to attach Core Audio process taps to playing apps even while the mixer window is closed. macOS may show its [purple privacy indicator](https://support.apple.com/en-ca/guide/mac-help/mchl50f94f8f/27/mac/27) whenever any tap is open; disk recording still starts only after you confirm **Start recording**.
 
-**Settings → Audio → Process on demand** leaves unchanged apps with macOS so no tap or live meter runs for them (**Direct**). An app stays **Direct** while it follows the default output at 100% with neutral listening gain and no active recording request. Pinning an output, changing gain, muting, or opening the Record sheet attaches a tap (a saved recording send alone does not). The first adjustment in this mode can take slightly longer; leave it off for continuous meters while apps play.
+**Settings → Audio → Process on demand** leaves unchanged apps with macOS so no tap or live meter runs for them (**Direct**). An app stays **Direct** while it follows the default output at 100% with neutral listening gain and no active recording request. Pinning an output, adjusting EQ, enabling Voice Clarity, changing gain, muting, or opening the Record sheet attaches a tap (a saved recording send alone does not). The first adjustment in this mode can take slightly longer; leave it off for continuous meters while apps play.
 
 | | |
 | :---: | :---: |

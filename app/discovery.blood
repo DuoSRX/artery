@@ -43,6 +43,7 @@ priv fn add_sources(mut m: Model, apps: [catalog.App], playing: bool) {
             if restarted {
                 m.sources[i].participated = false
                 m.sources[i].peak = 0.0
+                m.sources[i].clipped = false
                 m.sources[i].input_peak = 0.0
                 m.sources[i].health = .Idle
                 m.sources[i].error = ""
@@ -95,7 +96,7 @@ priv fn ingest_apps(mut m: Model, apps: [catalog.App]) {
         m.selected = index_of(m.sources, id) ?? 0
         m.drag = .None
         match m.menu.kind {
-            .Channel | .Details | .Send | .Chat | .Trouble | .Record => dismiss(mut m),
+            .Channel | .Details | .Tone | .Send | .Chat | .Trouble | .Record => dismiss(mut m),
             _ => {},
         }
         neutral_if_missing(mut m)

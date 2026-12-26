@@ -794,3 +794,24 @@ test "Command-W dismisses sheets before hiding, presets survive conflict, and ba
     key_down(mut k, 78, 0)
     assert current(k).level == 60
 }
+
+test "tone controls engage on-demand audio at unity and reset independently of sends" {
+    let m = direct_mix()
+    popup(mut m, .Details, 0.0, 0.0)
+    choose(mut m, 5)
+    assert m.menu.kind == .Tone && accessible_elements(m).len() == 6
+    let p = m.menu
+    press(mut m, p.x + 26.0, band_y(p, 0))
+    assert current(m).eq_low == -12 && !direct(m, current(m))
+    release(mut m, p.x + 340.0, band_y(p, 0))
+    handle_a11y(mut m, desk.A11Y_DECREMENT, A11Y_TONE + 1, 0.0, 0.0)
+    assert current(m).eq_low == 12 && current(m).eq_mid == -1
+    press(mut m, p.x + 50.0, p.y + p.height - 42.0)
+    assert direct(m, current(m)) && current(m).record
+    press(mut m, p.x + 300.0, p.y + 86.0)
+    assert current(m).voice_clarity && should_manage(m, m.sources[0])
+    let .Some(restored) = mixer.decode(std.json.encode(m.mix.prefs)) else { assert false; return }
+    assert mixer.channel(restored, "game").voice_clarity
+    choose_detail(mut m, 6)
+    assert !mixer.tone_active(current(m))
+}

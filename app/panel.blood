@@ -126,6 +126,10 @@ priv fn app_row(c: u64, m: Model, i: u64) needs { paint.Native } {
         center(c, 322.5, top + 32.0, 99.0, "Resume mixing", 11.5, 1, INK)
         return
     }
+    if mixer.tone_active(ch) {
+        paint.circle(c, 57.0, top + 15.0, 5.0, 0xff24191c)
+        paint.circle(c, 57.0, top + 15.0, 3.3, 0xffffb477)
+    }
     let passthrough = direct(m, ch)
     label(c, 73.0, y, if source_error(m, i) { 64.0 } else if passthrough { 85.0 } else { 110.0 }, a.name, 14.0, 1, INK)
     if source_error(m, i) { issue_badge(c, m, i, 142.0, y) }

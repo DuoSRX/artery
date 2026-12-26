@@ -18,6 +18,9 @@ pub fn valid(p: Settings) -> bool {
         for ch in item.channels {
             if ch.id == "" || ch.id.len() > 512 || ch.output.len() > 1024 { return false }
             if ch.level > 100 || ch.send > 100 || seen.contains(ch.id) { return false }
+            for db in [ch.eq_low, ch.eq_mid, ch.eq_high] {
+                if db < -12 || db > 12 { return false }
+            }
             seen.insert(ch.id.clone())
         }
     }

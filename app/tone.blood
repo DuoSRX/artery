@@ -1,0 +1,90 @@
+namespace artery
+
+priv fn band_name(i: u64) -> str { match i { 0 => "Low", 1 => "Mid", _ => "High" } }
+
+priv fn band_db(ch: mixer.Channel, i: u64) -> i32 {
+    match i { 0 => ch.eq_low, 1 => ch.eq_mid, _ => ch.eq_high }
+}
+
+priv fn db_label(db: i32) -> str { if db > 0 { "+$db dB" } else { "$db dB" } }
+
+priv fn band_percent(ch: mixer.Channel, i: u64) -> u32 {
+    ((band_db(ch, i) + 12) * 100 + 12).to_u32() / 24
+}
+
+priv fn band_y(p: Popup, i: u64) -> f32 { p.y + 155.0 + i.to_f32() * 55.0 }
+
+priv fn band_at(p: Popup, x: f32, y: f32) -> Option<u64> {
+    for i in 0..3u64 {
+        if inside(x, y, p.x + 14.0, band_y(p, i) - 17.0, 318.0, 36.0) { return .Some(i) }
+    }
+    .None
+}
+
+priv fn set_band(mut m: Model, i: u64, db: i32) {
+    let ch = current(m)
+    let value = std.num.clamp(db, -12, 12)
+    if band_db(ch, i) == value { return }
+    match i {
+        0 => { ch.eq_low = value },
+        1 => { ch.eq_mid = value },
+        _ => { ch.eq_high = value },
+    }
+    commit(mut m, move ch, false)
+}
+
+priv fn nudge_band(mut m: Model, i: u64, dir: i32) {
+    m.menu.cursor = i
+    set_band(mut m, i, band_db(current(m), i) + dir)
+}
+
+priv fn toggle_voice(mut m: Model) {
+    let ch = current(m)
+    ch.voice_clarity = !ch.voice_clarity
+    commit(mut m, move ch, false)
+}
+
+priv fn reset_tone(mut m: Model) {
+    let ch = current(m)
+    ch.eq_low = 0
+    ch.eq_mid = 0
+    ch.eq_high = 0
+    ch.voice_clarity = false
+    commit(mut m, move ch, false)
+}
+
+priv fn tone_press(mut m: Model, x: f32, y: f32) {
+    let p = m.menu
+    m.menu.key_focus = false
+    if band_at(p, x, y) is .Some(i) {
+        m.menu.cursor = i
+        m.drag = .Tone
+        move_value(mut m, x, y)
+    } else if inside(x, y, p.x + 14.0, p.y + 60.0, 318.0, 53.0) {
+        toggle_voice(mut m)
+    } else if inside(x, y, p.x + 20.0, p.y + p.height - 58.0, 146.0, 38.0) {
+        reset_tone(mut m)
+    } else if !inside(x, y, p.x, p.y, p.width, p.height) ||
+            inside(x, y, p.x + 183.0, p.y + p.height - 58.0, 143.0, 38.0) {
+        dismiss(mut m)
+    }
+}
+
+priv fn draw_tone(c: u64, m: Model) needs { paint.Native } {
+    let p = m.menu
+    let ch = current(m)
+    paint.rect(c, p.x + 14.0, p.y + 60.0, 318.0, 53.0, 9.0, 0x0effffff)
+    label(c, p.x + 24.0, p.y + 76.0, 245.0, "Voice Clarity", 13.0, 1, INK)
+    label(c, p.x + 24.0, p.y + 96.0, 245.0, "100 Hz high-pass + vocal presence", 11.5, 0, SUB)
+    draw_toggle(c, p.x + 301.0, p.y + 86.0, ch.voice_clarity)
+    for i in 0..3u64 {
+        let y = band_y(p, i)
+        let level = band_db(ch, i)
+        let focused = m.menu.cursor == i && (m.menu.key_focus || m.drag == .Tone)
+        label(c, p.x + 22.0, y - 21.0, 125.0, band_name(i), 13.0, 1, if focused { HOT } else { INK })
+        right(c, p.x + 324.0, y - 21.0, 90.0, db_label(level), 12.0, 3, if level == 0 { SUB } else { INK })
+        paint.line(c, p.x + 173.0, y - 11.0, p.x + 173.0, y + 11.0, 1.0, 0x88ffffff)
+        tube(c, p.x + 26.0, p.x + 320.0, y, band_percent(ch, i), true, true)
+    }
+    label(c, p.x + 22.0, p.y + 295.0, 305.0, "Playback only · recordings stay unfiltered", 12.0, 0, SUB)
+}

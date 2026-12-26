@@ -1,0 +1,150 @@
+namespace transport
+
+// RBJ audio EQ cookbook. All trigonometry, normalization and coefficient
+// publication happen on the control thread at the opened device's rate.
+@derive(Copy, Eq)
+priv enum Filter { Low, Peak, High, HighPass }
+
+@repr(C, nopad)
+@derive(Copy)
+priv struct Biquad {
+    // An all-zero stage bypasses processing and clears its history.
+    b0: f64 = 0.0, b1: f64 = 0.0, b2: f64 = 0.0, a1: f64 = 0.0, a2: f64 = 0.0
+}
+
+@repr(C, nopad)
+@derive(Copy)
+priv struct Filters {
+    version: u64
+    rumble: Biquad
+    low: Biquad
+    mid: Biquad
+    high: Biquad
+    presence: Biquad
+}
+
+priv fn normalized(b0: f64, b1: f64, b2: f64, a0: f64, a1: f64, a2: f64) -> Biquad {
+    Biquad { b0: b0 / a0, b1: b1 / a0, b2: b2 / a0, a1: a1 / a0, a2: a2 / a0 }
+}
+
+priv fn design(kind: Filter, rate: u32, hz: f64, db: i32) -> Biquad {
+    if rate == 0 || (kind != .HighPass && db == 0) { return Biquad {} }
+    // Narrow-band Bluetooth profiles can put the high shelf past Nyquist.
+    let w = 6.283185307179586 * std.f64.min(hz / rate.to_f64(), 0.45)
+    let c = std.f64.cos(w)
+    let s = std.f64.sin(w)
+    let a = std.f64.pow(10.0, std.num.clamp(db, -12, 12).to_f64() / 40.0)
+    if kind == .HighPass {
+        let h = (1.0 + c) * 0.5
+        let alpha = s * 0.7071067811865476
+        return normalized(h, -2.0 * h, h, 1.0 + alpha, -2.0 * c, 1.0 - alpha)
+    }
+    if kind == .Peak {
+        let alpha = s * 0.5
+        return normalized(1.0 + alpha * a, -2.0 * c, 1.0 - alpha * a, 1.0 + alpha / a, -2.0 * c, 1.0 - alpha / a)
+    }
+    let p = a + 1.0
+    let q = a - 1.0
+    let k = std.f64.sqrt(2.0 * a) * s
+    if kind == .Low {
+        return normalized(a * (p - q * c + k), 2.0 * a * (q - p * c), a * (p - q * c - k),
+            p + q * c + k, -2.0 * (q + p * c), p + q * c - k)
+    }
+    normalized(a * (p + q * c + k), -2.0 * a * (q + p * c), a * (p + q * c - k),
+        p - q * c + k, 2.0 * (q - p * c), p - q * c - k)
+}
+
+priv fn write_stage(at: u64, b: Biquad) needs { Memory } {
+    Memory.store64(at, std.f64.to_bits(b.b0), SEQ_CST)
+    Memory.store64(at + 8, std.f64.to_bits(b.b1), SEQ_CST)
+    Memory.store64(at + 16, std.f64.to_bits(b.b2), SEQ_CST)
+    Memory.store64(at + 24, std.f64.to_bits(b.a1), SEQ_CST)
+    Memory.store64(at + 32, std.f64.to_bits(b.a2), SEQ_CST)
+}
+
+priv fn publish_eq(handle: u64, rate: u32, low: i32, mid: i32, high: i32, voice: bool) needs { Memory } {
+    let rumble = if voice { design(.HighPass, rate, 100.0, 0) } else { Biquad {} }
+    let bass = design(.Low, rate, 120.0, low)
+    let middle = design(.Peak, rate, 1000.0, mid)
+    let treble = design(.High, rate, 8000.0, high)
+    let presence = design(.Peak, rate, 3000.0, if voice { 3 } else { 0 })
+    let at = handle + EQ_SEQUENCE
+    let _ = Memory.add64(at, 1, SEQ_CST)
+    write_stage(at + 8, rumble)
+    write_stage(at + 48, bass)
+    write_stage(at + 88, middle)
+    write_stage(at + 128, treble)
+    write_stage(at + 168, presence)
+    let _ = Memory.add64(at, 1, SEQ_CST)
+}
+
+priv fn read_stage(at: u64) -> Biquad needs { Memory } {
+    Biquad {
+        b0: std.f64.from_bits(Memory.load64(at, SEQ_CST)),
+        b1: std.f64.from_bits(Memory.load64(at + 8, SEQ_CST)),
+        b2: std.f64.from_bits(Memory.load64(at + 16, SEQ_CST)),
+        a1: std.f64.from_bits(Memory.load64(at + 24, SEQ_CST)),
+        a2: std.f64.from_bits(Memory.load64(at + 32, SEQ_CST))
+    }
+}
+
+// One bounded attempt per buffer. Even the payload is atomic so a rejected
+// snapshot cannot race a writer. Only the IOProc touches the second copy.
+priv fn filters(handle: u64) -> Filters needs { std.Unsafe, Memory } {
+    let cache = std.ffi.MutPtr.from_raw<Filters>(handle + EQ_CACHE)
+    let at = handle + EQ_SEQUENCE
+    let version = Memory.load64(at, SEQ_CST)
+    let last = cache.read()
+    if version == last.version || version % 2 != 0 { return last }
+    let fresh = Filters { version, rumble: read_stage(at + 8), low: read_stage(at + 48),
+        mid: read_stage(at + 88), high: read_stage(at + 128), presence: read_stage(at + 168) }
+    if Memory.load64(at, SEQ_CST) != version { return last }
+    // Returning to flat bypasses the per-sample loop. Forget its delays now.
+    if fresh.rumble.b0 == 0.0 && fresh.low.b0 == 0.0 && fresh.mid.b0 == 0.0 && fresh.high.b0 == 0.0 {
+        let _ = Memory.fill(handle + EQ_LEFT, 0, EQ_SEQUENCE - EQ_LEFT)
+    }
+    cache.write(fresh)
+    fresh
+}
+
+@repr(C, nopad)
+@derive(Copy)
+priv struct Delay { z1: f64 = 0.0, z2: f64 = 0.0 }
+
+@repr(C, nopad)
+@derive(Copy)
+priv struct History { rumble: Delay, low: Delay, mid: Delay, high: Delay, presence: Delay }
+
+priv fn flush(x: f64) -> f64 { if std.f64.abs(x) < 1.0e-20 { 0.0 } else { x } }
+
+// Transposed direct form II. No state is shared between the stereo lanes.
+priv fn process_stage(b: Biquad, mut d: Delay, x: f64) -> f64 {
+    if b.b0 == 0.0 { d = Delay {}; return x }
+    let y = b.b0 * x + d.z1
+    let z1 = b.b1 * x - b.a1 * y + d.z2
+    let z2 = b.b2 * x - b.a2 * y
+    if !std.f64.is_finite(y) || !std.f64.is_finite(z1) || !std.f64.is_finite(z2) {
+        d = Delay {}
+        return 0.0
+    }
+    d.z1 = flush(z1)
+    d.z2 = flush(z2)
+    flush(y)
+}
+
+priv fn equalize(f: Filters, mut d: History, sample: f32) -> f32 {
+    let x = process_stage(f.rumble, mut d.rumble, sample.to_f64())
+    x = process_stage(f.low, mut d.low, x)
+    x = process_stage(f.mid, mut d.mid, x)
+    x = process_stage(f.high, mut d.high, x)
+    x = process_stage(f.presence, mut d.presence, x)
+    std.f64.clamp(x, -1.0e30, 1.0e30).to_f32()
+}
+
+// Unity slope into a smooth knee, asymptotic to full scale.
+priv fn limit_eq(x: f32) -> f32 {
+    let a = std.f32.abs(x)
+    if a <= 0.9 { return x }
+    let y = 1.0 - 0.1 / (1.0 + 10.0 * (a - 0.9))
+    if x < 0.0 { -y } else { y }
+}

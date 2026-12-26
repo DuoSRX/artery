@@ -13,6 +13,10 @@ pub struct Channel {
     pub output: str = ""
     pub record: bool = false
     pub send: u32 = 100
+    pub eq_low: i32 = 0
+    pub eq_mid: i32 = 0
+    pub eq_high: i32 = 0
+    pub voice_clarity: bool = false
 }
 
 @derive(std.Json)
@@ -147,7 +151,14 @@ pub fn channel(s: Session, id: str) -> Channel {
     Channel { id: id.clone() }
 }
 
+pub fn tone_active(ch: Channel) -> bool {
+    ch.voice_clarity || ch.eq_low != 0 || ch.eq_mid != 0 || ch.eq_high != 0
+}
+
 pub fn set(mut s: Session, move ch: Channel) {
+    ch.eq_low = std.num.clamp(ch.eq_low, -12, 12)
+    ch.eq_mid = std.num.clamp(ch.eq_mid, -12, 12)
+    ch.eq_high = std.num.clamp(ch.eq_high, -12, 12)
     let i = s.prefs.active
     if ch.id.len() == 0 || ch.id.len() > 512 || ch.output.len() > 1024 || ch.level > 100 || ch.send > 100 { return }
     for item in mut s.prefs.scenes[i].channels {

@@ -26,7 +26,13 @@ priv const INPUT_PEAK: u64 = 292
 priv const INSIDE: u64 = 296
 priv const WINDOW_PEAK: u64 = 304
 priv const RAMP: u64 = 384
-priv const BLOCK_BYTES: u64 = 512
+// Callback cache (208 bytes) and two independent 80-byte histories.
+// The producer's sequence and atomic coefficient words have their own lines.
+priv const EQ_CACHE: u64 = 400
+priv const EQ_LEFT: u64 = 608
+priv const EQ_RIGHT: u64 = 688
+priv const EQ_SEQUENCE: u64 = 768
+priv const BLOCK_BYTES: u64 = 1024
 
 priv const LIVE: u64 = 0x5452414e53504f52
 priv const ENDED: u64 = 0x454e444544

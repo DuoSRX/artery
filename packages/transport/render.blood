@@ -56,6 +56,12 @@ priv fn render(session: u64, input: u64, output: u64) needs { std.Unsafe, Memory
     let kept = std.num.min(frames, room)
     let ring = std.ffi.MutPtr.from_raw<f32>(config.ring)
 
+    let eq = filters(session)
+    let active = playing && (eq.rumble.b0 != 0.0 || eq.low.b0 != 0.0 || eq.mid.b0 != 0.0 || eq.high.b0 != 0.0)
+    let left_at = std.ffi.MutPtr.from_raw<History>(session + EQ_LEFT)
+    let right_at = std.ffi.MutPtr.from_raw<History>(session + EQ_RIGHT)
+    let left_state = left_at.read()
+    let right_state = right_at.read()
     let mono = out_left.data == out_right.data
     let heard: f32 = 0.0
     let raw: f32 = 0.0
@@ -70,16 +76,20 @@ priv fn render(session: u64, input: u64, output: u64) needs { std.Unsafe, Memory
         raw = std.f32.max(raw, std.f32.max(std.f32.abs(l), std.f32.abs(r)))
         if playing {
             let gain = next_gain(mut ramp)
-            let a = l * gain
-            let b = r * gain
+            let a = if active { equalize(eq, mut left_state, l) * gain } else { l * gain }
+            let b = if active { equalize(eq, mut right_state, r) * gain } else { r * gain }
             if mono {
                 a = (a + b) * 0.5
                 b = a
             }
-            put(out_left, i, a)
-            put(out_right, i, b)
             heard = std.f32.max(heard, std.f32.max(std.f32.abs(a), std.f32.abs(b)))
+            put(out_left, i, if active { limit_eq(a) } else { a })
+            put(out_right, i, if active { limit_eq(b) } else { b })
         }
+    }
+    if active {
+        left_at.write(left_state)
+        right_at.write(right_state)
     }
     ramp_at.write(ramp)
     Memory.store64(session + WRITE_AT, from + kept, RELEASE)

@@ -45,6 +45,10 @@ priv fn move_value(mut m: Model, x: f32, y: f32) {
         .OutputFader => move_output(mut m, x),
         .Fader => set_level(mut m, fraction(x, APP_LEFT, APP_RIGHT)),
         .Inspector => set_level(mut m, fraction(x, BUS_LEFT, BUS_RIGHT)),
+        .Tone => {
+            let value = unit((x - m.menu.x - 26.0) / 294.0)
+            set_band(mut m, m.menu.cursor, std.f32.round(value * 24.0).to_i32() - 12)
+        },
         .Send => {
             let ch = current(m)
             ch.send = fraction(x - m.menu.x, 26.0, 320.0)
@@ -242,6 +246,10 @@ priv fn nudge_send(mut m: Model, dir: i32) {
 // whitespace keep scrolling through the list, even on a short trackpad.
 priv fn scroll_slider(mut m: Model, x: f32, y: f32, dir: i32) -> bool {
     let p = m.menu
+    if p.kind == .Tone && band_at(p, x, y) is .Some(i) {
+        nudge_band(mut m, i, dir)
+        return true
+    }
     if p.kind == .Send && inside(x, y, p.x + 14.0, p.y + 101.0, 318.0, 43.0) {
         nudge_send(mut m, dir)
         return true
@@ -326,6 +334,18 @@ priv fn key_down(mut m: Model, key: u32, mods: u32) {
     if settings_page(m.menu.kind) { settings_key(mut m, key, mods); return }
     if m.menu.kind == .Outputs {
         if (mods & 0x1c0000) == 0 { output_key(mut m, key) }
+        return
+    }
+    if m.menu.kind == .Tone {
+        if (mods & 0x1c0000) != 0 { return }
+        m.menu.key_focus = true
+        if key == 125 || key == 48 { m.menu.cursor = (m.menu.cursor + 1) % 3 }
+        if key == 126 { m.menu.cursor = (m.menu.cursor + 2) % 3 }
+        if key == 123 || minus { nudge_band(mut m, m.menu.cursor, -1) }
+        if key == 124 || plus { nudge_band(mut m, m.menu.cursor, 1) }
+        if key == 49 { toggle_voice(mut m) }
+        if key == 15 { reset_tone(mut m) }
+        if enter { dismiss(mut m) }
         return
     }
     if m.menu.kind == .Send {

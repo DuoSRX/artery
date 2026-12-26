@@ -19,7 +19,7 @@ priv fn should_manage(m: Model, a: Source) -> bool {
     if a.playing { return true }
     // Quiet speech never changes membership. While the app still has a HAL
     // client keep its current session ready briefly across a pause.
-    let changed = ch.level != 100 || listen_gain(m, ch) != 1.0 || ch.output != "" || mixer.scene(m.mix).output != ""
+    let changed = mixer.tone_active(ch) || ch.level != 100 || listen_gain(m, ch) != 1.0 || ch.output != "" || mixer.scene(m.mix).output != ""
     let preparing = m.menu.kind == .Record && m.record_plan.contains(a.id)
     a.participated && (changed || preparing || a.id == mixer.scene(m.mix).chat || a.id == m.mix.solo || m.recording || m.now < a.played_at + 10000)
 }

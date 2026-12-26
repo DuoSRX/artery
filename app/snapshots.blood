@@ -61,6 +61,13 @@ priv fn snapshot(kind: str, path: str) -> bool needs { paint.Native, catalog.Nat
         for a in mut m.sources { a.health = .Live }
         ask_record(mut m)
     }
+    if kind == "tone" {
+        m.selected = 1
+        popup(mut m, .Tone, 0.0, 0.0)
+        toggle_voice(mut m)
+        set_band(mut m, 0, -3)
+        set_band(mut m, 1, 4)
+    }
     if kind == "send" { popup(mut m, .Send, 0.0, 0.0) }
     if kind == "record" { ask_record(mut m) }
     if kind == "recording" { m.recording = true; m.now = 376000 }

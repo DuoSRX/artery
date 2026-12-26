@@ -784,3 +784,29 @@ test "a reconfiguration silences even a matching layout before the control tick"
         assert holds(counter(rig.session, FAULTS) == 1 && counter(rig.session, WRITE_AT) == 0 && peek_f32(rig.samples_out, 0) == 0.0)
     }
 }
+
+test "playback EQ keeps raw capture, meters before limiting and skips an incomplete update" {
+    provide { std.Unsafe, Memory, CoreAudio, Lab } {
+        assert !CoreAudio.callback().is_null()
+        assert std.mem.size_of<Filters>() == EQ_LEFT - EQ_CACHE && std.mem.size_of<History>() == EQ_RIGHT - EQ_LEFT
+        let rig = new_rig(stereo(), 1.0)
+        defer free_rig(rig)
+        plug_in(rig, 4096)
+        settle(rig, 1.0)
+        feed(rig, 4096, 0.5, 0.0)
+        publish_eq(rig.session, 48000, 12, 0, 0, false)
+        cycle(rig)
+        assert holds(level(rig.session, PEAK) > 1.8 && peek_f32(rig.samples_out, 8190) <= 1.0)
+        assert holds(peek_f32(rig.ring, 8190) == 0.5 && peek_f32(rig.samples_out, 8191) == 0.0)
+        let _ = Memory.add64(rig.session + EQ_SEQUENCE, 1, SEQ_CST)
+        write_stage(rig.session + EQ_SEQUENCE + 48, Biquad {})
+        cycle(rig)
+        assert holds(peek_f32(rig.samples_out, 8190) > 0.95)
+        let _ = Memory.add64(rig.session + EQ_SEQUENCE, 1, SEQ_CST)
+        cycle(rig)
+        assert holds(peek_f32(rig.samples_out, 8190) == 0.5)
+        publish_eq(rig.session, 48000, 0, 0, 0, true)
+        cycle(rig)
+        assert near(peek_f32(rig.samples_out, 8190), 0.0)
+    }
+}

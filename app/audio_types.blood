@@ -19,7 +19,11 @@ priv struct Heartbeat { count: u64 = 0, faults: u64 = 0, progress: u64 = 0 }
 @derive(Copy, Eq)
 priv enum Pulse { Waiting, Running, Stalled }
 
+@derive(Copy, Eq)
+priv struct Tone { low: i32 = 0, mid: i32 = 0, high: i32 = 0, voice: bool = false }
+
 priv struct Link {
+    last_eq: Tone = Tone {}
     target: Target
     ticket: u64
     handle: u64 = 0

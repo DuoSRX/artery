@@ -31,7 +31,7 @@ priv fn reflect(mut m: Model, r: Audio) {
         if m.sources[i].health != state || m.sources[i].error != message {
             m.sources[i].health = state
             m.sources[i].error = message
-            if state != .Live { m.sources[i].peak = 0.0; m.sources[i].input_peak = 0.0 }
+            if state != .Live { m.sources[i].clipped = false; m.sources[i].peak = 0.0; m.sources[i].input_peak = 0.0 }
             m.dirty = true
         }
     }
@@ -44,7 +44,12 @@ priv fn peak_changed(old: f32, next: f32) -> bool {
 
 // A disconnected or muted listening output may still have a live recording
 // send. Update that meter independently, including under Reduce motion.
-priv fn meter_source(mut m: Model, i: u64, peak: f32, raw: f32) {
+priv fn meter_source(mut m: Model, i: u64, heard: f32, raw: f32) {
+    let peak = unit(heard)
+    if m.sources[i].clipped != (heard >= 1.0) {
+        m.sources[i].clipped = heard >= 1.0
+        m.dirty = true
+    }
     let listening = peak_changed(m.sources[i].peak, peak)
     let input = peak_changed(m.sources[i].input_peak, raw)
     if !listening && !input { return }
@@ -134,7 +139,7 @@ priv fn observe(mut r: Audio, mut m: Model) needs { transport.Engine } {
         }
         if !m.recording { transport.discard(h) }
         if meters && index_of(m.sources, link.target.id) is .Some(i) {
-            meter_source(mut m, i, unit(transport.peak(h)), unit(transport.input_peak(h)))
+            meter_source(mut m, i, transport.peak(h), unit(transport.input_peak(h)))
         }
     }
     for proof in move heard { r.proven.push(proof) }

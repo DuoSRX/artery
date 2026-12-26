@@ -20,6 +20,7 @@ priv struct Source {
     pid: i32 = 0
     objects: Vec<u32> = []
     peak: f32 = 0.0
+    clipped: bool = false
     input_peak: f32 = 0.0
     health: Health = .Idle
     error: str = ""
@@ -39,10 +40,10 @@ priv struct Output {
 }
 
 @derive(Copy, Eq)
-priv enum Menu { None, Scenes, Output, Outputs, Channel, Chat, Options, Playback, Access, Record, Send, Details, Reset, Keys, Trouble, Guide }
+priv enum Menu { None, Scenes, Output, Outputs, Channel, Chat, Options, Playback, Access, Record, Send, Tone, Details, Reset, Keys, Trouble, Guide }
 
 @derive(Copy, Eq)
-priv enum Drag { None, Master, OutputFader, Fader, Dial, Cable, Inspector, Send }
+priv enum Drag { None, Master, OutputFader, Fader, Dial, Cable, Inspector, Send, Tone }
 
 @derive(Copy)
 priv struct Popup {
@@ -194,7 +195,7 @@ priv fn direct(m: Model, ch: mixer.Channel) -> bool {
     if !m.enabled || m.preview || !m.mix.prefs.on_demand || ch.bypassed || !ch.listen { return false }
     // Lift can bring an attenuated fader to unity for part of a gesture.
     // Keep that tap until the underlying fader itself is at 100%.
-    if ch.level != 100 || ch.output != "" || mixer.scene(m.mix).output != "" || listen_gain(m, ch) != 1.0 { return false }
+    if mixer.tone_active(ch) || ch.level != 100 || ch.output != "" || mixer.scene(m.mix).output != "" || listen_gain(m, ch) != 1.0 { return false }
     if (m.menu.kind == .Record || m.recording || m.request_record) && m.record_plan.contains(ch.id) { return false }
     true
 }

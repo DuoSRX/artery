@@ -71,13 +71,14 @@ priv fn draw_sheet(c: u64, m: Model) needs { paint.Native } {
     let title = match p.kind {
         .Trouble => "Check audio",
         .Send => "Recording level",
+        .Tone => if m.selected < m.sources.len() { "Tone · ${m.sources[m.selected].name}" } else { "Tone" },
         .Record => "Record apps",
         .Reset => "Reset ${mixer.scene(m.mix).name}?",
         _ => "Enable the mixer?",
     }
     let action = match p.kind {
         .Trouble => "Refresh",
-        .Send => "Done",
+        .Send | .Tone => "Done",
         .Record => if m.preview { "Apply sends  ⌘↩" } else { "Start recording  ⌘↩" },
         .Reset => "Reset scene",
         _ => "Enable",
@@ -86,7 +87,7 @@ priv fn draw_sheet(c: u64, m: Model) needs { paint.Native } {
         .Trouble => "exclamationmark.triangle",
         .Record => "record.circle",
         .Reset => "arrow.uturn.backward",
-        .Send => "slider.horizontal.3",
+        .Send | .Tone => "slider.horizontal.3",
         _ => "waveform",
     }
     paint.rect(c, 0.0, 0.0, width(m).to_f32(), height(m).to_f32(), 0.0, 0x85030001)
@@ -95,7 +96,8 @@ priv fn draw_sheet(c: u64, m: Model) needs { paint.Native } {
     label(c, x + 55.0, y + 32.0, 260.0, title, 17.0, 1, INK)
     let left = x + 21.0
     let buttons = y + p.height - 58.0
-    if p.kind == .Send {
+    if p.kind == .Tone { draw_tone(c, m) }
+    else if p.kind == .Send {
         let ch = current(m)
         if m.selected < m.sources.len() { label(c, left, y + 67.0, 211.0, m.sources[m.selected].name, 13.0, 1, INK) }
         right(c, x + 321.0, y + 67.0, 70.0, "${ch.send}%", 13.0, 3, INK)
@@ -134,7 +136,7 @@ priv fn draw_sheet(c: u64, m: Model) needs { paint.Native } {
     }
     if p.kind != .Send {
         chip(c, x + 20.0, buttons, 146.0, 38.0, inside(m.x, m.y, x + 20.0, buttons, 146.0, 38.0), false)
-        center(c, x + 93.0, buttons + 19.0, 125.0, "Cancel", 13.0, 1, INK)
+        center(c, x + 93.0, buttons + 19.0, 125.0, if p.kind == .Tone { "Reset" } else { "Cancel" }, 13.0, 1, INK)
     }
     if p.kind == .Record && !plan_ready(m) {
         chip(c, x + 183.0, buttons, 143.0, 38.0, false, false)
@@ -171,6 +173,12 @@ priv fn overlay(mut s: Surface, m: Model) needs { paint.Native } {
     }
     paint.copy_pixels(c, mut s.frame)
     if m.menu.kind == .Outputs { output_thumbs(mut s, m) }
+    if m.menu.kind == .Tone {
+        let ch = current(m)
+        for i in 0..3u64 {
+            thumb(mut s, m.menu.x + 26.0, m.menu.x + 320.0, band_y(m.menu, i), band_percent(ch, i), true, true)
+        }
+    }
     if m.menu.kind == .Send {
         thumb(mut s, m.menu.x + 26.0, m.menu.x + 320.0, m.menu.y + 123.0, current(m).send, true, true)
     }

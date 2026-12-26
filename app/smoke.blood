@@ -42,7 +42,7 @@ priv fn smoke_views() -> bool needs { paint.Native, std.sys.Clock, std.sys.Stdio
     if m.view_id != PANEL { return false }
     for kind in [
         Menu.Scenes, Menu.Output, Menu.Outputs, Menu.Channel, Menu.Chat, Menu.Options, Menu.Playback,
-        Menu.Access, Menu.Record, Menu.Send, Menu.Details, Menu.Reset, Menu.Keys, Menu.Trouble, Menu.Guide
+        Menu.Access, Menu.Record, Menu.Send, Menu.Tone, Menu.Details, Menu.Reset, Menu.Keys, Menu.Trouble, Menu.Guide
     ] {
         if kind == .Record { ask_record(mut m) }
         else if kind == .Outputs { show_outputs(mut m) }

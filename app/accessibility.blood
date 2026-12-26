@@ -7,6 +7,7 @@ priv const A11Y_MASTER: u32 = 2
 priv const A11Y_APP_BASE: u32 = 100
 priv const A11Y_OUT_BASE: u32 = 300
 priv const A11Y_SEND: u32 = 500
+priv const A11Y_TONE: u32 = 510
 
 priv fn dial_value(m: Model) -> str {
     let p = m.mix.position
@@ -103,6 +104,24 @@ priv fn accessible_modal(m: Model) -> Vec<desk.Accessible> {
             })
         }
         out.push(desk.Accessible { role: desk.ROLE_BUTTON, label: "Done", x: p.x + 258.0, y: p.y + 16.0, w: 68.0, h: 30.0 })
+        return out
+    }
+    if p.kind == .Tone {
+        let ch = current(m)
+        out.push(desk.Accessible {
+            role: desk.ROLE_CHECKBOX, label: "Voice Clarity, 100 Hz high-pass and vocal presence",
+            value: if ch.voice_clarity { "On" } else { "Off" },
+            x: p.x + 14.0, y: p.y + 60.0, w: 318.0, h: 53.0
+        })
+        for i in 0..3u64 {
+            out.push(desk.Accessible {
+                role: desk.ROLE_SLIDER, label: band_name(i), value: db_label(band_db(ch, i)),
+                x: p.x + 14.0, y: band_y(p, i) - 17.0, w: 318.0, h: 36.0,
+                action: A11Y_TONE + i.to_u32()
+            })
+        }
+        out.push(desk.Accessible { role: desk.ROLE_BUTTON, label: "Reset tone", x: p.x + 20.0, y: p.y + p.height - 58.0, w: 146.0, h: 38.0 })
+        out.push(desk.Accessible { role: desk.ROLE_BUTTON, label: "Done", x: p.x + 183.0, y: p.y + p.height - 58.0, w: 143.0, h: 38.0 })
         return out
     }
     if p.kind == .Send {
@@ -210,6 +229,11 @@ priv fn accessible_elements(m: Model) -> Vec<desk.Accessible> {
             let src = m.sources[idx]
             let ch = mixer.channel(m.mix, src.id)
             let y = row_y(row)
+            out.push(desk.Accessible {
+                role: desk.ROLE_POPUP, label: "${src.name} details",
+                value: if mixer.tone_active(ch) { "Tone active" } else { "" },
+                x: 22.0, y: y + 4.0, w: 110.0, h: 24.0
+            })
             let state = if ch.bypassed { "Bypassed" } else if ch.muted { "Muted" } else { gain_label(m, ch) }
             out.push(desk.Accessible {
                 role: desk.ROLE_SLIDER, label: "${src.name} volume", value: state,
@@ -262,6 +286,12 @@ priv fn accessible_elements(m: Model) -> Vec<desk.Accessible> {
 }
 
 priv fn handle_a11y(mut m: Model, kind: u32, action: u32, x: f32, y: f32) {
+    if action >= A11Y_TONE && action < A11Y_TONE + 3 && m.menu.kind == .Tone {
+        if kind != desk.A11Y_PRESS {
+            nudge_band(mut m, (action - A11Y_TONE).to_u64(), if kind == desk.A11Y_INCREMENT { 1 } else { -1 })
+        }
+        return
+    }
     if kind == desk.A11Y_PRESS {
         if action == A11Y_DIAL { adjust_dial(mut m, 0); return }
         if action >= A11Y_APP_BASE && action < A11Y_OUT_BASE {

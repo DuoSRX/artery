@@ -44,6 +44,7 @@ pub shareable service Engine {
     fn start(processes: [u32], device_uid: str, gain: f32, meter_only: bool) -> Opened
     fn stop(handle: u64)
     fn rebind(handle: u64, processes: [u32]) -> bool { false }
+    fn set_eq(handle: u64, low: i32, mid: i32, high: i32, voice: bool) {}
     fn set_gain(handle: u64, gain: f32)
     fn peak(handle: u64) -> f32
     fn input_peak(handle: u64) -> f32
@@ -82,6 +83,10 @@ pub layer Sessions: Engine needs { Hal, Memory } {
         for p in processes { if p == 0 || p == own { return false } }
         let config = config_of(handle)
         Hal.rebind(config.tap, processes, config.meter_only == 0)
+    }
+    fn set_eq(handle: u64, low: i32, mid: i32, high: i32, voice: bool) {
+        if handle == 0 || Memory.load32(handle + CLOSED, ACQUIRE) != 0 { return }
+        publish_eq(handle, config_of(handle).rate, low, mid, high, voice)
     }
     fn set_gain(handle: u64, gain: f32) {
         if handle != 0 { Memory.store32(handle + TARGET, std.f32.to_bits(clean_gain(gain)), RELAXED) }
@@ -124,7 +129,12 @@ pub fn rebind(handle: u64, processes: [u32]) -> bool needs { Engine } { Engine.r
 /// A value that is not finite counts as 0.
 pub fn set_gain(handle: u64, gain: f32) needs { Engine } { Engine.set_gain(handle, gain) }
 
-/// The level being heard, after gain, falling smoothly after each peak. The level of the untouched
+/// Publish new playback filters from the single control thread. Gains are in dB.
+pub fn set_eq(handle: u64, low: i32, mid: i32, high: i32, voice: bool) needs { Engine } {
+    Engine.set_eq(handle, low, mid, high, voice)
+}
+
+/// The level being heard, after gain and EQ but before limiting, falling smoothly after each peak. The level of the untouched
 /// app audio in a metering session.
 pub fn peak(handle: u64) -> f32 needs { Engine } { Engine.peak(handle) }
 
