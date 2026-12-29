@@ -1,3 +1,5 @@
+[![BloodPkg](https://bloodpkg.org/badge/duosrx/artery.svg)](https://bloodpkg.org/pkg/duosrx/artery/)
+
 <p align="center">
   <img src="docs/cover.png" alt="Artery — A macOS audio mixer written in Blood" width="1184">
 </p>
