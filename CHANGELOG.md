@@ -2,22 +2,25 @@
 
 ## [Unreleased]
 
+## [0.3.0] - 2027-01-02
+
 ### Added
 
 - Route an app to up to 16 outputs at once from the patchbay or the mixer. Each app still contributes one recording send and the chat detector uses one input.
-- Adjust Low, Mid and High by ±12 dB per app and turn on Voice Clarity. Recordings stay pre-EQ.
-- Scroll over the menu bar icon to adjust chat balance, or hold Option or Shift to adjust master volume. Right-click or Control-click apps and patchbay outputs for quick actions.
+- Adjust Low, Mid and High by ±12 dB per app and turn on Voice Clarity, with lock-free 10 ms EQ crossfades across callbacks. Recordings stay pre-EQ.
+- Scroll over the menu bar icon to adjust chat balance (sharing the center detent and ignoring momentum), or hold Option or Shift to adjust master volume. Right-click or Control-click apps and patchbay outputs for quick actions.
 - Follow the first-run routing card, pin or hide apps across launches, and search by name in either view.
-- Read held peaks and full-scale warnings on the vials. Artery follows macOS Reduce Motion, Reduce Transparency and Increase Contrast.
+- Read held peaks and latched full-scale warnings on the vials. Artery follows macOS Reduce Motion, Reduce Transparency and Increase Contrast across views and the shortcut overlay.
 
 ### Changed
 
-- Upgraded both Blood workspaces from 0.0.19 to 0.0.23.
+- Upgraded both Blood workspaces from 0.0.19 to 0.0.30.
 - Split the Core Audio bindings, app audio engine and vial renderer into smaller modules.
 
 ### Fixed
 
 - Core Audio property listeners flag device and stream changes. Artery silences invalid layouts and reopens affected routes when AirPods or other Bluetooth headsets switch sample rates.
+- Preserved active recordings and live meters across output changes (switching to a same-rate sibling route when available), reset retry backoff on app relaunch, surfaced hidden app failures, reset search on close, and aligned VoiceOver slider geometry in the Outputs sheet.
 
 ## [0.2.0] - 2026-12-25
 
@@ -49,7 +52,8 @@
 - Added keyboard controls, configurable global shortcuts and a simulated preview.
 - Published DMG and ZIP packages with SHA-256 checksums.
 
-[Unreleased]: https://github.com/DuoSRX/artery/compare/v0.2.0...HEAD
+[Unreleased]: https://github.com/DuoSRX/artery/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/DuoSRX/artery/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/DuoSRX/artery/compare/v0.1.1...v0.2.0
 [0.1.1]: https://github.com/DuoSRX/artery/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/DuoSRX/artery/releases/tag/v0.1.0
