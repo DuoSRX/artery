@@ -11,7 +11,7 @@ It explores the virtual-device alternative to Core Audio process taps raised in 
 
 ## Run it
 
-**Requirements:** Apple silicon · macOS 15 or later · Xcode Command Line Tools · Blood 0.0.23.
+**Requirements:** Apple silicon · macOS 15 or later · Xcode Command Line Tools · Blood 0.0.30.
 
 ```sh
 cd experiments/virtual-output
@@ -61,7 +61,7 @@ echo '#include <CoreAudio/AudioServerPlugIn.h>' |
 
 - **System LaunchDaemon / `SMAppService.daemon` registration:** Inside macOS, `coreaudiod` runs in the system bootstrap domain (`_coreaudiod`), so a live companion must register `com.duosrx.artery.virtual-output.companion` in the system domain (e.g., via `SMAppService.daemon`) to bridge the read-only Mach port into the user-session Artery app.
 - **Live `coreaudiod` qualification:** Real `coreaudiod` loading, macOS privacy-indicator verification, multi-sample-rate negotiation (currently fixed 48 kHz stereo), and signing/notarizing the `.driver` bundle inside a `.pkg` installer remain to be exercised on a dedicated test Mac or VM.
-- **Real-time entry-point trap guard:** In Blood 0.0.23, the driver’s `cdylib` entry wrappers return `0` on a trap and skip `defer`. All lock-holding paths are kept bounds-checked and panic-free, and the first call on a new OS thread initializes Blood thread-local state once.
+- **Real-time entry-point trap guard:** In Blood 0.0.30, the driver’s `cdylib` entry wrappers return `0` on a trap and skip `defer`. All lock-holding paths are kept bounds-checked and panic-free, and the first call on a new OS thread initializes Blood thread-local state once.
 
 ## Benchmarks & clock drift
 

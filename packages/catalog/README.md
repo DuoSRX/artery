@@ -12,7 +12,7 @@ pub fn main() {
 }
 ```
 
-Add `Dep { name: "catalog", allow_ffi: true }` in your `package.blood` to allow the macOS framework bindings. In Blood 0.0.23, a caller without its own `ffi` declaration can `provide { catalog.Native }` in `main` or a test. Helper functions declare `needs { catalog.Native }`. Nothing in `catalog` raises an error — values macOS refuses or omits read back as empty, zero, or `false`.
+Add `Dep { name: "catalog", allow_ffi: true }` in your `package.blood` to allow the macOS framework bindings. In Blood 0.0.30, a caller without its own `ffi` declaration can `provide { catalog.Native }` in `main` or a test. Helper functions declare `needs { catalog.Native }`. Nothing in `catalog` raises an error — values macOS refuses or omits read back as empty, zero, or `false`.
 
 ## API
 

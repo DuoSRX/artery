@@ -33,7 +33,7 @@ brew install --cask duosrx/tap/artery
 
 Or download `Artery-macOS-arm64.dmg` from [GitHub Releases](https://github.com/DuoSRX/artery/releases) and drag **Artery** to **Applications**.
 
-**Or build from source:** Apple silicon · macOS 15 or later · Xcode Command Line Tools · [Blood](https://blood-lang.org/) 0.0.23 (`Makefile` looks for `blood` on `PATH`, in `~/.blood/bin`, or via `BLOOD=/path/to/blood`).
+**Or build from source:** Apple silicon · macOS 15 or later · Xcode Command Line Tools · [Blood](https://blood-lang.org/) 0.0.30 (`Makefile` looks for `blood` on `PATH`, in `~/.blood/bin`, or via `BLOOD=/path/to/blood`).
 
 ```sh
 ./scripts/install-blood.sh  # Install the pinned compiler and set it as the default in ~/.blood
@@ -51,8 +51,6 @@ The live app (`make run`) always launches **Bypassed**. Click the slashed drop i
 > Start at low hardware volume. macOS handles playback until Artery confirms a live signal. If one output fails, other connected outputs keep playing. Bypassing, quitting or losing the last working route returns playback to macOS. For guaranteed silence, mute the source app or use the hardware volume control.
 
 ## One mix, two views
-
-The guide covers [unreleased changes](CHANGELOG.md#unreleased) on `main`. Build from source to try them before the next release.
 
 | Menu bar mixer | Patchbay |
 | --- | --- |

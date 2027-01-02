@@ -2,11 +2,11 @@
 
 [Back to Artery](../README.md) · [User guide](guide.md) · [Workspace](#workspace) · [Signal flow](#from-the-dial-to-the-speakers) · [Recording](#recording) · [Validation](#validation)
 
-Artery is written in Blood 0.0.23 and binds macOS frameworks (`CoreAudio`, `AudioToolbox`, `CoreGraphics`, `CoreText`, `AppKit`, `Carbon`, `libSystem`) directly through Blood’s FFI — no virtual audio driver, Objective-C wrapper library, or third-party runtime.
+Artery is written in Blood 0.0.30 and binds macOS frameworks (`CoreAudio`, `AudioToolbox`, `CoreGraphics`, `CoreText`, `AppKit`, `Carbon`, `libSystem`) directly through Blood’s FFI — no virtual audio driver, Objective-C wrapper library, or third-party runtime.
 
 ## Workspace
 
-Both the app and the [virtual output experiment](../experiments/virtual-output/) pin Blood 0.0.23. Run [`./scripts/install-blood.sh`](../scripts/install-blood.sh) to install the pinned release. CI and release jobs cache only the toolchain.
+Both the app and the [virtual output experiment](../experiments/virtual-output/) pin Blood 0.0.30. Run [`./scripts/install-blood.sh`](../scripts/install-blood.sh) to install the pinned release. CI and release jobs cache only the toolchain.
 
 Blood stores workspace data under `~/.cache/blood/v1/ws/` by default. If Blood warns about an old `.blood/` directory, move it aside in the affected workspace. Leave `BLOOD_DB` unset for automatic workspace separation, or point it to a distinct directory outside the checkout for each workspace. `make clean` leaves the compiler cache intact.
 
